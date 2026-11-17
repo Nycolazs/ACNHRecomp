@@ -11,8 +11,14 @@ bool ldn_enabled();          // the game is in a local play session (online.enab
 std::string ldn_visited_island();  // the host's island while this console is a guest there, else empty
 bool ldn_net_up();           // a network exists: this console made or joined it
 uint32_t ldn_own_ip();       // 0 without a network (host byte order, as every address here)
-uint32_t ldn_broadcast_ip();
+// 255.255.255.255 or the network's broadcast address: the current one, or one the game was given earlier in this
+// network (a host's address changes when the first station joins over a virtual LAN).
+bool ldn_is_broadcast(uint32_t ip);
+bool ldn_is_own(uint32_t ip);  // this computer's address on the network, now or as the game was given it earlier
 int ldn_peer_ips(uint32_t* out);  // the other nodes' addresses (8 at most): where a broadcast goes
+// The address a host starts its network with: towards online.join / NX_LDN_JOIN's first private address when one is
+// set (a virtual LAN's, which the game then has from the start), else local_address() (ldn_link.cpp).
+uint32_t link_host_address();
 
 void vsock_reset();  // the session is over: no socket stays open for the next one
 

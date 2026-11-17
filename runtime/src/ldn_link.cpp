@@ -482,4 +482,19 @@ int link_join(const uint8_t* bssid, uint8_t* node, uint8_t* info) {
     return -1;
 }
 
+uint32_t link_host_address() {
+    const uint32_t def = local_address();
+    if (lan_bind_ip()) return def;
+    std::string bad;
+    for (const sockaddr_in& a : join_targets(bad)) {
+        const uint32_t to = ntohl(a.sin_addr.s_addr);
+        const uint32_t ip = lan_private_ip(to) ? route_address(to) : 0;
+        if (!ip || ip == def) continue;
+        log("ldn: this host's address %s (towards online.join's %s; the default route's is %s)", ip_text(ip).c_str(),
+            ip_text(to).c_str(), ip_text(def).c_str());
+        return ip;
+    }
+    return def;
+}
+
 }  // namespace nx

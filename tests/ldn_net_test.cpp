@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "ldn_lan.h"
 #include "ldn_net.h"
 
 using namespace nx;
@@ -83,6 +84,20 @@ int main() {
     c = connect_within(a, 1000, &err);
     CHECK(c == kBadSock && err != 0);
     if (c != kBadSock) sock_close(c);
+
+    // The game's subnet mask (ldn_lan.h): /24 on a home network, /10 on Tailscale's 100.64/10, wide enough for every node.
+    {
+        const uint32_t lan[2] = {0xC0A8010A, 0xC0A80114};  // 192.168.1.10, .20
+        CHECK(ldn_mask_for(0xC0A8010A, lan, 2) == 0xFFFFFF00u);
+        const uint32_t ts[2] = {0x6454F52F, 0x64657004};  // 100.84.245.47 (host), 100.101.112.4
+        CHECK(ldn_mask_for(0x64657004, ts, 2) == 0xFFC00000u);
+        CHECK(ldn_mask_for(0x6454F52F, nullptr, 0) == 0xFFC00000u);  // a host with no station yet
+        CHECK((0x6454F52Fu & 0xFFC00000u) == (0x64657004u & 0xFFC00000u));
+        const uint32_t zt[2] = {0x0A930001, 0x0A931102};  // 10.147.0.1, 10.147.17.2: /19 holds both
+        CHECK(ldn_mask_for(0x0A930001, zt, 2) == 0xFFFFE000u);
+        const uint32_t far[2] = {0x0A000001, 0xC0A80001};  // never wider than /8
+        CHECK(ldn_mask_for(0x0A000001, far, 2) == 0xFF000000u);
+    }
 
     if (!g_failed) std::printf("ldn_net: all passed\n");
     return g_failed ? 1 : 0;

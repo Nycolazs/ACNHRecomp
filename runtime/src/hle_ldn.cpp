@@ -6,6 +6,7 @@
 // online.enabled or NX_LDN=1: local play between computers (docs/LOCAL_PLAY.md): the API answers as a console with
 // wireless on, its network is ldn_mitm's over the local network (ldn_link.cpp), and every call is logged with what the game passed
 // (configurations as hex).
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -66,6 +67,37 @@ uint8_t g_info[kInfoSize] = {};
 uint8_t g_mac[6] = {};
 uint8_t g_accept_policy = 0;
 std::atomic<uint32_t> g_own_ip{0};  // this computer's address on the local network while in a network
+// What GetIpv4Address and MakeBroadcastAddress told the game in this network (g_lock): a host's address can change when
+// the first station joins over a virtual LAN (ldn_link_add_node), after the game made its broadcast address from the
+// first one, and a datagram to that one must still reach the nodes.
+uint32_t g_given_ip[4] = {}, g_given_bcast[8] = {}, g_logged_ip = 0, g_logged_mask = 0;
+
+void remember(uint32_t* list, int n, uint32_t v) {
+    for (int i = 0; i < n; i++) {
+        if (list[i] == v) return;
+        if (!list[i]) return void(list[i] = v);
+    }
+    list[n - 1] = v;
+}
+
+void forget_given() {
+    std::memset(g_given_ip, 0, sizeof g_given_ip);
+    std::memset(g_given_bcast, 0, sizeof g_given_bcast);
+    g_logged_ip = g_logged_mask = 0;
+}
+
+// The mask for this computer's address, covering every node's (g_lock held).
+uint32_t mask_locked() {
+    uint32_t ips[8];
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        const uint8_t* node = g_info + kNiNodes + size_t(i) * 0x40;
+        uint32_t ip;
+        std::memcpy(&ip, node + kNodeIp, 4);
+        if (node[kNodeConnected] && ip) ips[n++] = ip;
+    }
+    return ldn_mask_for(g_own_ip, ips, n);
+}
 
 void random_bytes(uint8_t* p, size_t n) {
     static std::mt19937_64 gen{std::random_device{}()};
@@ -84,7 +116,8 @@ void ensure_mac() {
 uint32_t g_disconnect_reason = 0;  // nn::ldn::DisconnectReason: 6 = signal lost
 
 // The network this console hosts, from what CreateNetwork was given. sec_param: CreateNetworkPrivate's.
-void make_network(const uint8_t* cfg, const uint8_t* sec, const uint8_t* sec_param, const uint8_t* user) {
+// host_ip: link_host_address(), worked out before g_lock (online.join's names resolved there could wait on DNS)
+void make_network(const uint8_t* cfg, const uint8_t* sec, const uint8_t* sec_param, const uint8_t* user, uint32_t host_ip) {
     ensure_mac();
     std::memset(g_info, 0, kInfoSize);
     std::memcpy(g_info, cfg, 0x10);  // IntentId
@@ -112,8 +145,9 @@ void make_network(const uint8_t* cfg, const uint8_t* sec, const uint8_t* sec_par
     const uint8_t max = cfg[0x12];
     g_info[kNiNodeMax] = max >= 1 && max <= 8 ? max : 8;
     g_info[kNiNodeCount] = 1;
-    const uint32_t ip = local_address();
+    const uint32_t ip = host_ip;
     g_own_ip = ip;
+    forget_given();
     uint8_t* node = g_info + kNiNodes;
     put32(node + kNodeIp, ip);
     std::memcpy(node + kNodeMac, g_mac, 6);
@@ -249,13 +283,14 @@ void CloseStation(CPU& c) {
 
 // CreateNetwork(const NetworkConfig&, const SecurityConfig&, const UserConfig&)
 void CreateNetwork(CPU& c) {
+    const uint32_t host_ip = link_host_address();
     std::lock_guard lk(g_lock);
     log("ldn: CreateNetwork network config %s", hex(reinterpret_cast<void*>(c.x[0]), 0x20).c_str());
     log("ldn:   security config %s", hex(reinterpret_cast<void*>(c.x[1]), 0x44).c_str());
     log("ldn:   user config %s", hex(reinterpret_cast<void*>(c.x[2]), 0x30).c_str());
     if (g_state != AccessPoint) return void(c.x[0] = kLdnInvalidState);
     make_network(reinterpret_cast<const uint8_t*>(c.x[0]), reinterpret_cast<const uint8_t*>(c.x[1]), nullptr,
-                 reinterpret_cast<const uint8_t*>(c.x[2]));
+                 reinterpret_cast<const uint8_t*>(c.x[2]), host_ip);
     link_host_start();
     set_state(AccessPointCreated);
     c.x[0] = kOk;
@@ -263,11 +298,12 @@ void CreateNetwork(CPU& c) {
 
 // CreateNetworkPrivate(network, security, SecurityParameter, user, int count, const AddressEntry*)
 void CreateNetworkPrivate(CPU& c) {
+    const uint32_t host_ip = link_host_address();
     std::lock_guard lk(g_lock);
     log("ldn: CreateNetworkPrivate network %s count %d", hex(reinterpret_cast<void*>(c.x[0]), 0x20).c_str(), int(c.x[4]));
     if (g_state != AccessPoint) return void(c.x[0] = kLdnInvalidState);
     make_network(reinterpret_cast<const uint8_t*>(c.x[0]), reinterpret_cast<const uint8_t*>(c.x[1]),
-                 reinterpret_cast<const uint8_t*>(c.x[2]), reinterpret_cast<const uint8_t*>(c.x[3]));
+                 reinterpret_cast<const uint8_t*>(c.x[2]), reinterpret_cast<const uint8_t*>(c.x[3]), host_ip);
     link_host_start();
     set_state(AccessPointCreated);
     c.x[0] = kOk;
@@ -343,6 +379,7 @@ void Connect(CPU& c) {
     uint32_t ip;
     std::memcpy(&ip, g_info + kNiNodes + size_t(node) * 0x40 + kNodeIp, 4);
     g_own_ip = ip;
+    forget_given();
     g_disconnect_reason = 0;
     log("ldn: joined as node %d, %#x", node, ip);
     set_state(StationConnected);
@@ -404,18 +441,32 @@ void GetSecurityParameter(CPU& c) {
     c.x[0] = up ? kOk : kLdnInvalidState;
 }
 
-// GetIpv4Address(Ipv4Address*, SubnetMask*): this console's on the network, /24.
+// GetIpv4Address(Ipv4Address*, SubnetMask*): this console's on the network, and a mask that holds every node
+// (ldn_mask_for). Logged when either changes: the game asks every frame.
 void GetIpv4Address(CPU& c) {
-    log("ldn: GetIpv4Address in state %s", state_name(g_state));
-    if (c.x[0]) *reinterpret_cast<uint32_t*>(c.x[0]) = g_own_ip;
-    if (c.x[1]) *reinterpret_cast<uint32_t*>(c.x[1]) = 0xFFFFFF00;
+    std::lock_guard lk(g_lock);
+    const uint32_t ip = g_own_ip, mask = mask_locked();
+    if (ip != g_logged_ip || mask != g_logged_mask) {
+        log("ldn: GetIpv4Address in state %s: %s mask %s", state_name(g_state), ip_text(ip).c_str(), ip_text(mask).c_str());
+        g_logged_ip = ip, g_logged_mask = mask;
+    }
+    if (ip) {
+        remember(g_given_ip, 4, ip);
+        remember(g_given_bcast, 8, ip | ~mask);
+    }
+    if (c.x[0]) *reinterpret_cast<uint32_t*>(c.x[0]) = ip;
+    if (c.x[1]) *reinterpret_cast<uint32_t*>(c.x[1]) = mask;
     c.x[0] = kOk;
 }
 
 // MakeBroadcastAddress(Ipv4Address, SubnetMask) -> Ipv4Address
 void MakeBroadcastAddress(CPU& c) {
-    const uint32_t ip = uint32_t(c.x[0]), mask = uint32_t(c.x[1]);
-    c.x[0] = (ip & mask) | ~mask;
+    const uint32_t ip = uint32_t(c.x[0]), mask = uint32_t(c.x[1]), b = (ip & mask) | ~mask;
+    {
+        std::lock_guard lk(g_lock);
+        remember(g_given_bcast, 8, b);
+    }
+    c.x[0] = b;
 }
 
 void GetDisconnectReason(CPU& c) {
@@ -439,7 +490,19 @@ bool ldn_enabled() { return g_session; }
 
 bool ldn_net_up() { return g_own_ip != 0; }
 uint32_t ldn_own_ip() { return g_own_ip; }
-uint32_t ldn_broadcast_ip() { return g_own_ip | 0xFFu; }
+bool ldn_is_broadcast(uint32_t ip) {
+    if (ip == 0xFFFFFFFFu) return true;
+    std::lock_guard lk(g_lock);
+    if (!g_own_ip) return false;
+    if (ip == (g_own_ip | ~mask_locked())) return true;
+    return std::find(g_given_bcast, g_given_bcast + 8, ip) != g_given_bcast + 8;
+}
+
+bool ldn_is_own(uint32_t ip) {
+    if (!ip) return false;
+    std::lock_guard lk(g_lock);
+    return ip == g_own_ip || std::find(g_given_ip, g_given_ip + 4, ip) != g_given_ip + 4;
+}
 
 bool ldn_info_valid(uint8_t* info) {
     uint16_t adv;
@@ -471,6 +534,9 @@ int ldn_link_add_node(const uint8_t* station, uint32_t own_ip) {
     std::lock_guard lk(g_lock);
     if (g_state != AccessPointCreated) return -1;
     if (own_ip && g_info[kNiNodeCount] == 1) {  // the network the first station came through: a virtual LAN's address
+        if (own_ip != g_own_ip)
+            log("ldn: this host's address on the network is now %s (the game was given %s)", ip_text(own_ip).c_str(),
+                ip_text(g_own_ip).c_str());
         put32(g_info + kNiNodes + kNodeIp, own_ip);
         g_own_ip = own_ip;
     }
