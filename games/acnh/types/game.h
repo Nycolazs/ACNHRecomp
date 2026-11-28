@@ -103,6 +103,61 @@ struct GuiTouchManager {
 static_assert(offsetof(GuiTouchManager, slots) == 0x8);
 static_assert(offsetof(GuiTouchManager, roots) == 0x88);
 
+// The editor's pen. The game has a touch reader for it (main+2fb0630, which keeps `rect`), shared with the bulletin
+// board's handwriting, but makes the buffer it reads into for the bulletin board only.
+struct CanvasCursor {
+    const uint64_t* vtable;
+    uint8_t _unk_8[0x14];
+    float pos[2];  // in the canvas, 0 to 1, y up
+    uint8_t _unk_24[0x18];
+    float rect[4];  // of the canvas's view: left, bottom, right, top in layout units; 0: not known yet
+    float zoom;
+    uint8_t _unk_50[0x4];
+    float centre[2];  // the view's, in the canvas
+};
+static_assert(offsetof(CanvasCursor, pos) == 0x1c);
+static_assert(offsetof(CanvasCursor, rect) == 0x3c);
+static_assert(offsetof(CanvasCursor, zoom) == 0x4c);
+static_assert(offsetof(CanvasCursor, centre) == 0x54);
+
+struct DesignTool {
+    const uint64_t* vtable;  // [12]: whether the pen moves with it
+};
+
+struct DesignEdit {
+    uint8_t _unk_0[0x8f8];
+    uint32_t tool;
+    DesignTool* tools[19];
+};
+static_assert(offsetof(DesignEdit, tools) == 0x900);
+
+struct MyDesignEditCanvasCtrl {
+    const uint64_t* vtable;
+    uint8_t _unk_8[0x268];
+    CanvasCursor* cursor;
+    uint8_t _unk_278[0x10];
+    DesignEdit* edit;
+    uint8_t _unk_290[0x5e];
+    bool active;
+    uint8_t _unk_2ef[0x101];
+    bool draw;  // set on each frame A is held (main+300ab74), cleared after the canvas took it
+};
+static_assert(offsetof(MyDesignEditCanvasCtrl, cursor) == 0x270);
+static_assert(offsetof(MyDesignEditCanvasCtrl, edit) == 0x288);
+static_assert(offsetof(MyDesignEditCanvasCtrl, active) == 0x2ee);
+static_assert(offsetof(MyDesignEditCanvasCtrl, draw) == 0x3f0);
+
+// A page of the game's UI: what its buttons run
+struct ViewPage {
+    const uint64_t* vtable;
+    uint8_t _unk_8[0x460];
+    int32_t delegates_per_event;
+    int32_t event_count;
+    sead::Delegate* delegates;  // delegates_per_event for each event
+};
+static_assert(offsetof(ViewPage, delegates_per_event) == 0x468);
+static_assert(offsetof(ViewPage, delegates) == 0x470);
+
 // The physics singleton (game.cpp)
 struct Phive {
     uint8_t _unk_0[0x8];

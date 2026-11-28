@@ -6,6 +6,7 @@
 //    They know no touch; a click on one of their items moves the cursor there and presses A, as a player would, and
 //    the mouse moving over one moves the cursor there.
 //  - the message window: a click while it waits for the next page presses A.
+//  - the design editor's canvas: the pen follows the mouse and draws while its button is down.
 // docs/ACNH.md ("Touch / mouse") has the overview.
 #include <algorithm>
 #include <atomic>
@@ -19,9 +20,15 @@
 
 namespace nx {
 
+bool touch_held(int32_t& x, int32_t& y);  // hle_hid.cpp
+
+using acnh::CanvasCursor;
+using acnh::DesignEdit;
 using acnh::GuiTouchManager;
+using acnh::MyDesignEditCanvasCtrl;
 using acnh::TouchNode;
 using acnh::TouchSlot;
+using acnh::ViewPage;
 using Lp::UI::FocusCursor;
 using Lp::UI::FocusEvent;
 using Lp::UI::FocusNavigator;
@@ -244,14 +251,18 @@ void log_targets(FocusNavigator* mgr) {
     }
 }
 
+void poll_hover(uint64_t f) {
+    if (g_hover_polled == f) return;
+
+    g_hover_polled = f;
+    uint32_t x, y;
+    if (mouse_take_hover(x, y)) g_hover = {true, int32_t(x), int32_t(y), f};
+    else if (g_hover.pending && f > g_hover.frame + 1) g_hover.pending = false;
+}
+
 // Hovering: the item under a mouse that moved takes the cursor (the managers of this frame and the next get it).
 void focus_hover(CPU& c, uint64_t f) {
-    if (g_hover_polled != f) {
-        g_hover_polled = f;
-        uint32_t x, y;
-        if (mouse_take_hover(x, y)) g_hover = {true, int32_t(x), int32_t(y), f};
-        else if (g_hover.pending && f > g_hover.frame + 1) g_hover.pending = false;
-    }
+    poll_hover(f);
 
     auto* mgr = as<FocusNavigator>(c.x[0]);
     if (!g_hover.pending || !mgr || (c.x[3] & 1) || mgr->cursor_count == 0) return;
@@ -320,6 +331,81 @@ void focus_input(CPU& c) {
     hid_hold_buttons(1 /* A */, 3);
 }
 
+// ---- the design editor -------------------------------------------------------------------------------------------
+
+// Vtables (main+; 3.0.2 and 3.0.3): the delegates of a page's button, MyDesignEditPage, MyDesignEditCanvasCtrl and its
+// delegates. Other versions' objects have none of them.
+constexpr uint64_t kPageButton = 0x4a5efe8, kMyDesignEditPage = 0x49f2b70;
+constexpr uint64_t kCanvasCtrl = 0x4a00868, kCanvasCtrlDelegate = 0x4a00b30;
+
+MyDesignEditCanvasCtrl* canvas_of(const KeyHandler* h) {
+    auto is = [](const uint64_t* vtable, uint64_t offset) { return uint64_t(vtable) == kModuleBase + offset; };
+    auto* button = static_cast<const sead::Delegate*>(h->event_delegates[0].object);
+    if (!button || !is(button->vtable, kPageButton)) return nullptr;
+
+    auto* page = static_cast<const ViewPage*>(button->object);
+    if (!page || !is(page->vtable, kMyDesignEditPage) || !page->delegates) return nullptr;
+
+    for (int k = 0; k < page->delegates_per_event * page->event_count; k++) {
+        const sead::Delegate& d = page->delegates[k];
+        if (!is(d.vtable, kCanvasCtrlDelegate)) continue;
+
+        auto* ctrl = static_cast<MyDesignEditCanvasCtrl*>(d.object);
+        if (ctrl && is(ctrl->vtable, kCanvasCtrl)) return ctrl;
+    }
+
+    return nullptr;
+}
+
+// A press on the canvas: the pen goes there on its first frame and draws from the next, so that no line comes from
+// where the pen was.
+enum class Press { None, Placed, Drawing };
+Press g_press = Press::None;
+bool g_was_held = false;
+uint64_t g_canvas_frame = 0;
+
+// The editor's A button, on and not blocked: the canvas takes input.
+void canvas_input(CPU& c, const KeyHandler* h, uint64_t f) {
+    if (h->key != Lp::UI::ButtonId::A || g_canvas_frame == f) return;
+
+    auto* ctrl = canvas_of(h);
+    if (!ctrl || !ctrl->active || !ctrl->cursor || !ctrl->edit) return;
+
+    int32_t x = 0, y = 0;
+    const bool held = touch_held(x, y);
+    if (f > g_canvas_frame + 2) g_press = Press::None, g_was_held = held;  // a press from before is not for the canvas
+    const bool starts = held && !g_was_held;
+    g_canvas_frame = f, g_was_held = held;
+    poll_hover(f);
+    const bool hovers = !held && g_hover.frame == f;
+    if (hovers) x = g_hover.x, y = g_hover.y;
+
+    CanvasCursor& pen = *ctrl->cursor;
+    const DesignEdit& edit = *ctrl->edit;
+    auto* tool = edit.tools[edit.tool < 19 ? edit.tool : 0];
+    const bool known = pen.rect[0] != 0 && pen.rect[1] != 0 && pen.rect[2] != 0 && pen.rect[3] != 0 && pen.zoom > 0;
+    if (!known || !tool || !(guest(c, tool->vtable[12], uint64_t(tool)) & 1)) {
+        g_press = Press::None;
+        return;
+    }
+
+    // As the game's touch reader places it
+    const float at[2] = {(float(x) - 640.0f) / kLayoutToScreen, (360.0f - float(y)) / kLayoutToScreen};
+    float t[2];
+    for (int k = 0; k < 2; k++) t[k] = (at[k] - pen.rect[k]) / (pen.rect[k + 2] - pen.rect[k]);
+    const bool inside = t[0] >= 0 && t[0] <= 1 && t[1] >= 0 && t[1] <= 1;
+
+    if (starts && inside) g_press = Press::Placed;
+    else if (held && g_press == Press::Placed) g_press = Press::Drawing;
+
+    if (held ? g_press != Press::None : hovers && inside)
+        for (int k = 0; k < 2; k++) pen.pos[k] = pen.centre[k] + (std::clamp(t[k], 0.0f, 1.0f) - 0.5f) / pen.zoom;
+
+    if (g_press != Press::None) g_gui_click_frame = f;  // not a click for the focus managers
+    if (g_press == Press::Drawing ? held : g_press == Press::Placed && !held) ctrl->draw = true;
+    if (!held) g_press = Press::None;
+}
+
 // ---- messages ---------------------------------------------------------------------------------------------------
 
 // The layout framework's button handlers (main+3c4b870 runs them after the page's focus manager, main+3c4b1fc each,
@@ -332,6 +418,8 @@ uint64_t g_page_turner = 0x49fc8f0;
 void button_input(CPU& c) {
     auto* h = as<KeyHandler>(c.x[0]);
     if (!h || (c.x[3] & 1) || !h->enabled) return;
+
+    canvas_input(c, h, g_frame.load());
 
     auto* owner = static_cast<const uint64_t*>(h->event_delegates[0].object);  // its vtable first
     if (tracing() && owner && *owner) {  // which classes own the buttons that are on (porting the turner)

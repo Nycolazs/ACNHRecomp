@@ -93,7 +93,7 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
     and presses it when the touch ends with a sample carrying the End attribute (a touch that just disappears
     cancels). It moves every touch 15 up (fingertip), which `touch_y_bias` undoes; the bulletin board's
     handwriting reads the same function and does not, so it gets touches as they are. The design editor's canvas
-    shares that code but never gets its touch buffer: it has no touch. Registered: the software keyboard
+    shares that code but never gets its touch buffer: it has no touch of its own. Registered: the software keyboard
     and the buttons of windows such as "Are you OK with ...?", which the game leaves out of reach (their window's
     content node is disabled unless it scrolls); a hook before its hit tests (main+31c3f98) enables them.
   - The layout framework's focus managers (main+3c48c60, one per page with a cursor: dialogue choices, the birthday
@@ -107,6 +107,10 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
   - The message window: its page turner (class main+0x49fc8f0) has button handlers (main+3c4b1fc; A and B) that
     are on only while a page is fully shown and waits (the ▼). A click then, one no list item took, presses A
     (hook on main+3c4b1fc). With no message waiting, a click in the world does nothing.
+  - The design editor's canvas (MyDesignEditCanvasCtrl, 3.0.2 and 3.0.3): the same hook, on the A handler of the
+    editor's page, moves the pen to the mouse as the touch reader (main+2fb0630) would and sets the flag holding A
+    sets (main+300ab74) while a press that began on the canvas lasts, from its second frame on. The tool decides
+    whether its pen moves (its vtable slot 12).
   The controller's own touch pointer (main+2aeeefc, written to its input record +0x24/+0x28) is never read, and a
   pointer handler of the layout framework (main+3c4be98) exists but nothing registers one. NX_TRACE_TOUCH=1 logs
   touches, the items clicked or hovered and the ones a click missed; NX_INPUT `<frame>:M<x>x<y>` moves the mouse.

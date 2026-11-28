@@ -550,6 +550,16 @@ bool touch_take_tap(uint32_t& x, uint32_t& y, uint64_t& frame) {
     return true;
 }
 
+// Where the finger (the mouse's left button) is down on the 1280x720 screen; false while it is up. Declared where it is
+// used: runtime.h is part of the prepared code's ABI.
+bool touch_held(int32_t& x, int32_t& y) {
+    TouchSample s = touch_sample();
+    if (!s.listed || (s.attributes & 2)) return false;
+
+    x = s.x, y = s.y;
+    return true;
+}
+
 void hid_hold_buttons(uint64_t buttons, uint32_t frames) {
     // After a hold still running, two frames up first: each hold is a press of its own.
     uint64_t from = g_frame + 1, until = g_held_until;
