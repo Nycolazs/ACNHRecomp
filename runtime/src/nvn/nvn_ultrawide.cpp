@@ -20,6 +20,7 @@
 #include <nx/module.h>
 #include <nx/runtime.h>
 
+#include "acnh_types.h"
 #include "kernel.h"
 #include "platform.h"
 
@@ -354,18 +355,17 @@ void uw_scan(uint64_t present) {
 }
 
 // ---- camera aspect -----------------------------------------------------------------------------------------------
-// The game draws its views through sead::PerspectiveProjection objects (sead's layout: vptr, mDirty and mDeviceDirty
-// at +8/+9, the matrices, then near +0x98, far, fovy +0xA0, sin, cos and tan of fovy / 2, aspect +0xB0). ACNH 3.0.2's
-// vtable is main+0x4a65608 (with NX_UW_SCAN every {fovy, sin, cos, tan, 16/9} on the heap sits 0xB0 into an object
-// with that vptr); its slot 11, doUpdateMatrix (main+37e5958), makes the projection matrix from near, tan(fovy / 2),
-// aspect and offset whenever the object is dirty. An instruction hook on its first instruction (games/acnh/hooks.txt,
-// x0 = this) sets the aspect to k * 16/9 before the matrix is made: the Hor+ view (same vertical field of view, wider
-// horizontal); a narrower picture (k < 1) also gets a taller field of view, tan(fovy' / 2) = tan(fovy / 2) / k (Vert+).
-// The fields are rewritten, not only the matrix, so the game's own getters (culling) agree with it. The objects the
-// hook has seen are kept; at each present they are rewritten again and marked dirty when the wanted k changed (a
-// window resize), so a view the game does not touch every frame follows too. A projection whose aspect the game set to
-// something else (shadow and cube-map views) is left alone; a field of view the game changes is followed.
-// (Before the hook, the objects were found by a heap scan every 2 s: 0.7-1.8 s of a core each time.)
+// The game draws its views through sead::PerspectiveProjection objects (acnh_types.h). ACNH 3.0.2's vtable is
+// main+0x4a65608 (with NX_UW_SCAN every {fovy, sin, cos, tan, 16/9} on the heap sits 0xB0 into an object with that
+// vptr); its slot 11, doUpdateMatrix (main+37e5958), makes the projection matrix from near, tan(fovy / 2), aspect and
+// offset whenever the object is dirty. An instruction hook on its first instruction (games/acnh/hooks.txt, x0 = this)
+// sets the aspect to k * 16/9 before the matrix is made: the Hor+ view (same vertical field of view, wider horizontal);
+// a narrower picture (k < 1) also gets a taller field of view, tan(fovy' / 2) = tan(fovy / 2) / k (Vert+). The fields
+// are rewritten, not only the matrix, so the game's own getters (culling) agree with it. The objects the hook has seen
+// are kept; at each present they are rewritten again and marked dirty when the wanted k changed (a window resize), so a
+// view the game does not touch every frame follows too. A projection whose aspect the game set to something else
+// (shadow and cube-map views) is left alone; a field of view the game changes is followed. (Before the hook, the
+// objects were found by a heap scan every 2 s: 0.7-1.8 s of a core each time.)
 namespace {
 constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjection's vptr (main+, 3.0.2)
 struct Camera {
@@ -397,15 +397,15 @@ bool readable(uint64_t object, uint64_t size) {
 }
 
 bool is_projection(uint64_t object) {
-    return readable(object, 0xC0) && *reinterpret_cast<volatile uint64_t*>(object) == kModuleBase + kProjectionVtable;
+    return readable(object, 0xC0) && uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kProjectionVtable;
 }
 
 // One projection for the wanted k (under g_cam_lock). `dirty`: mark it for sead to make the matrix again.
 void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     if (c.skip) return;
     const uint32_t wide_bits = bits_of(float(16.0 / 9.0) * k);
-    auto* w = reinterpret_cast<volatile uint32_t*>(object);
-    uint32_t a = w[0xB0 / 4], f = w[0xA0 / 4];
+    auto* p = as<sead::PerspectiveProjection>(object);
+    uint32_t a = bits_of(p->aspect), f = bits_of(p->fovy);
     float cur_aspect = f32_of(a);
     bool is_169 = std::fabs(cur_aspect - float(16.0 / 9.0)) < 0.01f;
     if (is_169) c.fov_base = f;            // the game's 16:9 view (new, or set again)
@@ -423,35 +423,29 @@ void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     if (k < 1.0f && (vert_plus || !world)) fov = bits_of(2.0f * std::atan(std::tan(f32_of(c.fov_base) * 0.5f) / k));
     if (a != wide_bits || f != fov) {  // with the half-angle terms the matrix is made from
         float half = f32_of(fov) * 0.5f;
-        w[0xA0 / 4] = fov;
-        w[0xB0 / 4] = wide_bits;
-        w[0xA4 / 4] = bits_of(std::sin(half));
-        w[0xA8 / 4] = bits_of(std::cos(half));
-        w[0xAC / 4] = bits_of(std::tan(half));
-        if (dirty) {
-            reinterpret_cast<volatile uint8_t*>(w)[8] = 1;
-            reinterpret_cast<volatile uint8_t*>(w)[9] = 1;
-        }
+        p->fovy = f32_of(fov);
+        p->aspect = f32_of(wide_bits);
+        p->sin_half_fovy = std::sin(half);
+        p->cos_half_fovy = std::cos(half);
+        p->tan_half_fovy = std::tan(half);
+        if (dirty) p->base.dirty = p->base.device_dirty = true;
     }
     c.aspect_set = wide_bits, c.fov_set = fov;
-    // Temporal AA (nvn_temporal.cpp): the world's cameras get this frame's jitter in their offset (+0xB4, +0xB8, a
-    // fraction of the frustum) on top of the game's own, which is followed when the game sets it again. The game copies
+    // Temporal AA (nvn_temporal.cpp): the world's cameras get this frame's jitter in their offset (a fraction of the
+    // frustum) on top of the game's own, which is followed when the game sets it again. The game copies
     // projections it has seen jittered (field and room copies of the main one): an offset under a pixel's width is
     // ours, not the game's, so its own is 0 then (taken as is, the copies were jittered twice).
     if (world && temporal_on()) {
-        const uint32_t ox = w[0xB4 / 4], oy = w[0xB8 / 4];
+        const uint32_t ox = bits_of(p->offset[0]), oy = bits_of(p->offset[1]);
         auto own = [](uint32_t b) { return std::fabs(f32_of(b)) < 0.002f ? 0.0f : f32_of(b); };
         if (ox != c.offset_set[0] || oy != c.offset_set[1]) c.offset_base[0] = own(ox), c.offset_base[1] = own(oy);
         float out[2];
         temporal_projection(object, c.offset_base[0], c.offset_base[1], out);
         c.offset_set[0] = bits_of(out[0]), c.offset_set[1] = bits_of(out[1]);
         if (ox != c.offset_set[0] || oy != c.offset_set[1]) {
-            w[0xB4 / 4] = c.offset_set[0];
-            w[0xB8 / 4] = c.offset_set[1];
-            if (dirty) {
-                reinterpret_cast<volatile uint8_t*>(w)[8] = 1;
-                reinterpret_cast<volatile uint8_t*>(w)[9] = 1;
-            }
+            p->offset[0] = f32_of(c.offset_set[0]);
+            p->offset[1] = f32_of(c.offset_set[1]);
+            if (dirty) p->base.dirty = p->base.device_dirty = true;
         }
     }
 }
@@ -478,9 +472,10 @@ void projection_update(CPU& c) {
         if (lr == 0x376d214 || lr == 0x376d224 || (skip_lr && lr == skip_lr)) it->second.skip = true;
         static const bool trace = std::getenv("NX_UW_ORTHO_TRACE") != nullptr;
         if (trace) {
-            auto* f = reinterpret_cast<volatile float*>(object + 0x98);
+            auto* p = as<sead::PerspectiveProjection>(object);
             log("uwpersp %llx: near %g far %g fovy %g aspect %g offset %g,%g (from main+%llx)", (unsigned long long)object,
-                double(f[0]), double(f[1]), double(f[2]), double(f[6]), double(f[7]), double(f[8]),
+                double(p->near_z), double(p->far_z), double(p->fovy), double(p->aspect), double(p->offset[0]),
+                double(p->offset[1]),
                 (unsigned long long)(c.x[30] - kModuleBase));
         }
         if (g_cams.size() == 1 || (g_cams.size() & (g_cams.size() - 1)) == 0)
@@ -493,14 +488,13 @@ NX_HOOK(0x37e5958, projection_update);
 NX_HOOK(0x37e5968, projection_update);  // 3.0.3 (games/acnh/hooks-3.0.3.txt): the same function 0x10 further
 
 // ---- UI projection -------------------------------------------------------------------------------------------------
-// sead::OrthoProjection (vtable main+0x4a65688; near +0x98, far +0x9c, top +0xa0, bottom +0xa4, left +0xa8, right
-// +0xac): its doUpdateMatrix (main+37e5b5c, slot 11) makes the matrix from those whenever the object is dirty. The
-// game's 2D layers (nn::ui2d layouts) are drawn through such projections of the 16:9 screen in layout units (-960..960
-// by 540..-540). An instruction hook on its first instruction (x0 = this) widens a 16:9 one by k (or makes it taller
-// by 1 / k), about its middle: the layouts then span the whole target, unstretched, the 16:9 part in the middle. As
-// with the cameras, the objects seen are kept, rewritten and marked dirty at each change of k, and values the game
-// sets again are followed. Projections of other shapes (shadow maps, square targets) are left alone.
-// NX_UW_ORTHO=0: off (the UI is then squeezed by its draws, nvn_draw.cpp).
+// sead::OrthoProjection (vtable main+0x4a65688): its doUpdateMatrix (main+37e5b5c, slot 11) makes the matrix from those
+// whenever the object is dirty. The game's 2D layers (nn::ui2d layouts) are drawn through such projections of the 16:9
+// screen in layout units (-960..960 by 540..-540). An instruction hook on its first instruction (x0 = this) widens a
+// 16:9 one by k (or makes it taller by 1 / k), about its middle: the layouts then span the whole target, unstretched,
+// the 16:9 part in the middle. As with the cameras, the objects seen are kept, rewritten and marked dirty at each
+// change of k, and values the game sets again are followed. Projections of other shapes (shadow maps, square targets)
+// are left alone. NX_UW_ORTHO=0: off (the UI is then squeezed by its draws, nvn_draw.cpp).
 namespace {
 constexpr uint64_t kOrthoVtable = 0x4a65688;  // sead::OrthoProjection's vptr (main+, 3.0.2)
 struct Ortho {
@@ -511,13 +505,14 @@ struct Ortho {
 std::unordered_map<uint64_t, Ortho> g_orthos;  // under g_cam_lock
 
 bool is_ortho(uint64_t object) {
-    return readable(object, 0xC0) && *reinterpret_cast<volatile uint64_t*>(object) == kModuleBase + kOrthoVtable;
+    return readable(object, 0xC0) && uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kOrthoVtable;
 }
 
 // One ortho projection for the wanted k (under g_cam_lock).
 void rewrite_ortho(uint64_t object, Ortho& o, float k, bool dirty) {
-    auto* w = reinterpret_cast<volatile uint32_t*>(object + 0xa0);
-    uint32_t cur[4] = {w[0], w[1], w[2], w[3]};
+    auto* p = as<sead::OrthoProjection>(object);
+    float* w = p->bounds;
+    uint32_t cur[4] = {bits_of(w[0]), bits_of(w[1]), bits_of(w[2]), bits_of(w[3])};
     if (std::memcmp(cur, o.set, sizeof cur) != 0) {  // new, or set again by the game
         for (int i = 0; i < 4; i++) o.base[i] = f32_of(cur[i]);
         const float wd = std::fabs(o.base[3] - o.base[2]), ht = std::fabs(o.base[0] - o.base[1]);
@@ -535,12 +530,9 @@ void rewrite_ortho(uint64_t object, Ortho& o, float k, bool dirty) {
     for (int i = 0; i < 4; i++) {
         const uint32_t b = bits_of(v[i]);
         changed |= b != cur[i];
-        w[i] = b, o.set[i] = b;
+        w[i] = f32_of(b), o.set[i] = b;
     }
-    if (changed && dirty) {
-        reinterpret_cast<volatile uint8_t*>(object)[8] = 1;
-        reinterpret_cast<volatile uint8_t*>(object)[9] = 1;
-    }
+    if (changed && dirty) p->base.dirty = p->base.device_dirty = true;
 }
 
 // Off unless NX_UW_ORTHO=1: widening the 2D projections left ghosts of the 3D scene in the Nook Inc. scenes at 21:9;
@@ -561,10 +553,10 @@ void ortho_update(CPU& c) {
         it = g_orthos.emplace(object, Ortho{}).first;
         static const bool trace = std::getenv("NX_UW_ORTHO_TRACE") != nullptr;
         if (trace) {
-            auto* f = reinterpret_cast<volatile float*>(object + 0x98);
+            auto* p = as<sead::OrthoProjection>(object);
             log("uwortho %llx: near %g far %g top %g bottom %g left %g right %g (from main+%llx)",
-                (unsigned long long)object, double(f[0]), double(f[1]), double(f[2]), double(f[3]), double(f[4]),
-                double(f[5]), (unsigned long long)(c.x[30] - kModuleBase));
+                (unsigned long long)object, double(p->near_z), double(p->far_z), double(p->bounds[0]),
+                double(p->bounds[1]), double(p->bounds[2]), double(p->bounds[3]), (unsigned long long)(c.x[30] - kModuleBase));
         }
     }
     rewrite_ortho(object, it->second, k, false);  // made right after this
@@ -589,14 +581,16 @@ void uw_cameras(uint64_t present) {
                 for (uint64_t a = kHeapBase; a + 0xC0 <= kHeapBase + heap_size(); a += 8) {
                     const uint64_t v = *reinterpret_cast<const uint64_t*>(a);
                     if (v != pv && v != ov) continue;
-                    auto* f = reinterpret_cast<const float*>(a);
+                    // An ortho's bounds print where a perspective's fovy, sin, cos and tan do.
+                    const auto* p = as<const sead::PerspectiveProjection>(a);
+                    const auto &m = p->base.matrix, &d = p->base.device_matrix;
                     std::lock_guard lk(g_cam_lock);
                     log("uwcams %llx %s dirty %d/%d known %d m00 %g m11 %g dev00 %g dev11 %g | %g %g %g %g %g %g %g",
-                        (unsigned long long)a, v == pv ? "persp" : "ortho", reinterpret_cast<const uint8_t*>(a)[8],
-                        reinterpret_cast<const uint8_t*>(a)[9], int(g_cams.count(a) + g_orthos.count(a)), double(f[0xC / 4]),
-                        double(f[(0xC + 20) / 4]), double(f[0x4C / 4]), double(f[(0x4C + 20) / 4]), double(f[0x98 / 4]),
-                        double(f[0x9C / 4]), double(f[0xA0 / 4]), double(f[0xA4 / 4]), double(f[0xA8 / 4]), double(f[0xAC / 4]),
-                        double(f[0xB0 / 4]));
+                        (unsigned long long)a, v == pv ? "persp" : "ortho", p->base.dirty, p->base.device_dirty,
+                        int(g_cams.count(a) + g_orthos.count(a)), double(m[0][0]), double(m[1][1]), double(d[0][0]),
+                        double(d[1][1]), double(p->near_z), double(p->far_z), double(p->fovy),
+                        double(p->sin_half_fovy), double(p->cos_half_fovy), double(p->tan_half_fovy),
+                        double(p->aspect));
                 }
             }
         }
@@ -639,9 +633,8 @@ void uw_cameras(uint64_t present) {
 }
 
 // ---- UI layouts ----------------------------------------------------------------------------------------------------
-// The UI is nn::ui2d. Its panes (ACNH 3.0.2's nn::ui2d::Pane, vtable main+474d1f8; Picture main+474d418, Window
-// main+474de58) hold: parent +0x18, children list head +0x20 (a child's node at +8), translate +0x30, scale +0x48,
-// size +0x50, flags +0x58, basePosition +0x5b, global matrix +0x70, name +0xb0. Pane::Calculate (main+27d4c0, slot
+// The UI is nn::ui2d. Its panes (ACNH 3.0.2's nn::ui2d::Pane, acnh_types.h, vtable main+474d1f8; Picture
+// main+474d418, Window main+474de58): Pane::Calculate (main+27d4c0, slot
 // 0x98; Picture, Window and TextBox call it first) makes the global matrix from them (main+27d74c): a pane whose
 // basePosition bits 4-5 / 6-7 name its parent's left/right or top/bottom edge is placed from the parent's size.
 // The draws already show the 16:9 layout in proportion in the middle of a wider or taller target (the UI squeeze,
@@ -666,47 +659,45 @@ struct PaneFix {
 std::mutex g_pane_lock;
 std::unordered_map<uint64_t, PaneFix> g_panes;
 
-float pane_f(uint64_t pane, uint32_t off) { return f32_of(*reinterpret_cast<volatile uint32_t*>(pane + off)); }
+using nn::ui2d::Pane;
 
-// The pair of floats at `off`: values the game set again (not what we wrote last, `set`) become the `base`; with
+// A pair of floats of the pane: values the game set again (not what we wrote last, `set`) become the `base`; with
 // `want`, written as base * want[0..1] (`add`: base + want).
-void follow(uint64_t pane, uint32_t off, uint32_t set[2], float base[2], const float* want, bool add = false) {
-    auto* w = reinterpret_cast<volatile uint32_t*>(pane + off);
-    uint32_t cur[2] = {w[0], w[1]};
+void follow(Pane* p, float* w, uint32_t set[2], float base[2], const float* want, bool add = false) {
+    uint32_t cur[2] = {bits_of(w[0]), bits_of(w[1])};
     if (cur[0] != set[0] || cur[1] != set[1]) base[0] = f32_of(cur[0]), base[1] = f32_of(cur[1]);
     if (!want) return;
     bool changed = false;
     for (int i = 0; i < 2; i++) {
         uint32_t v = bits_of(add ? base[i] + want[i] : base[i] * want[i]);
         changed |= v != cur[i];
-        w[i] = v, set[i] = v;
+        w[i] = f32_of(v), set[i] = v;
     }
-    // Pane::Calculate makes the global matrix again only when flag 0x10 (+0x58) is set or the parent's was made again
+    // Pane::Calculate makes the global matrix again only when flag 0x10 is set or the parent's was made again
     // (main+27d548): what SetTranslate / SetScale / SetSize do, done here too.
-    if (changed) *reinterpret_cast<volatile uint8_t*>(pane + 0x58) |= 0x10;
+    if (changed) p->flags |= 0x10;
 }
 
-bool is_screen_root(uint64_t pane, float w, float h) {
-    return *reinterpret_cast<volatile uint64_t*>(pane + 0x18) == 0 && w >= 1279.0f && std::fabs(w / h - 16.0f / 9.0f) < 0.02f;
+bool is_screen_root(const Pane* p, float w, float h) {
+    return !p->parent && w >= 1279.0f && std::fabs(w / h - 16.0f / 9.0f) < 0.02f;
 }
 
 // NX_UW_LAYOUT_TRACE: a layout's panes (4 levels), with their global position and size in layout units.
-void trace_tree(uint64_t pane, int depth) {
+void trace_tree(const Pane* p, int depth) {
     char name[25] = {};
-    std::memcpy(name, reinterpret_cast<const char*>(pane + 0xb0), 24);
-    const float m00 = pane_f(pane, 0x70), m11 = pane_f(pane, 0x84);
+    std::memcpy(name, p->name, 24);
+    const float m00 = p->global_matrix[0][0], m11 = p->global_matrix[1][1];
     log("uwtree %*s%-24s vt +%llx base %02x flags %02x pos %.0f,%.0f size %.0fx%.0f scale %.2f,%.2f global %.0f,%.0f x%.2f,%.2f",
-        depth * 2, "", name, (unsigned long long)(*reinterpret_cast<volatile uint64_t*>(pane) - kModuleBase),
-        *reinterpret_cast<volatile uint8_t*>(pane + 0x5b), *reinterpret_cast<volatile uint8_t*>(pane + 0x58),
-        double(pane_f(pane, 0x30)), double(pane_f(pane, 0x34)), double(pane_f(pane, 0x50)), double(pane_f(pane, 0x54)),
-        double(pane_f(pane, 0x48)), double(pane_f(pane, 0x4c)), double(pane_f(pane, 0x7c)), double(pane_f(pane, 0x8c)),
+        depth * 2, "", name, (unsigned long long)(uint64_t(p->vtable) - kModuleBase),
+        p->base_position, p->flags,
+        double(p->translate[0]), double(p->translate[1]), double(p->size[0]), double(p->size[1]),
+        double(p->scale[0]), double(p->scale[1]), double(p->global_matrix[0][3]), double(p->global_matrix[1][3]),
         double(m00), double(m11));
     if (depth >= 4) return;
-    const uint64_t head = pane + 0x20;
+    const nn::util::IntrusiveListNode* head = &p->children;
     int n = 0;
-    for (uint64_t node = *reinterpret_cast<volatile uint64_t*>(head + 8); node && node != head && n < 64;
-         node = *reinterpret_cast<volatile uint64_t*>(node + 8), n++)
-        trace_tree(node - 8, depth + 1);
+    for (const auto* node = head->next; node && node != head && n < 64; node = node->next, n++)
+        trace_tree(reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link)), depth + 1);
 }
 
 // main+27d4c0, nn::ui2d::Pane::Calculate(this = x0, DrawInfo&, CalculateContext&, bool), before its first instruction.
@@ -715,7 +706,8 @@ void pane_calculate(CPU& c) {
     const uint64_t pane = c.x[0];
     const float k = g_wanted_k.load(std::memory_order_relaxed);
     if (off || !pane) return;
-    const uint64_t vptr = *reinterpret_cast<volatile uint64_t*>(pane) - kModuleBase;
+    auto* p = as<Pane>(pane);
+    const uint64_t vptr = uint64_t(p->vtable) - kModuleBase;
     {  // DEBUG uw_probe file: a pane name; its state at each 30th Calculate
         static char probe[32] = {};
         static uint64_t next = 0, calls = 0;
@@ -729,20 +721,20 @@ void pane_calculate(CPU& c) {
                 std::fclose(fp);
             }
         }
-        if (probe[0] && std::strncmp(reinterpret_cast<const char*>(pane + 0xb0), probe, 24) == 0 && calls++ % 30 == 0)
+        if (probe[0] && std::strncmp(p->name, probe, 24) == 0 && calls++ % 30 == 0)
             log("uwprobe %llx %s vt +%llx parent %llx k %.4f flags %02x base %02x pos %.1f,%.1f scale %.3f,%.3f size %.0fx%.0f "
                 "global %.3f %.3f %.1f / %.3f %.3f %.1f lr main+%llx", (unsigned long long)pane, probe,
-                (unsigned long long)vptr, (unsigned long long)*reinterpret_cast<volatile uint64_t*>(pane + 0x18), double(k),
-                *reinterpret_cast<volatile uint8_t*>(pane + 0x58), *reinterpret_cast<volatile uint8_t*>(pane + 0x5b),
-                double(pane_f(pane, 0x30)), double(pane_f(pane, 0x34)), double(pane_f(pane, 0x48)), double(pane_f(pane, 0x4c)),
-                double(pane_f(pane, 0x50)), double(pane_f(pane, 0x54)), double(pane_f(pane, 0x70)), double(pane_f(pane, 0x74)),
-                double(pane_f(pane, 0x7c)), double(pane_f(pane, 0x80)), double(pane_f(pane, 0x84)), double(pane_f(pane, 0x8c)),
+                (unsigned long long)vptr, (unsigned long long)p->parent, double(k),
+                p->flags, p->base_position,
+                double(p->translate[0]), double(p->translate[1]), double(p->scale[0]), double(p->scale[1]),
+                double(p->size[0]), double(p->size[1]), double(p->global_matrix[0][0]), double(p->global_matrix[0][1]),
+                double(p->global_matrix[0][3]), double(p->global_matrix[1][0]), double(p->global_matrix[1][1]), double(p->global_matrix[1][3]),
                 (unsigned long long)(c.x[30] - kModuleBase));
     }
-    const bool root = *reinterpret_cast<volatile uint64_t*>(pane + 0x18) == 0;  // a layout's root pane (any class)
+    const bool root = !p->parent;  // a layout's root pane (any class)
     // Pictures and windows; and a screen mask (a parts pane named L_Mask: what is drawn beside it is cut away).
     const bool picture = vptr == kPictureVtable || vptr == kWindowVtable || vptr == kGamePictureVtable ||
-                         (vptr == kPartsVtable && std::memcmp(reinterpret_cast<const char*>(pane + 0xb0), "L_Mask", 6) == 0);
+                         (vptr == kPartsVtable && std::memcmp(p->name, "L_Mask", 6) == 0);
     // Plain panes (nn::ui2d::Pane, and the game's own null pane class): groups that may sit at a screen edge.
     const bool group = !root && (vptr == kNullVtable || vptr == kGameNullVtable);
     static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to look at
@@ -759,33 +751,32 @@ void pane_calculate(CPU& c) {
     const float kx = std::max(1.0f, k), ky = tall_edges ? std::max(1.0f, 1.0f / k) : 1.0f;
     if (root) {
         // The size the game gave it (followed), widened to the target when it is a screen layout.
-        follow(pane, 0x50, fix.set, fix.base, nullptr);
+        follow(p, p->size, fix.set, fix.base, nullptr);
         static const bool trace_roots = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
         static std::set<uint64_t> seen_roots;
         if (trace_roots && seen_roots.insert(pane).second) {
             char name[25] = {};
-            std::memcpy(name, reinterpret_cast<const char*>(pane + 0xb0), 24);
+            std::memcpy(name, p->name, 24);
             log("uwlayout root %llx: %s vt +%llx %.0fx%.0f", (unsigned long long)pane, name, (unsigned long long)vptr,
                 double(fix.base[0]), double(fix.base[1]));
         }
-        if (!is_screen_root(pane, fix.base[0], fix.base[1])) return void(g_panes.erase(pane));
+        if (!is_screen_root(p, fix.base[0], fix.base[1])) return void(g_panes.erase(pane));
         const float want[2] = {kx, ky};
-        follow(pane, 0x50, fix.set, fix.base, want);
+        follow(p, p->size, fix.set, fix.base, want);
         static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;  // each screen layout's tree, once
         static std::map<uint64_t, int> traced;
-        if (trace && ++traced[pane] == 60) trace_tree(pane, 0);
+        if (trace && ++traced[pane] == 60) trace_tree(p, 0);
         return;
     }
     // The screen layout this pane is in (its top root, widened above), and whether a pane above it was moved or
     // scaled here already.
     uint64_t top = 0;
     bool nested = false;
-    for (uint64_t p = *reinterpret_cast<volatile uint64_t*>(pane + 0x18), depth = 0; p && depth < 32; depth++) {
-        const uint64_t parent = *reinterpret_cast<volatile uint64_t*>(p + 0x18);
-        if (!parent) top = p;
-        else if (auto q = g_panes.find(p); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1] | q->second.set[0]))
+    int depth = 0;
+    for (const Pane* a = p->parent; a && depth < 32; a = a->parent, depth++) {
+        if (!a->parent) top = uint64_t(a);
+        else if (auto q = g_panes.find(uint64_t(a)); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1] | q->second.set[0]))
             nested = true;
-        p = parent;
     }
     const auto r = top ? g_panes.find(top) : g_panes.end();
     if (group) {
@@ -793,49 +784,49 @@ void pane_calculate(CPU& c) {
         // its place in the outer eighth of the layout (the keyboard's outer key columns, at 86%, are not), and not itself
         // as wide as the screen. Moved outward by the
         // width (or height) the target adds on that side, so it stays at the edge of the window.
-        follow(pane, 0x30, fix.tset, fix.tbase, nullptr);
-        const uint64_t parent = *reinterpret_cast<volatile uint64_t*>(pane + 0x18);
-        const float pm00 = pane_f(parent, 0x70), pm11 = pane_f(parent, 0x84);
-        const float gx = pane_f(parent, 0x7c) + pm00 * fix.tbase[0], gy = pane_f(parent, 0x8c) + pm11 * fix.tbase[1];
+        follow(p, p->translate, fix.tset, fix.tbase, nullptr);
+        const Pane* parent = p->parent;
+        const float pm00 = parent->global_matrix[0][0], pm11 = parent->global_matrix[1][1];
+        const float gx = parent->global_matrix[0][3] + pm00 * fix.tbase[0], gy = parent->global_matrix[1][3] + pm11 * fix.tbase[1];
         float shift[2] = {0.0f, 0.0f};
         if (r != g_panes.end() && !nested && std::fabs(pm00) > 1e-3f && std::fabs(pm11) > 1e-3f) {
             const float W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
-            const float w = std::fabs(pane_f(pane, 0x50) * pm00), h = std::fabs(pane_f(pane, 0x54) * pm11);
+            const float w = std::fabs(p->size[0] * pm00), h = std::fabs(p->size[1] * pm11);
             if (std::fabs(gx) >= W * 0.88f && w < W * 0.6f) shift[0] = std::copysign(W * (kx - 1.0f), gx) / pm00;
             if (std::fabs(gy) >= H * 0.88f && h < H * 0.6f) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
         }
         if (shift[0] == 0.0f && shift[1] == 0.0f) {
             if (fix.tset[0] | fix.tset[1]) {  // moved before: the game's place back
                 const float zero[2] = {0.0f, 0.0f};
-                follow(pane, 0x30, fix.tset, fix.tbase, zero, true);
+                follow(p, p->translate, fix.tset, fix.tbase, zero, true);
             }
             g_panes.erase(pane);
             return;
         }
-        follow(pane, 0x30, fix.tset, fix.tbase, shift, true);
+        follow(p, p->translate, fix.tset, fix.tbase, shift, true);
         static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
         static std::set<uint64_t> traced;
         if (trace && traced.insert(pane).second) {
             char name[25] = {};
-            std::memcpy(name, reinterpret_cast<const char*>(pane + 0xb0), 24);
+            std::memcpy(name, p->name, 24);
             log("uwlayout edge %llx: %s at %.0f,%.0f moved %.0f,%.0f", (unsigned long long)pane, name, double(gx), double(gy),
                 double(shift[0]), double(shift[1]));
         }
         return;
     }
     const float ty = std::max(1.0f, 1.0f / k);  // backgrounds cover the whole target, however tall
-    // A picture or window that covered the whole 16:9 layout last frame (its global matrix +0x70, layout units), under
+    // A picture or window that covered the whole 16:9 layout last frame (its global matrix, layout units), under
     // no other such pane: scaled up about its middle to cover the target.
-    follow(pane, 0x48, fix.set, fix.base, nullptr);
-    follow(pane, 0x30, fix.tset, fix.tbase, nullptr);
-    const float w = pane_f(pane, 0x50), h = pane_f(pane, 0x54);
-    const uint8_t basepos = *reinterpret_cast<volatile uint8_t*>(pane + 0x5b);
+    follow(p, p->scale, fix.set, fix.base, nullptr);
+    follow(p, p->translate, fix.tset, fix.tbase, nullptr);
+    const float w = p->size[0], h = p->size[1];
+    const uint8_t basepos = p->base_position;
     const float cx = (basepos & 3) == 1 ? w * 0.5f : (basepos & 3) == 2 ? -w * 0.5f : 0.0f;  // the middle, from the
     const float cy = (basepos >> 2 & 3) == 1 ? -h * 0.5f : (basepos >> 2 & 3) == 2 ? h * 0.5f : 0.0f;  // base point
     bool full = r != g_panes.end() && !nested, wide = false, tall = false, side = false;
     float side_f = 1.0f;  // a side band's horizontal scale
     if (full) {
-        const float m00 = pane_f(pane, 0x70), m03 = pane_f(pane, 0x7c), m11 = pane_f(pane, 0x84), m13 = pane_f(pane, 0x8c);
+        const float m00 = p->global_matrix[0][0], m03 = p->global_matrix[0][3], m11 = p->global_matrix[1][1], m13 = p->global_matrix[1][3];
         const float hw = std::fabs(m00) * w * 0.5f, hh = std::fabs(m11) * h * 0.5f;
         const float mx = m03 + m00 * cx, my = m13 + m11 * cy;  // its middle in the layout
         // (90%: a background under a pane an animation scales to 0.94 counts as one)
@@ -860,7 +851,7 @@ void pane_calculate(CPU& c) {
         // A band as tall as the layout on one side (to the middle at most), past its edge (the circle wipe's P_L_00 /
         // P_R_00, 1019 wide, to 1125 of 960; they meet in the middle when it closes): stretched outward about its inner edge, so its outer edge passes the target's by as much. The
         // squeeze left the scene showing beside it.
-        const float cur = fix.base[0] != 0.0f ? pane_f(pane, 0x48) / fix.base[0] : 1.0f;
+        const float cur = fix.base[0] != 0.0f ? p->scale[0] / fix.base[0] : 1.0f;
         const float hw0 = cur > 0.0f ? hw / cur : hw, half = r != g_panes.end() ? r->second.base[0] * 0.5f : 0.0f;
         if (!full && r != g_panes.end() && !nested && kx > 1.0f && !wide && tall_cover(my, hh, H) && m00 > 0.0f &&
             hw0 > 1.0f && (mx < 0.0f ? -(mx - hw) : mx + hw) >= half && (mx < 0.0f ? mx + hw : hw - mx) <= half * 0.05f) {
@@ -871,7 +862,7 @@ void pane_calculate(CPU& c) {
         static std::set<uint64_t> traced;
         if (trace && !full && w >= 1000.0f && traced.insert(pane).second) {
             char name[25] = {};
-            std::memcpy(name, reinterpret_cast<const char*>(pane + 0xb0), 24);
+            std::memcpy(name, p->name, 24);
             log("uwlayout large %llx: %s vt +%llx %.0fx%.0f mid %.0f,%.0f half %.0fx%.0f", (unsigned long long)pane, name,
                 (unsigned long long)vptr, double(w), double(h), double(mx), double(my), double(hw), double(hh));
         }
@@ -879,8 +870,8 @@ void pane_calculate(CPU& c) {
     if (!full) {
         if (fix.set[0]) {  // scaled before (another aspect, or no longer full-screen): the game's values back
             const float one[2] = {1.0f, 1.0f}, zero[2] = {0.0f, 0.0f};
-            follow(pane, 0x48, fix.set, fix.base, one);
-            follow(pane, 0x30, fix.tset, fix.tbase, zero, true);
+            follow(p, p->scale, fix.set, fix.base, one);
+            follow(p, p->translate, fix.tset, fix.tbase, zero, true);
         }
         g_panes.erase(pane);
         return;
@@ -903,18 +894,18 @@ void pane_calculate(CPU& c) {
     float want[2] = {wide && tall ? cover : wide ? kx : 1.0f, wide && tall ? cover : tall ? ty : 1.0f};
     float shift[2] = {-(want[0] - 1.0f) * fix.base[0] * cx, -(want[1] - 1.0f) * fix.base[1] * cy};  // middle kept
     if (side) {  // the inner edge kept (local x: cx + w / 2 on the left side, cx - w / 2 on the right)
-        const float inner = cx + (pane_f(pane, 0x7c) + pane_f(pane, 0x70) * cx < 0.0f ? w : -w) * 0.5f;
+        const float inner = cx + (p->global_matrix[0][3] + p->global_matrix[0][0] * cx < 0.0f ? w : -w) * 0.5f;
         want[0] = side_f, want[1] = 1.0f;
         shift[0] = (1.0f - side_f) * fix.base[0] * inner, shift[1] = 0.0f;
     }
-    follow(pane, 0x48, fix.set, fix.base, want);
-    follow(pane, 0x30, fix.tset, fix.tbase, shift, true);
+    follow(p, p->scale, fix.set, fix.base, want);
+    follow(p, p->translate, fix.tset, fix.tbase, shift, true);
     fix.applied[0] = side ? 1.0f : want[0], fix.applied[1] = side ? 1.0f : want[1];  // side bands: `cur` above
     static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
     static std::set<uint64_t> traced;
     if (trace && traced.insert(pane).second) {
         char name[25] = {};
-        std::memcpy(name, reinterpret_cast<const char*>(pane + 0xb0), 24);
+        std::memcpy(name, p->name, 24);
         log("uwlayout cover %llx: %s %.0fx%.0f base %02x x%.2f", (unsigned long long)pane, name, double(w), double(h), basepos, double(cover));
     }
 }

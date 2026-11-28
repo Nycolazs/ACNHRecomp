@@ -361,18 +361,18 @@ bool clear_once_site(uint64_t lr) {
 void SetRenderTargets(CPU& c) {
     if (trace_record())
         log("rec %llx SetRenderTargets n %llu: %llx %llx depth %llx (lr %s)", (unsigned long long)c.x[0],
-            (unsigned long long)c.x[1], (unsigned long long)(c.x[2] && c.x[1] ? ld<uint64_t>(c.x[2]) : 0),
-            (unsigned long long)(c.x[2] && c.x[1] > 1 ? ld<uint64_t>(c.x[2] + 8) : 0), (unsigned long long)c.x[4],
+            (unsigned long long)c.x[1], (unsigned long long)(c.x[2] && c.x[1] ? as<uint64_t>(c.x[2])[0] : 0),
+            (unsigned long long)(c.x[2] && c.x[1] > 1 ? as<uint64_t>(c.x[2])[1] : 0), (unsigned long long)c.x[4],
             describe(c.x[30]).c_str());
     Cmd cmd{Cmd::SetRenderTargets};
     uint32_t n = std::min<uint32_t>(uint32_t(c.x[1]), 8);
     cmd.n = n;
-    for (uint32_t k = 0; k < n && c.x[2]; k++) cmd.a[k] = ld<uint64_t>(c.x[2] + 8 * k);
+    for (uint32_t k = 0; k < n && c.x[2]; k++) cmd.a[k] = as<uint64_t>(c.x[2])[k];
     cmd.a[8] = c.x[4];  // depth/stencil
     // The views pick the level and layer rendered to (a bloom chain renders each mip of one texture in turn).
     TargetViews tv;
     for (uint32_t k = 0; k < n && c.x[3]; k++) {
-        ViewInfo v = read_view(c, ld<uint64_t>(c.x[3] + 8 * k));
+        ViewInfo v = read_view(c, as<uint64_t>(c.x[3])[k]);
         tv.level[k] = uint8_t(v.base_level), tv.layer[k] = uint16_t(v.min_layer), tv.format[k] = uint16_t(v.format);
     }
     ViewInfo dv = read_view(c, c.x[5]);
@@ -447,7 +447,7 @@ void CallCommands(CPU& c) {
     g_calls += n;
     for (uint32_t k = 0; k < n; k++) {
         Cmd cmd{Cmd::CallList};
-        cmd.a[0] = ld<uint64_t>(c.x[2] + 8 * k);
+        cmd.a[0] = as<uint64_t>(c.x[2])[k];
         record(c.x[0], cmd);
         if (skin_lists_on())
             if (auto l = peek_list(cmd.a[0]); l && l->skinned && g_skin_calls++ < 40)

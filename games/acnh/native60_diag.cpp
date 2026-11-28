@@ -11,6 +11,8 @@
 
 #include <nx/runtime.h>
 
+#include "acnh_types.h"
+
 namespace nx {
 
 namespace nvn {
@@ -53,7 +55,7 @@ void scan(float ax, float az) {
         for (uint64_t a = lo; a + 12 <= hi; a += 4) {
             float x = ld<float>(a);
             if (!(std::fabs(x - ax) < 6.0f)) continue;
-            float y = ld<float>(a + 4), z = ld<float>(a + 8);
+            float y = as<float>(a)[1], z = as<float>(a)[2];
             if (std::fabs(z - az) < 25.0f && y > -5.0f && y < 40.0f && g_cands.size() < 20000) g_cands.push_back({a, x, y, z});
         }
     }
@@ -65,7 +67,8 @@ void scan(float ax, float az) {
 void rescan() {
     int shown = 0;
     for (const Cand& c : g_cands) {
-        float x = ld<float>(c.addr), y = ld<float>(c.addr + 4), z = ld<float>(c.addr + 8);
+        const float* p = as<float>(c.addr);
+        float x = p[0], y = p[1], z = p[2];
         float d = std::fabs(x - c.x) + std::fabs(z - c.z);
         if (d > 1.0f && d < 200.0f && std::fabs(y) < 3.0f && (c.addr < 0x502dc00000ull || c.addr > 0x502dd00000ull) && shown < 400) {
             shown++;
@@ -76,17 +79,18 @@ void rescan() {
     log("native60diag: rescan: %d moved", shown);
 }
 
-// sead::LookAtCamera::doUpdateMatrix (main+37e4624): pos at this+0x38, at this+0x44.
+// sead::LookAtCamera::doUpdateMatrix (main+37e4624).
 void lookat_update(CPU& c) {
     nvn::temporal_lookat_hook(c);
     if (!std::getenv("NX_NATIVE60_TRACE")) return;
-    uint64_t cam = c.x[0];
-    if (cam < kHeapBase || cam >= kHeapBase + kHeapMax) return;
+    uint64_t address = c.x[0];
+    if (address < kHeapBase || address >= kHeapBase + kHeapMax) return;
     // The field camera: looks down at a target 10 units above the ground.
-    if (std::fabs(ld<float>(cam + 0x48) - 10.0f) > 0.5f || ld<float>(cam + 0x3c) <= ld<float>(cam + 0x48)) return;
+    const auto* cam = as<sead::LookAtCamera>(address);
+    if (std::fabs(cam->at[1] - 10.0f) > 0.5f || cam->pos[1] <= cam->at[1]) return;
     static int calls = 0;
     if (++calls % 30) return;
-    if (take("scan1")) scan(ld<float>(cam + 0x44), ld<float>(cam + 0x4c));
+    if (take("scan1")) scan(cam->at[0], cam->at[2]);
     if (take("scan2")) rescan();
     if (take("watchnow")) {
         unsigned long long a[4] = {};
@@ -95,7 +99,7 @@ void lookat_update(CPU& c) {
             while (n < 4 && std::fscanf(f, "%llx", &a[n]) == 1) n++;
             std::fclose(f);
         }
-        if (!n) a[n++] = cam + 0x44;
+        if (!n) a[n++] = uint64_t(cam->at);
         FILE* o = std::fopen(root_file("watch.txt").c_str(), "w");
         for (int k = 0; k < n; k++) std::fprintf(o, "%llu ", a[k]), log("native60diag: watching %llx", a[k]);
         std::fprintf(o, "\n");

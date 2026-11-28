@@ -31,8 +31,7 @@ void set_shaders(CPU& c, size_t stride) {
     std::vector<const ShaderInfo*> shaders;
     uint32_t missing = 0;
     for (int k = 0; k < int(c.x[1]); k++) {
-        uint64_t entry = c.x[2] + uint64_t(k) * stride;
-        uint64_t code = ld<uint64_t>(entry), control = ld<uint64_t>(entry + 8);
+        auto [code, control] = *as<ShaderData>(c.x[2] + uint64_t(k) * stride);
         uint64_t offset = 0;
         MemoryPool* pool = pool_at_gpu(code, &offset);
         if (!pool || !control) {

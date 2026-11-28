@@ -25,7 +25,8 @@ void bind_ranges(CPU& c, Cmd::Op op) {
     for (int32_t k = 0; k < count && c.x[4]; k++) {
         Cmd cmd{op};
         cmd.i[0] = stage, cmd.i[1] = first + k;
-        cmd.a[0] = ld<uint64_t>(c.x[4] + 16ull * k), cmd.a[1] = ld<uint64_t>(c.x[4] + 16ull * k + 8);
+        const BufferRange& range = as<BufferRange>(c.x[4])[k];
+        cmd.a[0] = range.address, cmd.a[1] = range.size;
         record(c.x[0], cmd);
     }
 }
@@ -67,7 +68,7 @@ void BindTextures(CPU& c) {
     for (int32_t k = 0; k < count && c.x[4]; k++) {
         Cmd cmd{Cmd::BindTexture};
         cmd.i[0] = stage, cmd.i[1] = first + k;
-        cmd.a[0] = ld<uint64_t>(c.x[4] + 8ull * k);
+        cmd.a[0] = as<uint64_t>(c.x[4])[k];
         record(c.x[0], cmd);
     }
 }
@@ -77,7 +78,8 @@ void BindVertexBuffers(CPU& c) {
     for (int32_t k = 0; k < count && c.x[3]; k++) {
         Cmd cmd{Cmd::BindVertexBuffer};
         cmd.i[0] = first + k;
-        cmd.a[0] = ld<uint64_t>(c.x[3] + 16ull * k), cmd.a[1] = ld<uint64_t>(c.x[3] + 16ull * k + 8);
+        const BufferRange& range = as<BufferRange>(c.x[3])[k];
+        cmd.a[0] = range.address, cmd.a[1] = range.size;
         record(c.x[0], cmd);
     }
 }
@@ -85,7 +87,7 @@ void BindVertexBuffers(CPU& c) {
 void SetViewports(CPU& c) {
     if (c.x[1] != 0 || int32_t(c.x[2]) < 1 || !c.x[3]) return;  // viewport 0 only
     Cmd cmd{Cmd::SetViewport};
-    for (int k = 0; k < 4; k++) cmd.i[k] = int32_t(std::lround(ld<float>(c.x[3] + 4ull * k)));
+    for (int k = 0; k < 4; k++) cmd.i[k] = int32_t(std::lround(as<float>(c.x[3])[k]));
     record(c.x[0], cmd);
     static std::atomic<int> logged{0};
     if ((cmd.i[3] < 0 || cmd.i[2] < 0) && logged++ < 10)
@@ -95,14 +97,14 @@ void SetViewports(CPU& c) {
 void SetScissors(CPU& c) {
     if (c.x[1] != 0 || int32_t(c.x[2]) < 1 || !c.x[3]) return;
     Cmd cmd{Cmd::SetScissor};
-    for (int k = 0; k < 4; k++) cmd.i[k] = ld<int32_t>(c.x[3] + 4ull * k);
+    for (int k = 0; k < 4; k++) cmd.i[k] = as<int32_t>(c.x[3])[k];
     record(c.x[0], cmd);
 }
 
 void SetDepthRanges(CPU& c) {
     if (c.x[1] != 0 || int32_t(c.x[2]) < 1 || !c.x[3]) return;
     Cmd cmd{Cmd::SetDepthRange};
-    cmd.f[0] = ld<float>(c.x[3]), cmd.f[1] = ld<float>(c.x[3] + 4);
+    cmd.f[0] = as<float>(c.x[3])[0], cmd.f[1] = as<float>(c.x[3])[1];
     record(c.x[0], cmd);
 }
 
@@ -144,7 +146,7 @@ void BindImages(CPU& c) {
     for (int32_t k = 0; k < count && c.x[4]; k++) {
         Cmd cmd{Cmd::BindImage};
         cmd.i[0] = stage, cmd.i[1] = first + k;
-        cmd.a[0] = ld<uint64_t>(c.x[4] + 8ull * k);
+        cmd.a[0] = as<uint64_t>(c.x[4])[k];
         record(c.x[0], cmd);
     }
 }
@@ -204,7 +206,7 @@ DeferredValues deferred_snapshot(const std::vector<std::shared_ptr<CmdList>>& li
             } else if (c.op == Cmd::BindDeferred && c.n <= 64 && !v.count(c.a[0])) {
                 uint32_t words = c.mask >= 2 ? 2 : 1;  // ranges {address, size}, handles
                 std::vector<uint64_t> vals(size_t(c.n) * words);
-                for (size_t k = 0; k < vals.size(); k++) vals[k] = ld<uint64_t>(c.a[0] + 8 * k);
+                for (size_t k = 0; k < vals.size(); k++) vals[k] = as<uint64_t>(c.a[0])[k];
                 v.emplace(c.a[0], std::move(vals));
             }
         }

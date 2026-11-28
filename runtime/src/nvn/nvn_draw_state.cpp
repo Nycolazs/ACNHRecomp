@@ -64,7 +64,7 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
                 auto value = [&](uint32_t w) {  // the submit's snapshot, else the memory now
                     size_t at = size_t(k) * words + w;
                     return dv && it != dv->end() && at < it->second.size() ? it->second[at]
-                                                                            : ld<uint64_t>(c.a[0] + 8 * at);
+                                                                            : as<uint64_t>(c.a[0])[at];
                 };
                 int slot = c.i[1] + int(k);
                 if (c.mask == 0 && slot >= 0 && slot < 32) s.textures[st][slot] = value(0);
