@@ -400,6 +400,21 @@ bool is_projection(uint64_t object) {
     return readable(object, 0xC0) && uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kProjectionVtable;
 }
 
+// Whether a projection is the 3D UI layer's (c3D_UI: the design editor's easel) or a copy the game made of it, whose
+// near, far and field of view are the same. The game keeps the renderer at main+59e9268 (3.0.3).
+bool is_ui_projection(const sead::PerspectiveProjection* p) {
+    const auto* renderer = *as<agl::lyr::Renderer*>(kModuleBase + 0x59e9268);
+    if (!readable(uint64_t(renderer), sizeof *renderer) || renderer->layer_capacity < 3) return false;
+
+    if (!readable(uint64_t(renderer->layers), 3 * sizeof renderer->layers[0])) return false;
+
+    const agl::lyr::Layer* layer = renderer->layers[2];
+    if (!readable(uint64_t(layer), sizeof *layer) || !is_projection(uint64_t(layer->projection))) return false;
+
+    const sead::PerspectiveProjection& ui = *layer->projection;
+    return p->near_z == ui.near_z && p->far_z == ui.far_z && p->fovy == ui.fovy;
+}
+
 // One projection for the wanted k (under g_cam_lock). `dirty`: mark it for sead to make the matrix again.
 void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     if (c.skip) return;
@@ -435,7 +450,8 @@ void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     // frustum) on top of the game's own, which is followed when the game sets it again. The game copies
     // projections it has seen jittered (field and room copies of the main one): an offset under a pixel's width is
     // ours, not the game's, so its own is 0 then (taken as is, the copies were jittered twice).
-    if (world && temporal_on()) {
+    // Not the 3D UI layer's, which DLSS / FSR never see: jittered, the design editor's easel shook.
+    if (world && temporal_on() && !is_ui_projection(p)) {
         const uint32_t ox = bits_of(p->offset[0]), oy = bits_of(p->offset[1]);
         auto own = [](uint32_t b) { return std::fabs(f32_of(b)) < 0.002f ? 0.0f : f32_of(b); };
         if (ox != c.offset_set[0] || oy != c.offset_set[1]) c.offset_base[0] = own(ox), c.offset_base[1] = own(oy);

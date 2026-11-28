@@ -2,6 +2,7 @@
 // _unk_XX are bytes nobody has named yet, ptr_XX fields whose use is not known.
 #pragma once
 
+#include "types/agl.h"
 #include "types/game.h"
 #include "types/lp.h"
 #include "types/nn.h"
