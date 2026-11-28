@@ -494,8 +494,11 @@ void projection_update(CPU& c) {
                 double(p->offset[1]),
                 (unsigned long long)(c.x[30] - kModuleBase));
         }
-        if (g_cams.size() == 1 || (g_cams.size() & (g_cams.size() - 1)) == 0)
+        static size_t most = 0;  // the game makes some cameras anew each frame
+        if (g_cams.size() > most && (g_cams.size() & (g_cams.size() - 1)) == 0) {
+            most = g_cams.size();
             log("nvn: screen scale: %zu camera projections seen", g_cams.size());
+        }
     }
     rewrite(object, it->second, k, false);  // made right after this: no need to mark it
 }
