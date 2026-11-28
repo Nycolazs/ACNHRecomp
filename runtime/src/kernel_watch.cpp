@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "kernel_state.h"
+#include <nx/guest.h>
 #include "platform.h"
 
 namespace nx {
@@ -26,10 +27,10 @@ void backtrace(CPU& c) {
     for (int k = 0; k < 24 && fp && (fp & 7) == 0; k++) {
         const VmInfo v = vm_query(fp);
         if (v.state == kMemFree) break;
-        uint64_t lr = ld<uint64_t>(fp + 8);
+        uint64_t lr = as<FrameRecord>(fp)->lr;
         if (!lr) break;
         log("  #%-2d %s  (fp %llx)", k, describe(lr).c_str(), (unsigned long long)fp);
-        fp = ld<uint64_t>(fp);
+        fp = uint64_t(as<FrameRecord>(fp)->previous);
     }
 }
 
@@ -141,10 +142,10 @@ static void dump_threads() {
         std::string chain = describe(t->ctx.x[30]);
         uint64_t fp = t->ctx.x[29];
         for (int k = 0; k < 12 && fp && (fp & 7) == 0 && fp >= kModuleBase; k++) {
-            uint64_t lr = ld<uint64_t>(fp + 8);
+            uint64_t lr = as<FrameRecord>(fp)->lr;
             if (!lr) break;
             chain += " < " + describe(lr);
-            uint64_t next = ld<uint64_t>(fp);
+            uint64_t next = uint64_t(as<FrameRecord>(fp)->previous);
             if (next <= fp) break;
             fp = next;
         }

@@ -161,15 +161,15 @@ std::shared_ptr<Service> library_applet(uint32_t applet_id, uint32_t mode) {
                 } else {
                     log("am: playerSelect UiMode %u not handled", ui);
                 }
-                out.assign(0x18, 0);  // PselUiReturnArg {u64 result; Uid}
+                PselUiReturnArg answer{};
                 if (u.valid()) {
-                    std::memcpy(out.data() + 8, &u.lo, 8);
-                    std::memcpy(out.data() + 16, &u.hi, 8);
+                    answer.uid = {u.lo, u.hi};
                     user_opened(u.lo, u.hi);
                 } else {
-                    uint64_t cancelled = 0x2;  // nothing chosen
-                    std::memcpy(out.data(), &cancelled, 8);
+                    answer.result = 2;  // nothing chosen
                 }
+                const auto* p = reinterpret_cast<const uint8_t*>(&answer);
+                out.assign(p, p + sizeof answer);
             } else {
                 log("am: library applet 0x%x is not emulated; answering with an empty output", st->id);
             }

@@ -9,11 +9,14 @@
 #include <ctime>
 #include <mutex>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "game_clock.h"
 #include "platform.h"
 #include "nextendo.h"
+#include "types/calendar.h"
+#include "types/clock.h"
 
 namespace nx {
 
@@ -43,30 +46,22 @@ long gmt_offset(const std::tm& tm, int64_t t) {
 #endif
 }
 
-// CalendarTime {s16 year; s8 month 1-12; s8 day; s8 hour; s8 minute; s8 second; u8 pad} (8 bytes).
-void write_calendar(uint64_t p, const std::tm& tm) {
-    st<int16_t>(p, int16_t(tm.tm_year + 1900));
-    st<int8_t>(p + 2, int8_t(tm.tm_mon + 1));
-    st<int8_t>(p + 3, int8_t(tm.tm_mday));
-    st<int8_t>(p + 4, int8_t(tm.tm_hour));
-    st<int8_t>(p + 5, int8_t(tm.tm_min));
-    st<int8_t>(p + 6, int8_t(tm.tm_sec));
-    st<int8_t>(p + 7, 0);
+void write_calendar(uint64_t address, const std::tm& tm) {
+    *as<CalendarTime>(address) = calendar_time(tm);
 }
 
-// CalendarAdditionalInfo {s32 day of week 0-6; s32 day of year 0-365; char time zone[8]; s32 is DST; s32 UTC offset
-// in seconds} (0x18 bytes).
-void write_additional(uint64_t p, const std::tm& tm, int64_t t) {
+void write_additional(uint64_t address, const std::tm& tm, int64_t t) {
+    auto* p = as<CalendarAdditionalInfo>(address);
     if (!p) return;
-    st<int32_t>(p, tm.tm_wday);
-    st<int32_t>(p + 4, tm.tm_yday);
-    char zone[8] = {};
+
+    p->day_of_week = tm.tm_wday;
+    p->day_of_year = tm.tm_yday;
+    std::memset(p->time_zone, 0, sizeof p->time_zone);
 #if !defined(_WIN32)
-    if (tm.tm_zone) std::strncpy(zone, tm.tm_zone, sizeof zone - 1);
+    if (tm.tm_zone) std::strncpy(p->time_zone, tm.tm_zone, sizeof p->time_zone - 1);
 #endif
-    std::memcpy(reinterpret_cast<void*>(p + 8), zone, sizeof zone);
-    st<int32_t>(p + 0x10, tm.tm_isdst > 0 ? 1 : 0);
-    st<int32_t>(p + 0x14, int32_t(gmt_offset(tm, t)));
+    p->is_dst = tm.tm_isdst > 0 ? 1 : 0;
+    p->utc_offset = int32_t(gmt_offset(tm, t));
 }
 
 void current_time(CPU& c) {  // Result GetCurrentTime(PosixTime*)
@@ -114,10 +109,7 @@ void gettimeofday_(CPU& c) {
         }
         sec = base_s + us / 1000000, usec = us % 1000000;
     }
-    if (c.x[0]) {
-        st<int64_t>(c.x[0], sec);
-        st<int64_t>(c.x[0] + 8, usec);
-    }
+    if (c.x[0]) *as<TimeVal>(c.x[0]) = {sec, usec};
     c.x[0] = 0;
 }
 void time_(CPU& c) {
@@ -156,15 +148,16 @@ void ToCalendarTime(CPU& c) {
 // Result ToPosixTime(int* count, PosixTime* out, int max, const CalendarTime&, const TimeZoneRule&): local calendar
 // time to POSIX time (one answer; DST gaps and overlaps resolved by mktime).
 void ToPosixTime(CPU& c) {
-    uint64_t count = c.x[0], out = c.x[1], cal = c.x[3];
+    uint64_t count = c.x[0], out = c.x[1];
+    const auto* cal = as<CalendarTime>(c.x[3]);
     int max = int(c.x[2]);
     std::tm tm{};
-    tm.tm_year = ld<int16_t>(cal) - 1900;
-    tm.tm_mon = ld<int8_t>(cal + 2) - 1;
-    tm.tm_mday = ld<int8_t>(cal + 3);
-    tm.tm_hour = ld<int8_t>(cal + 4);
-    tm.tm_min = ld<int8_t>(cal + 5);
-    tm.tm_sec = ld<int8_t>(cal + 6);
+    tm.tm_year = cal->year - 1900;
+    tm.tm_mon = cal->month - 1;
+    tm.tm_mday = cal->day;
+    tm.tm_hour = cal->hour;
+    tm.tm_min = cal->minute;
+    tm.tm_sec = cal->second;
     tm.tm_isdst = -1;
     int64_t t = int64_t(std::mktime(&tm));
     if (max >= 1 && out) st<int64_t>(out, t);

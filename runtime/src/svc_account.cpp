@@ -6,6 +6,8 @@
 #include <string>
 #include <thread>
 
+#include <nx/guest.h>
+
 #include "ipc.h"
 #include "nextendo.h"
 #include "users.h"
@@ -58,47 +60,43 @@ std::shared_ptr<std::vector<uint8_t>> storage_blob(const std::shared_ptr<Service
     return p ? p->blob : nullptr;
 }
 
+namespace {
+constexpr uint32_t kPreselectedUserMagic = 0xC79497CA;
+}  // namespace
+
 std::shared_ptr<Service> preselected_user_storage() {
     UserInfo u = user_boot();
-    std::vector<uint8_t> d(0x88, 0);
-    uint32_t magic = 0xC79497CA, selected = 1;
-    std::memcpy(d.data(), &magic, 4);
-    std::memcpy(d.data() + 4, &selected, 4);
-    std::memcpy(d.data() + 8, &u.lo, 8);
-    std::memcpy(d.data() + 16, &u.hi, 8);
+    const PreselectedUser user = {.magic = kPreselectedUserMagic, .selected = 1, .uid = {u.lo, u.hi}};
     log("account: preselected user %s", u.nickname.c_str());
-    return make_storage(std::move(d));
+    const auto* p = reinterpret_cast<const uint8_t*>(&user);
+    return make_storage(std::vector<uint8_t>(p, p + sizeof user));
 }
 
 namespace {
 
 void push_uid(IpcCtx& c, const UserInfo& u) {
-    c.push<uint64_t>(u.lo);
-    c.push<uint64_t>(u.hi);
+    c.push(Uid{u.lo, u.hi});
 }
 
 void write_uid_list(IpcCtx& c) {
     Buffer out = c.out_buf(0);
     if (out.addr && out.size >= 16) {
         std::memset(reinterpret_cast<void*>(out.addr), 0, out.size);
+        auto* uids = as<Uid>(out.addr);
         size_t i = 0;
         for (auto& u : users_all()) {
-            if ((i + 1) * 16 > out.size) break;
-            st<uint64_t>(out.addr + i * 16, u.lo);
-            st<uint64_t>(out.addr + i * 16 + 8, u.hi);
-            i++;
+            if ((i + 1) * sizeof(Uid) > out.size) break;
+            uids[i++] = {u.lo, u.hi};
         }
     }
 }
 
 std::shared_ptr<Service> profile(UserInfo user) {
     auto s = std::make_shared<Service>("IProfile");
-    auto base = [user](IpcCtx& c) {  // ProfileBase {Uid; u64 last_edit; char nickname[0x20]}
-        push_uid(c, user);
-        c.push<uint64_t>(0);
-        char name[0x20] = {};
-        std::memcpy(name, user.nickname.c_str(), std::min<size_t>(user.nickname.size(), 0x1F));
-        for (char ch : name) c.push<char>(ch);
+    auto base = [user](IpcCtx& c) {
+        ProfileBase b = {.uid = {user.lo, user.hi}};
+        std::memcpy(b.nickname, user.nickname.c_str(), std::min(user.nickname.size(), sizeof b.nickname - 1));
+        c.push(b);
     };
     s->cmds[0] = [base](IpcCtx& c) {  // Get(out UserData buffer) -> ProfileBase
         Buffer out = c.out_buf(0);

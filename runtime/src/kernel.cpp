@@ -16,9 +16,11 @@
 #include <vector>
 
 #include <nx/game.h>
+#include <nx/guest.h>
 
 #include "kernel_state.h"
 #include "platform.h"
+#include "types/svc.h"
 
 namespace nx {
 
@@ -361,16 +363,16 @@ static uint32_t svc_signal_to_address(uint64_t addr, uint32_t type, int32_t valu
     return 0;
 }
 
-static uint32_t svc_wait_synchronization(CPU& c, uint64_t handles, int32_t count, int64_t timeout) {
+static uint32_t svc_wait_synchronization(CPU& c, const uint32_t* handles, int32_t count, int64_t timeout) {
     std::unique_lock lk(g_k);
     std::vector<std::shared_ptr<KObject>> objs;
     for (int i = 0; i < count; i++) {
-        auto o = handle_get(ld<uint32_t>(handles + 4 * i));
+        auto o = handle_get(handles[i]);
         if (!o) {  // invalid handle: usually an event a stubbed service command never handed out
             static std::set<uint32_t> seen;
-            if (seen.insert(ld<uint32_t>(handles + 4 * i)).second)
+            if (seen.insert(handles[i]).second)
             {
-                log("svcWaitSynchronization: invalid handle %x (lr %s)", ld<uint32_t>(handles + 4 * i),
+                log("svcWaitSynchronization: invalid handle %x (lr %s)", handles[i],
                     describe(c.x[30]).c_str());
                 backtrace(c);
             }
@@ -469,14 +471,12 @@ uint32_t create_main_thread(uint64_t stack_size) {
 // ---- dispatch -------------------------------------------------------------------------------------------------
 
 static void write_meminfo(uint64_t p, const VmInfo& v) {
-    st<uint64_t>(p + 0, v.addr);
-    st<uint64_t>(p + 8, v.size);
-    st<uint32_t>(p + 16, v.state);
-    st<uint32_t>(p + 20, 0);  // attribute
-    st<uint32_t>(p + 24, v.perm);
-    st<uint32_t>(p + 28, 0);
-    st<uint32_t>(p + 32, 0);
-    st<uint32_t>(p + 36, 0);
+    *as<MemoryInfo>(p) = {
+        .address = v.addr,
+        .size = v.size,
+        .state = v.state,
+        .permission = v.perm,
+    };
 }
 
 static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
@@ -637,7 +637,7 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
             handle_close(uint32_t(c.x[0]));
             break;
         case 0x18:  // WaitSynchronization(out idx, handles x1, count w2, timeout x3)
-            rc = svc_wait_synchronization(c, c.x[1], int32_t(c.x[2]), int64_t(c.x[3]));
+            rc = svc_wait_synchronization(c, as<uint32_t>(c.x[1]), int32_t(c.x[2]), int64_t(c.x[3]));
             break;
         case 0x19: {  // CancelSynchronization(thread handle)
             auto t = std::dynamic_pointer_cast<KThread>(handle_get(uint32_t(c.x[0])));

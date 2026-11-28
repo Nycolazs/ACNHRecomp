@@ -1,7 +1,11 @@
 // Host TCP/UDP sockets + GetAddrInfo with Nextendo DNS redirect, used when online_services_active().
 #pragma once
 
+#include <cstdint>
+
 #include <nx/cpu.h>
+
+#include "types/socket.h"
 
 namespace nx {
 

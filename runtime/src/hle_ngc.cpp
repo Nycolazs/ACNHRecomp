@@ -2,6 +2,8 @@
 // (1.0.0, 2.0.7), whose ProfanityFilter::Initialize mounts the console's NgWord system data (0100000000000806)
 // through fsp-srv at boot; there is no such archive here and the SDK read a null storage (docs/VERSIONS.md). Names,
 // messages and designs are passed through unchanged, as on a console whose filter found nothing.
+#include <cstring>
+
 #include <nx/runtime.h>
 
 namespace nx {
@@ -16,7 +18,7 @@ void ok(CPU& c) { c.x[0] = kOk; }
 // ProfanityFilter::CheckProfanityWords(uint32_t* results, uint32_t pattern, const char16_t** words, size_t count):
 // one bit set per pattern a word matched; none here.
 void CheckProfanityWords(CPU& c) {
-    for (uint64_t k = 0; c.x[1] && k < c.x[4]; k++) st<uint32_t>(c.x[1] + 4 * k, 0);
+    if (c.x[1]) std::memset(reinterpret_cast<void*>(c.x[1]), 0, c.x[4] * sizeof(uint32_t));
     c.x[0] = kOk;
 }
 

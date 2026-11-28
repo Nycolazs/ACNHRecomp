@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "types/account.h"
+
 namespace nx {
 
 constexpr size_t kMaxUsers = 8;  // the Switch's limit

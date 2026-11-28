@@ -34,12 +34,14 @@
 #include <thread>
 #include <vector>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "ipc.h"
 #include "kernel.h"
 #include "platform.h"
 #include "saves.h"
+#include "types/olsc.h"
 #include "ui/ui.h"
 
 namespace nx {
@@ -55,8 +57,6 @@ const uint32_t kNotDone = olsc_error(905);
 const uint32_t kBusy = olsc_error(906);       // a backup or restore is already running
 const uint32_t kNoCache = olsc_error(1200);   // GetSaveDataBackupInfoCache with no backup
 
-constexpr size_t kInfoSize = 0x410;  // backup info: +0 id, +8 posix time, +0x10 custom block
-constexpr size_t kCustomSize = 0x400;
 constexpr int kMaxWaitSeconds = 120;  // a backup copies 10-40 MB on this disk
 
 // ---- local state ----------------------------------------------------------------------------------------------
@@ -245,11 +245,9 @@ void backup_if_changed() {
     }).detach();
 }
 
-void write_info(uint64_t addr, const Backup& b) {
-    std::memset(reinterpret_cast<void*>(addr), 0, kInfoSize);
-    std::memcpy(reinterpret_cast<void*>(addr), &b.id, 8);
-    std::memcpy(reinterpret_cast<void*>(addr + 8), &b.time, 8);
-    std::memcpy(reinterpret_cast<void*>(addr + 0x10), b.custom.data(), std::min(b.custom.size(), kCustomSize));
+void write_info(BackupInfo& info, const Backup& b) {
+    info = {.id = b.id, .time = b.time};
+    std::memcpy(info.custom, b.custom.data(), std::min(b.custom.size(), sizeof info.custom));
 }
 
 // ---- IPC ------------------------------------------------------------------------------------------------------
@@ -345,8 +343,8 @@ std::shared_ptr<Service> make_list_async() {
         const uint32_t from = ctx.arg<uint32_t>(0);
         const Buffer out = ctx.out_buf(0);
         uint32_t n = 0;
-        for (size_t k = from; k < items->size() && (n + 1) * kInfoSize <= out.size; k++, n++)
-            write_info(out.addr + n * kInfoSize, (*items)[k]);
+        for (size_t k = from; k < items->size() && (n + 1) * sizeof(BackupInfo) <= out.size; k++, n++)
+            write_info(as<BackupInfo>(out.addr)[n], (*items)[k]);
         ctx.push<uint32_t>(n);
         return 0u;
     };
@@ -378,7 +376,7 @@ std::shared_ptr<Service> make_olsc(const char* name) {
         std::vector<uint8_t> bytes;
         if (in.addr) {
             const auto* p = reinterpret_cast<const uint8_t*>(in.addr);
-            bytes.assign(p, p + std::min<uint64_t>(in.size, kCustomSize));
+            bytes.assign(p, p + std::min<uint64_t>(in.size, sizeof BackupInfo::custom));
         }
         const std::string b64 = b64_encode(bytes);
         update_state([&](State& st) { st.custom = b64; });
@@ -392,7 +390,7 @@ std::shared_ptr<Service> make_olsc(const char* name) {
         Backup b;
         if (!current_backup(b)) return kNoCache;
         const Buffer out = ctx.out_buf(0);
-        if (out.addr && out.size >= kInfoSize) write_info(out.addr, b);
+        if (out.addr && out.size >= sizeof(BackupInfo)) write_info(*as<BackupInfo>(out.addr), b);
         return 0u;
     };
     s->cmds[19] = [](IpcCtx& ctx) {  // UpdateSaveDataBackupInfoCacheAsync(uid)

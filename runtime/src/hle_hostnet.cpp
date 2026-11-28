@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "hle_ldn.h"
@@ -126,28 +127,25 @@ sock_t lookup(int fd, HostSock* out = nullptr) {
     return g_socks[i].s;
 }
 
-// Switch SockAddr: length, family, port and address big-endian (both already network order in memory).
 bool read_sockaddr(uint64_t addr, uint64_t len, sockaddr_in& in) {
     if (!addr || len < 8) return false;
-    const uint8_t* p = reinterpret_cast<const uint8_t*>(addr);
-    if (p[1] != 2) return false;  // AF_INET only: the Switch has no IPv6
+    const auto* sa = as<SockAddrIn>(addr);
+    if (sa->family != kAfInet) return false;
     std::memset(&in, 0, sizeof in);
     in.sin_family = AF_INET;
-    std::memcpy(&in.sin_port, p + 2, 2);
-    std::memcpy(&in.sin_addr.s_addr, p + 4, 4);
+    in.sin_port = sa->port;
+    in.sin_addr.s_addr = sa->address;
     return true;
 }
 
 // Writes a SockAddr; plen (u32*, may be null) holds the room on entry and the written size on return.
 void write_sockaddr(uint64_t addr, uint64_t plen, const sockaddr_in& in) {
     if (!addr) return;
-    uint8_t b[16] = {16, 2};
-    std::memcpy(b + 2, &in.sin_port, 2);
-    std::memcpy(b + 4, &in.sin_addr.s_addr, 4);
+    const SockAddrIn sa = {sizeof sa, kAfInet, in.sin_port, in.sin_addr.s_addr, {}};
     auto* len = reinterpret_cast<uint32_t*>(plen);
-    const uint32_t room = len ? *len : 16;
-    std::memcpy(reinterpret_cast<void*>(addr), b, room < 16 ? room : 16);
-    if (len) *len = 16;
+    const uint32_t room = len ? *len : uint32_t(sizeof sa);
+    std::memcpy(reinterpret_cast<void*>(addr), &sa, room < sizeof sa ? room : sizeof sa);
+    if (len) *len = sizeof sa;
 }
 
 // Guest memory for resolver results. kernel_alloc never frees and rounds to pages, so one arena is cut into slots.
@@ -412,7 +410,8 @@ void hostnet_GetAddrInfo(CPU& c) {
     constexpr uint64_t kEaiNoName = 8, kEaiFail = 4;
     const char* node = reinterpret_cast<const char*>(c.x[0]);
     const char* service = reinterpret_cast<const char*>(c.x[1]);
-    const uint64_t hints = c.x[2], out = c.x[3];
+    const auto* hints = as<AddrInfo>(c.x[2]);
+    const uint64_t out = c.x[3];
     if (!hostnet_active() || !out) {
         c.x[0] = kEaiFail;
         return;
@@ -425,28 +424,25 @@ void hostnet_GetAddrInfo(CPU& c) {
     const uint16_t port = htons(uint16_t(service ? std::atoi(service) : 0));
     int32_t socktype = kSockStream, protocol = 0;
     if (hints) {
-        socktype = ld<int32_t>(hints + 8) ? ld<int32_t>(hints + 8) : kSockStream;
-        protocol = ld<int32_t>(hints + 12);
+        socktype = hints->socktype ? hints->socktype : int32_t(kSockStream);
+        protocol = hints->protocol;
     }
-    const uint64_t info = resolver_slot();
-    const uint64_t sa = info + 64;
-    sockaddr_in in{};
-    in.sin_family = AF_INET;
-    in.sin_port = port;
-    in.sin_addr.s_addr = ip;
-    write_sockaddr(sa, 0, in);
-    st<int32_t>(info + 0, 0);  // ai_flags
-    st<int32_t>(info + 4, 2);  // AF_INET
-    st<int32_t>(info + 8, socktype);
-    st<int32_t>(info + 12, protocol);
-    st<uint32_t>(info + 16, 16);  // ai_addrlen
-    // shortcut: whether ai_addr or ai_canonname comes first is not confirmed for this SDK; both slots point at the
-    // address (a canonical name of junk is harmless), so either order works. Write ai_canonname properly if a game
-    // ever reads it.
-    st<uint64_t>(info + 24, sa);
-    st<uint64_t>(info + 32, sa);
-    st<uint64_t>(info + 40, 0);  // ai_next
-    st<uint64_t>(out, info);
+    struct Result {
+        AddrInfo info;
+        SockAddrIn address;
+    };
+    static_assert(sizeof(Result) <= kSlotSize);
+    auto* r = as<Result>(resolver_slot());
+    r->address = {sizeof r->address, kAfInet, port, ip, {}};
+    r->info = {
+        .family = kAfInet,
+        .socktype = socktype,
+        .protocol = protocol,
+        .address_length = sizeof r->address,
+        .address = &r->address,
+        .posix_address = &r->address,
+    };
+    st<uint64_t>(out, uint64_t(&r->info));
     c.x[0] = 0;
 }
 
@@ -460,19 +456,20 @@ void hostnet_GetHostByName(CPU& c) {
         c.x[0] = 0;
         return;
     }
-    const uint64_t h = resolver_slot();
-    const uint64_t addr = h + 64, list = h + 72, aliases = h + 88, hname = h + 96;
-    st<uint32_t>(addr, ip);
-    st<uint64_t>(list, addr);
-    st<uint64_t>(list + 8, 0);
-    st<uint64_t>(aliases, 0);
-    std::strncpy(reinterpret_cast<char*>(hname), name, kSlotSize - 97);
-    st<uint64_t>(h + 0, hname);    // h_name
-    st<uint64_t>(h + 8, aliases);  // h_aliases
-    st<int32_t>(h + 16, 2);        // h_addrtype AF_INET
-    st<int32_t>(h + 20, 4);        // h_length
-    st<uint64_t>(h + 24, list);    // h_addr_list
-    c.x[0] = h;
+    struct Result {
+        HostEnt ent;
+        uint32_t address;
+        uint32_t* addresses[2];
+        char* aliases[1];
+        char name[kSlotSize - 0x40];
+    };
+    static_assert(sizeof(Result) == kSlotSize);
+    auto* r = as<Result>(resolver_slot());  // zeroed: the lists end with a null
+    r->address = ip;
+    r->addresses[0] = &r->address;
+    std::strncpy(r->name, name, sizeof r->name - 1);
+    r->ent = {r->name, r->aliases, kAfInet, sizeof r->address, r->addresses};
+    c.x[0] = uint64_t(&r->ent);
 }
 
 void hostnet_GetLastErrno(CPU& c) { c.x[0] = uint64_t(uint32_t(t_errno)); }
@@ -581,7 +578,7 @@ void hostnet_GetPeerName(CPU& c) {
 
 // Poll(PollFd*, count, timeout ms).
 void hostnet_Poll(CPU& c) {
-    auto* fds = reinterpret_cast<uint8_t*>(c.x[0]);
+    auto* fds = as<PollFd>(c.x[0]);
     const uint64_t n = c.x[1];
     const int timeout = int(c.x[2]);
     // poll(nullptr, 0, ms) is a sleep (libcurl waits for its resolver thread this way): returning at once turned that
@@ -592,10 +589,8 @@ void hostnet_Poll(CPU& c) {
     }
     std::vector<pollfd> host(n);
     for (uint64_t i = 0; i < n; i++) {
-        int32_t fd;
-        uint16_t ev;
-        std::memcpy(&fd, fds + i * 8, 4);
-        std::memcpy(&ev, fds + i * 8 + 4, 2);
+        const int32_t fd = fds[i].fd;
+        const uint16_t ev = fds[i].events;
         sock_t s = fd >= 0 ? lookup(fd) : kBadSock;
         host[i].fd = s;
         host[i].events = 0;
@@ -612,10 +607,9 @@ void hostnet_Poll(CPU& c) {
     if (r < 0) return ret(c, host_fail());
     int ready = 0;
     for (uint64_t i = 0; i < n; i++) {
-        int32_t fd;
-        uint16_t ev, re = 0;
-        std::memcpy(&fd, fds + i * 8, 4);
-        std::memcpy(&ev, fds + i * 8 + 4, 2);
+        const int32_t fd = fds[i].fd;
+        const uint16_t ev = fds[i].events;
+        uint16_t re = 0;
         const short h = host[i].revents;
         if (fd >= 0 && host[i].fd == kBadSock) re = kPollNval;
         if (h & POLLRDNORM) re |= ev & (kPollIn | kPollRdNorm);
@@ -623,7 +617,7 @@ void hostnet_Poll(CPU& c) {
         if (h & POLLERR) re |= kPollErr;
         if (h & POLLHUP) re |= kPollHup | (ev & (kPollIn | kPollRdNorm));  // a closed peer reads as 0 bytes
         if (h & POLLNVAL) re |= kPollNval;
-        std::memcpy(fds + i * 8 + 6, &re, 2);
+        fds[i].revents = re;
         if (re) ready++;
     }
     ret(c, ready);

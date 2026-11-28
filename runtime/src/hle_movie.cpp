@@ -39,6 +39,7 @@
 #include <vorbis/codec.h>
 #endif
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 namespace nx {
@@ -162,7 +163,7 @@ void stats() {
 void signal(CPU& c, Decoder& d, int which) {
     stats();
     static const uint64_t fn = sym("_ZN2nn2os11SignalEventEPNS0_9EventTypeE");
-    uint64_t ev = d.events ? ld<uint64_t>(d.events + 8 * which) : 0;
+    uint64_t ev = d.events ? as<uint64_t>(d.events)[which] : 0;
     static const bool trace = std::getenv("NX_MOVIE_TRACE") != nullptr;
     if (trace) log("movie: %s signal %d (event %llx)", d.audio() ? "audio" : "video", which, (unsigned long long)ev);
     if (ev) guest_call(c, fn, {ev});
@@ -769,12 +770,11 @@ constexpr Slot kSlots[] = {
 uint64_t vtable() {
     static std::once_flag once;
     std::call_once(once, [] {
-        uint64_t vt = kernel_alloc(0x1000);
-        st<uint64_t>(vt, 0);      // offset to top
-        st<uint64_t>(vt + 8, 0);  // typeinfo: none (the game does not use RTTI on it)
-        int k = 0;
-        for (const Slot& s : kSlots) st<uint64_t>(vt + 16 + 8 * k++, hle_address_or(s.name, s.fn));
-        g_vtable = vt + 16;
+        auto* vt = as<uint64_t>(kernel_alloc(0x1000));
+        *vt++ = 0;  // offset to top
+        *vt++ = 0;  // typeinfo: none (the game does not use RTTI on it)
+        g_vtable = uint64_t(vt);
+        for (const Slot& s : kSlots) *vt++ = hle_address_or(s.name, s.fn);
     });
     return g_vtable;
 }

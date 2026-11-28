@@ -2,6 +2,8 @@
 // is empty, like on a console that has never been online. Every directory and file is "not found" and a sync request
 // is refused. First needed by Animal Crossing: New Horizons (the stubbed bcat:u answered Mount with success and the
 // SDK's shim then aborted, finding nothing mounted).
+#include <cstring>
+
 #include <nx/runtime.h>
 
 namespace nx {
@@ -30,7 +32,7 @@ void FileRead(CPU& c) {
 
 // Digest DeliveryCacheFile::GetDigest() const: 16 bytes returned through x8.
 void GetDigest(CPU& c) {
-    if (c.x[8]) st<uint64_t>(c.x[8], 0), st<uint64_t>(c.x[8] + 8, 0);
+    if (c.x[8]) std::memset(reinterpret_cast<void*>(c.x[8]), 0, 16);
 }
 
 }  // namespace

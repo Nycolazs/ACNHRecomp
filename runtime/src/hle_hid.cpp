@@ -1,6 +1,5 @@
 // nn::hid at the API level: the Npad states come from the platform (player 1: its controller + keyboard + mouse; players
 // 2-4: one more controller each where the host has them, macOS and Linux for now). Vibration goes to player 1's controller.
-#include <array>
 #include <chrono>
 #include <cctype>
 #include <atomic>
@@ -14,10 +13,12 @@
 #include <vector>
 
 #include <nx/game.h>
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "config.h"
 #include "platform.h"
+#include "types/hid.h"
 
 namespace nx {
 
@@ -182,13 +183,11 @@ bool connected(uint32_t id) {
     return on;
 }
 
-// NpadFullKeyState / NpadJoyDualState / NpadHandheldState:
-// {s64 sampling; u64 buttons; {s32 x, y} left; {s32 x, y} right; u32 attributes; pad}
 void GetNpadState(CPU& c) {
-    uint64_t out = c.x[0];
+    auto* out = as<NpadState>(c.x[0]);
     uint32_t id = ld<uint32_t>(c.x[1]);
-    std::memset(reinterpret_cast<void*>(out), 0, 0x28);
-    st<int64_t>(out, int64_t(++g_sampling));
+    *out = {};
+    out->sampling_number = int64_t(++g_sampling);
     {
         static std::set<std::pair<uint32_t, std::string>> seen;
         static std::mutex m;
@@ -203,12 +202,10 @@ void GetNpadState(CPU& c) {
         else log("hid: player %u's first buttons %llx", id + 1, (unsigned long long)p.buttons);
         pressed[id] = true;
     }
-    st<uint64_t>(out + 8, p.buttons);
-    st<int32_t>(out + 16, p.lx);
-    st<int32_t>(out + 20, p.ly);
-    st<int32_t>(out + 24, p.rx);
-    st<int32_t>(out + 28, p.ry);
-    st<uint32_t>(out + 32, 1);  // IsConnected
+    out->buttons = p.buttons;
+    out->analog_stick_l = {p.lx, p.ly};
+    out->analog_stick_r = {p.rx, p.ry};
+    out->attributes = 1;
 }
 
 // GetNpadStates(State* out, int count, const u32& id) -> number written: the newest first. One sample: the current
@@ -222,17 +219,18 @@ void GetNpadStatesFullKey(CPU& c) {
         uint64_t n = ++calls;
         if (n % 3000 == 0) log("hid: %llu full-key reads (lr %s)", (unsigned long long)n, describe(c.x[30]).c_str());
     }
-    uint64_t out = c.x[0], id_ref = c.x[2];
+    uint64_t id_ref = c.x[2];
+    auto* out = as<NpadState>(c.x[0]);
     int n = int(c.x[1]);
     if (n < 1) {
         c.x[0] = 0;
         return;
     }
     static std::mutex m;
-    static std::deque<std::array<uint8_t, 0x28>> histories[kMaxPlayers];  // one per player
+    static std::deque<NpadState> histories[kMaxPlayers];  // one per player
     std::lock_guard lk(m);
     uint32_t id = ld<uint32_t>(id_ref);
-    c.x[0] = out;
+    c.x[0] = reinterpret_cast<uint64_t>(out);
     c.x[1] = id_ref;
     GetNpadState(c);  // the new sample, into out[0]
     if (id >= uint32_t(kMaxPlayers) || !connected(id)) {
@@ -241,12 +239,10 @@ void GetNpadStatesFullKey(CPU& c) {
         return;
     }
     auto& history = histories[id];
-    std::array<uint8_t, 0x28> now;
-    std::memcpy(now.data(), reinterpret_cast<const void*>(out), now.size());
-    history.push_front(now);
+    history.push_front(out[0]);
     if (history.size() > 16) history.pop_back();
     int count = std::min<int>(n, int(history.size()));
-    for (int k = 1; k < count; k++) std::memcpy(reinterpret_cast<void*>(out + 0x28ull * k), history[k].data(), 0x28);
+    for (int k = 1; k < count; k++) out[k] = history[k];
     c.x[0] = uint64_t(count);
 }
 
@@ -262,19 +258,17 @@ void GetNpadStatesOther(CPU& c) {
         c.x[0] = 0;
         return;
     }
-    std::memset(reinterpret_cast<void*>(c.x[0]), 0, 0x28);
-    st<int64_t>(c.x[0], int64_t(g_sampling));
+    *as<NpadState>(c.x[0]) = {.sampling_number = int64_t(g_sampling)};
     c.x[0] = 1;
 }
 
-// MouseState {s64 sampling; s32 x, y, dx, dy, wheel dx, wheel dy; u32 buttons; u32 attributes}: no mouse.
+// No mouse.
 void GetMouseStates(CPU& c) {
     if (int(c.x[1]) < 1) {
         c.x[0] = 0;
         return;
     }
-    std::memset(reinterpret_cast<void*>(c.x[0]), 0, 0x28);
-    st<int64_t>(c.x[0], int64_t(g_sampling));
+    *as<MouseState>(c.x[0]) = {.sampling_number = int64_t(g_sampling)};
     c.x[0] = 1;
 }
 
@@ -295,17 +289,15 @@ int64_t now_ms() {
         .count();
 }
 
-// KeyboardState {s64 sampling; u32 modifiers; u32 attributes (bit 0: connected); u8 keys[32]}.
-void GetDebugPadState(CPU& c) {
-    for (uint64_t k = 0; k < 0x20; k += 8) st<uint64_t>(c.x[0] + k, 0);
-}
+void GetDebugPadState(CPU& c) { *as<DebugPadState>(c.x[0]) = {}; }
 
 void GetKeyboardState(CPU& c) {
     std::lock_guard lk(g_kbd_lock);
-    st<int64_t>(c.x[0], int64_t(g_sampling));
-    st<uint32_t>(c.x[0] + 8, uint32_t(g_kbd_mods));
-    st<uint32_t>(c.x[0] + 12, 1);
-    std::memcpy(reinterpret_cast<void*>(c.x[0] + 16), g_kbd_keys, 32);
+    auto* out = as<KeyboardState>(c.x[0]);
+    out->sampling_number = int64_t(g_sampling);
+    out->modifiers = uint32_t(g_kbd_mods);
+    out->attributes = 1;
+    std::memcpy(out->keys, g_kbd_keys, sizeof out->keys);
 }
 
 const char* const kGetKeyCodeName =
@@ -359,17 +351,14 @@ void GetVibrationDeviceHandles(CPU& c) {
 }
 
 void GetVibrationDeviceInfo(CPU& c) {
-    if (c.x[0]) {
-        st<uint32_t>(c.x[0], 1);      // VibrationDeviceType_LinearResonantActuator
-        st<uint32_t>(c.x[0] + 4, 1);  // VibrationDevicePosition_Left
-    }
+    if (c.x[0]) *as<VibrationDeviceInfo>(c.x[0]) = {.device_type = 1, .position = 1};
     c.x[0] = 0;
 }
 
 void SendVibrationValue(CPU& c) {
     if (config_get_bool("input.rumble", true) && c.x[1]) {
-        float amp_low = ld<float>(c.x[1]);
-        float amp_high = ld<float>(c.x[1] + 8);
+        const auto* v = as<VibrationValue>(c.x[1]);
+        float amp_low = v->amplitude_low, amp_high = v->amplitude_high;
         if (amp_low > 0.001f || amp_high > 0.001f) {
             plat::rumble(amp_low, amp_high, 60);
         } else {
@@ -382,18 +371,15 @@ void ShowControllerSupport(CPU& c) {                     // (ControllerSupportRe
     int8_t players = 0;
     for (uint32_t id = 0; id < uint32_t(kMaxPlayers); id++) players += connected(id);
     log("hid: controller applet: %d player(s)", players);
-    st<int8_t>(c.x[0], players);  // player count
-    st<uint32_t>(c.x[0] + 4, 0);  // selected npad id: No1
+    *as<ControllerSupportResultInfo>(c.x[0]) = {.player_count = players, .selected_id = 0};  // No1
     c.x[0] = 0;
 }
 void noop(CPU& c) { c.x[0] = 0; }
 
 // ---- first needed by ACNH (SDK 20) ----
 
-// TouchScreenState<N> {s64 sampling; s32 count; u32 reserved; TouchState touches[N]}, TouchState (0x28 bytes):
-// {u64 delta_time; u32 attributes (1: start, 2: end); u32 finger_id; u32 x, y (1280x720 screen); u32 diameter_x,
-// diameter_y; u32 rotation_angle; u32 reserved}. One finger: the mouse's left button over the picture, or the
-// script's touches (NX_INPUT "<frame>:T<x>x<y>", held 8 frames).
+// One finger: the mouse's left button over the picture, or the script's touches (NX_INPUT "<frame>:T<x>x<y>", held 8
+// frames).
 struct Touch {
     bool down = false;
     uint32_t x = 0, y = 0;
@@ -466,19 +452,18 @@ TouchSample touch_sample() {
 }
 
 // y_bias: added to the reported y (kept on the screen).
-void fill_touch(uint64_t out, uint32_t y_bias = 0) {
+template <int N>
+void fill_touch(TouchScreenState<N>* out, uint32_t y_bias = 0) {
     TouchSample t = touch_sample();
-    std::memset(reinterpret_cast<void*>(out), 0, 0x10 + 0x28);
-    st<int64_t>(out, int64_t(t.sampling));
-    if (t.listed) {
-        st<int32_t>(out + 8, 1);
-        uint64_t s = out + 0x10;
-        st<uint32_t>(s + 8, t.attributes);
-        st<uint32_t>(s + 16, t.x);
-        st<uint32_t>(s + 20, std::min<uint32_t>(t.y + y_bias, 719));
-        st<uint32_t>(s + 24, 15);
-        st<uint32_t>(s + 28, 15);
-    }
+    *out = {.sampling_number = int64_t(t.sampling)};
+    if (!t.listed) return;
+
+    out->count = 1;
+    TouchState& s = out->touches[0];
+    s.attributes = t.attributes;
+    s.x = t.x;
+    s.y = std::min<uint32_t>(t.y + y_bias, 719);
+    s.diameter_x = s.diameter_y = 15;
 }
 
 void GetTouchScreenState1(CPU& c) {
@@ -486,7 +471,7 @@ void GetTouchScreenState1(CPU& c) {
         static int n = 0;
         if (n++ < 3) log("hid: GetTouchScreenState<1> from %s", describe(c.x[30]).c_str());
     }
-    fill_touch(c.x[0]);
+    fill_touch(as<TouchScreenState<1>>(c.x[0]));
 }
 
 void GetTouchScreenStates16(CPU& c) {  // int (TouchScreenState<16>*, int count): the newest state only
@@ -498,19 +483,18 @@ void GetTouchScreenStates16(CPU& c) {  // int (TouchScreenState<16>*, int count)
         c.x[0] = 0;
         return;
     }
-    std::memset(reinterpret_cast<void*>(c.x[0]), 0, 0x10 + 0x28 * 16);
-    fill_touch(c.x[0], game::kInfo.touch_y_bias);
+    fill_touch(as<TouchScreenState<16>>(c.x[0]), game::kInfo.touch_y_bias);
     c.x[0] = 1;
 }
 
 // BitFlagSet<32, NpadStyleTag> GetSupportedNpadStyleSet(): full key, handheld, dual and single Joy-Cons.
 void GetSupportedNpadStyleSet(CPU& c) { c.x[0] = 0x1F; }
 
-// Result GetNpadControllerColor(NpadControllerColor* left/main, NpadControllerColor* right/sub, const u32& id):
-// {u32 main, u32 sub} as RGBA8. A Pro Controller: dark grey body, black buttons.
+// Result GetNpadControllerColor(NpadControllerColor* left/main, NpadControllerColor* right/sub, const u32& id). A Pro
+// Controller: dark grey body, black buttons.
 void GetNpadControllerColor(CPU& c) {
     for (uint64_t p : {c.x[0], c.x[1]})
-        if (p) st<uint32_t>(p, 0xFF2D2D2D), st<uint32_t>(p + 4, 0xFF0F0F0F);
+        if (p) *as<NpadControllerColor>(p) = {.main = 0xFF2D2D2D, .sub = 0xFF0F0F0F};
     c.x[0] = 0;
 }
 
@@ -579,8 +563,8 @@ NX_HLE("_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj", GetNpadStatesO
 NX_HLE("_ZN2nn3hid15InitializeMouseEv", noop);
 NX_HLE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", GetMouseStates);
 NX_HLE("_ZN2nn3hid18InitializeKeyboardEv", noop);
-// The debug pad (DebugPadState {s64 sampling; u32 attributes; u32 buttons; two sticks}: 0x20 bytes), read by ACNH
-// 1.0.0's engine: never connected here. Its real initialization went to the hid service, which is a stub.
+// The debug pad, read by ACNH 1.0.0's engine: never connected here. Its real initialization went to the hid service,
+// which is a stub.
 NX_HLE("_ZN2nn3hid18InitializeDebugPadEv", noop);
 NX_HLE("_ZN2nn3hid16GetDebugPadStateEPNS0_13DebugPadStateE", GetDebugPadState);
 NX_HLE("_ZN2nn3hid16GetKeyboardStateEPNS0_13KeyboardStateE", GetKeyboardState);

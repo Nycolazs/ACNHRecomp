@@ -17,9 +17,11 @@
 #include <string>
 #include <vector>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "platform.h"
+#include "types/pl.h"
 
 namespace nx {
 
@@ -137,11 +139,11 @@ const Font& font(uint32_t type) {
         }
     }
     if (ttf.empty()) log("pl: no font for shared font %u (put one in %s)", type, root.c_str());
-    f.size = ttf.size() + 8;
+    f.size = sizeof(FontHeader) + ttf.size();
     f.addr = kernel_alloc(f.size);
-    st<uint32_t>(f.addr, 0x18029A7F);  // plain magic: "already decoded"
-    st<uint32_t>(f.addr + 4, uint32_t(ttf.size()));
-    if (!ttf.empty()) std::memcpy(reinterpret_cast<void*>(f.addr + 8), ttf.data(), ttf.size());
+    auto* header = as<FontHeader>(f.addr);
+    *header = {0x18029A7F, uint32_t(ttf.size())};  // plain magic: "already decoded"
+    if (!ttf.empty()) std::memcpy(header + 1, ttf.data(), ttf.size());
     return f;
 }
 
@@ -150,20 +152,17 @@ void GetSharedFontAddress(CPU& c) { c.x[0] = font(uint32_t(c.x[0])).addr; }
 void GetSharedFontSize(CPU& c) { c.x[0] = font(uint32_t(c.x[0])).size; }
 
 // Result GetSharedFont(int* count, SharedFontData* out, int max, settings::LanguageCode) (SDK 20, ACNH): every
-// shared font in the order of priority for the language, as SharedFontData {SharedFontType type; const void*
-// address; size_t size} (0x18 bytes). Western order: standard, the Chinese and Korean sets, then the
+// shared font in the order of priority for the language. Western order: standard, the Chinese and Korean sets, then the
 // extension (button icons).
 void GetSharedFont(CPU& c) {
     static const uint32_t kOrder[] = {0, 1, 2, 3, 4, 5};
-    uint64_t count = c.x[0], out = c.x[1];
+    uint64_t count = c.x[0];
+    auto* out = as<SharedFontData>(c.x[1]);
     int max = int(c.x[2]), n = 0;
     for (uint32_t type : kOrder) {
         if (n >= max) break;
         const Font& f = font(type);
-        st<uint32_t>(out + 0x18ull * n, type);
-        st<uint32_t>(out + 0x18ull * n + 4, 0);
-        st<uint64_t>(out + 0x18ull * n + 8, f.addr);
-        st<uint64_t>(out + 0x18ull * n + 0x10, f.size);
+        out[n] = {type, 0, f.addr, f.size};
         n++;
     }
     if (count) st<int32_t>(count, n);

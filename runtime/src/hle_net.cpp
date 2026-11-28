@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "game_clock.h"
@@ -77,8 +78,9 @@ void show_error(CPU& c) {
     }
     // ShowError(const ErrorResultVariant&): the argument is its address; log its words to read the Result or code.
     if (std::strstr(hle_current_name(), "ErrorResultVariant") && code > 0xffffffffull) {
-        log("nn::err::%s variant %08x %08x %08x %08x (lr %s)", hle_current_name(), ld<uint32_t>(code),
-            ld<uint32_t>(code + 4), ld<uint32_t>(code + 8), ld<uint32_t>(code + 12), describe(c.x[30]).c_str());
+        const auto* words = as<uint32_t>(code);
+        log("nn::err::%s variant %08x %08x %08x %08x (lr %s)", hle_current_name(), words[0], words[1], words[2],
+            words[3], describe(c.x[30]).c_str());
         return;
     }
     // Online errors (2306-xxxx, 2618-xxxx): the Nextendo wiki's error pages explain them by code.

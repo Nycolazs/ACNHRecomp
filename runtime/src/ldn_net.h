@@ -35,6 +35,8 @@ inline void sock_close(sock_t s) { close(s); }
 #include <string>
 #include <vector>
 
+#include "types/lan.h"
+
 #if !defined(MSG_NOSIGNAL)
 #define MSG_NOSIGNAL 0  // Windows has no SIGPIPE; macOS: no_sigpipe
 #endif
@@ -179,20 +181,19 @@ inline void stop_socket(sock_t& s) {
 
 constexpr uint16_t kLanPort = 11452;
 constexpr uint32_t kLanMagic = 0x11451400;
-constexpr size_t kInfoSize = 0x480, kNodeSize = 0x40, kLanHeaderSize = 12, kLanMaxPacket = 2048;
+constexpr size_t kInfoSize = 0x480, kNodeSize = 0x40, kLanMaxPacket = 2048;
 constexpr int kMaxNodes = 8;
 constexpr int kScanMs = 500, kConnectMs = 1500, kHandshakeMs = 3000;
 
 enum LanType : uint8_t { kScan = 0, kScanResp = 1, kConnect = 2, kSyncNetwork = 3 };
 
-// Header: magic u32, type u8, compressed u8, length u16 (of what follows), decompressed length u16, 2 reserved.
+constexpr size_t kLanHeaderSize = sizeof(LanHeader);
+
 // Sent uncompressed, which ldn_mitm accepts.
 inline std::vector<uint8_t> lan_packet(uint8_t type, const void* data, size_t n) {
     std::vector<uint8_t> p(kLanHeaderSize + n);
-    const uint16_t len = uint16_t(n);
-    std::memcpy(&p[0], &kLanMagic, 4);
-    p[4] = type;
-    std::memcpy(&p[6], &len, 2);
+    const LanHeader h = {.magic = kLanMagic, .type = type, .length = uint16_t(n)};
+    std::memcpy(p.data(), &h, sizeof h);
     if (n) std::memcpy(&p[kLanHeaderSize], data, n);
     return p;
 }
@@ -214,15 +215,13 @@ inline bool lan_decompress(const uint8_t* in, size_t n, size_t want, std::vector
 // A whole packet (a datagram, or header and body read from TCP): its type and its body, decompressed.
 inline bool lan_parse(const uint8_t* p, size_t n, uint8_t& type, std::vector<uint8_t>& body) {
     if (n < kLanHeaderSize) return false;
-    uint32_t magic;
-    uint16_t len, raw_len;
-    std::memcpy(&magic, p, 4);
-    std::memcpy(&len, p + 6, 2);
-    std::memcpy(&raw_len, p + 8, 2);
-    if (magic != kLanMagic || kLanHeaderSize + len > n) return false;
-    type = p[4];
-    if (p[5]) return lan_decompress(p + kLanHeaderSize, len, raw_len, body);
-    body.assign(p + kLanHeaderSize, p + kLanHeaderSize + len);
+    LanHeader h;
+    std::memcpy(&h, p, sizeof h);
+    if (h.magic != kLanMagic || sizeof h + h.length > n) return false;
+    type = h.type;
+    p += sizeof h;
+    if (h.compressed) return lan_decompress(p, h.length, h.decompressed_length, body);
+    body.assign(p, p + h.length);
     return true;
 }
 
@@ -240,10 +239,10 @@ inline bool read_all(sock_t s, void* p, size_t n) {
 inline bool lan_read(sock_t s, uint8_t& type, std::vector<uint8_t>& body) {
     uint8_t p[kLanMaxPacket];
     if (!read_all(s, p, kLanHeaderSize)) return false;
-    uint16_t len;
-    std::memcpy(&len, p + 6, 2);
-    if (kLanHeaderSize + len > sizeof p || !read_all(s, p + kLanHeaderSize, len)) return false;
-    return lan_parse(p, kLanHeaderSize + len, type, body);
+    LanHeader h;
+    std::memcpy(&h, p, sizeof h);
+    if (sizeof h + h.length > sizeof p || !read_all(s, p + sizeof h, h.length)) return false;
+    return lan_parse(p, sizeof h + h.length, type, body);
 }
 
 inline sockaddr_in ipv4(uint32_t ip, uint16_t port) {  // host byte order in, a socket address out
