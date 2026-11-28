@@ -18,6 +18,28 @@ struct KeyDelegate {
 };
 static_assert(sizeof(KeyDelegate) == 0x28);
 
+// A pane, or a group of them, looked up by name in a layout
+struct PaneAccessor {
+    const uint64_t* vtable;
+    void* target;  // by *functions: 1 to 10 the nn::ui2d::Pane, by its class; 11 a PaneGroup; 0 none
+    void* layout;
+    const uint32_t* functions;  // what is done to the target goes through it
+};
+static_assert(offsetof(PaneAccessor, target) == 0x8);
+static_assert(offsetof(PaneAccessor, functions) == 0x18);
+
+// The panes of a name that several have; a question about the group is the first one's to answer
+struct PaneGroup {
+    struct Entry {
+        sead::ListNode list_node;
+        nn::ui2d::Pane* pane;
+        const uint32_t* functions;
+    };
+
+    sead::OffsetList panes;
+};
+static_assert(offsetof(PaneGroup::Entry, pane) == 0x10);
+
 // A focusable item of a list (one per item; the item's +0x218 points to it). The game's ItemCursorTarget, or the
 // DisplayCursorTarget that adds display_pane_accessor
 struct FocusNode {
@@ -45,10 +67,10 @@ struct FocusNode {
     bool consume_all;
 
     uint8_t _pad_14b9[0x7];
-    void* pane_accessor;  // of the pane its rectangle and hit test come from, looked up by the item's name for it
+    PaneAccessor* pane_accessor;  // of the pane its rectangle and hit test come from, found by the item's name for it
 
     // Of the pane the cursor is shown at: looked up by the item's second name, or pane_accessor's when that finds none
-    void* display_pane_accessor;
+    PaneAccessor* display_pane_accessor;
 };
 static_assert(offsetof(FocusNode, list_node) == 0x8);
 static_assert(offsetof(FocusNode, navigator) == 0x18);

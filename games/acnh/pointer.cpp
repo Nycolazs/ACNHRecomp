@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 #include <nx/runtime.h>
 
@@ -26,6 +27,8 @@ using Lp::UI::FocusEvent;
 using Lp::UI::FocusNavigator;
 using Lp::UI::FocusNode;
 using Lp::UI::KeyHandler;
+using Lp::UI::PaneGroup;
+using nn::ui2d::Pane;
 
 namespace {
 
@@ -88,7 +91,7 @@ constexpr float kPad = 6.0f, kNear = 24.0f;
 
 struct Click {
     bool pending = false;
-    uint32_t x = 0, y = 0;
+    int32_t x = 0, y = 0;  // may be negative, beside the 16:9 UI
     uint64_t frame = 0;
     uint64_t until = 0;  // the last frame it waits for a taker
     bool woke = false;
@@ -98,7 +101,7 @@ Click g_click;
 // The mouse moved to (x, y) (button up) on `frame`: the item under it takes the cursor, without A.
 struct Hover {
     bool pending = false;
-    uint32_t x = 0, y = 0;
+    int32_t x = 0, y = 0;  // may be negative, beside the 16:9 UI
     uint64_t frame = 0;
 };
 Hover g_hover;
@@ -139,6 +142,61 @@ void set_focus(CPU& c, FocusNavigator* mgr, FocusCursor* entry, FocusNode* targe
     entry->pos[1] = target->centre[1];
 }
 
+// Whether the layout framework made this pane a ScissorPane (main+3a19720): it clips what is under it.
+bool is_scissor(const Pane* pane) {
+    auto* list = pane->ext_user_data;
+    if (!list) return false;
+
+    auto* entries = reinterpret_cast<const nn::ui2d::ResExtUserData*>(list + 1);
+    for (int k = 0; k < list->count; k++)
+        if (entries[k].name_offset &&
+            !std::strcmp(reinterpret_cast<const char*>(&entries[k]) + entries[k].name_offset, "ScissorOn"))
+            return true;
+
+    return false;
+}
+
+// The part of an item's rectangle (layout units) that its ScissorPanes let through, as they clip their drawing
+// (main+3a30834): the phone keeps its next page's icons enabled, beside the screen. False if there is none.
+bool visible_rect(const FocusNode* t, float (&centre)[2], float (&size)[2]) {
+    const Pane* pane = nullptr;
+    if (auto* accessor = t->pane_accessor; accessor && accessor->target) {
+        uint32_t kind = *accessor->functions;
+        if (kind >= 1 && kind <= 10) {
+            pane = static_cast<const Pane*>(accessor->target);
+        } else if (kind == 11) {
+            for (auto* entry : static_cast<const PaneGroup*>(accessor->target)->panes.items<PaneGroup::Entry>(1))
+                pane = entry->pane;
+        }
+    }
+
+    float lo[2], hi[2];
+    for (int k = 0; k < 2; k++) {
+        lo[k] = t->centre[k] - t->size[k] * 0.5f;
+        hi[k] = t->centre[k] + t->size[k] * 0.5f;
+    }
+
+    for (; pane; pane = pane->parent) {
+        if (!is_scissor(pane)) continue;
+
+        for (int k = 0; k < 2; k++) {
+            float half = std::fabs(pane->size[k] * pane->global_matrix[k][k]) * 0.5f;
+            float at = pane->global_matrix[k][3];
+            int base = pane->base_position >> (2 * k) & 3;  // of it, that point is: 1 the left or top edge, 2 the other
+            if (base) at += (base == 1) == (k == 0) ? half : -half;
+            lo[k] = std::max(lo[k], at - half);
+            hi[k] = std::min(hi[k], at + half);
+        }
+    }
+
+    for (int k = 0; k < 2; k++) {
+        centre[k] = (lo[k] + hi[k]) * 0.5f;
+        size[k] = hi[k] - lo[k];
+    }
+
+    return size[0] > 0 && size[1] > 0;
+}
+
 // The enabled target of this manager under (x, y) on the screen (the smallest one if they overlap; else the nearest
 // within kNear, unless `nearest` is false: hovering), or null. With `disabled`, the disabled ones only.
 FocusNode* target_at(FocusNavigator* mgr, float x, float y, bool disabled = false, bool nearest = true) {
@@ -148,9 +206,12 @@ FocusNode* target_at(FocusNavigator* mgr, float x, float y, bool disabled = fals
     for (FocusNode* t : mgr->nodes.items<FocusNode>()) {
         if (bool(t->focusable_players & 1) == disabled) continue;
 
-        float cx = 640.0f + t->centre[0] * kLayoutToScreen, cy = 360.0f - t->centre[1] * kLayoutToScreen;
-        float hw = t->size[0] * kLayoutToScreen * 0.5f, hh = t->size[1] * kLayoutToScreen * 0.5f;
-        if (!(hw > 0 && hh > 0 && hw < 2000 && hh < 2000)) continue;
+        float centre[2], size[2];
+        if (!visible_rect(t, centre, size)) continue;
+
+        float cx = 640.0f + centre[0] * kLayoutToScreen, cy = 360.0f - centre[1] * kLayoutToScreen;
+        float hw = size[0] * kLayoutToScreen * 0.5f, hh = size[1] * kLayoutToScreen * 0.5f;
+        if (!(hw < 2000 && hh < 2000)) continue;
 
         float dx = std::fabs(x - cx) - hw, dy = std::fabs(y - cy) - hh;  // outside the rectangle by
         if (dx <= kPad && dy <= kPad) {
@@ -188,7 +249,7 @@ void focus_hover(CPU& c, uint64_t f) {
     if (g_hover_polled != f) {
         g_hover_polled = f;
         uint32_t x, y;
-        if (mouse_take_hover(x, y)) g_hover = {true, x, y, f};
+        if (mouse_take_hover(x, y)) g_hover = {true, int32_t(x), int32_t(y), f};
         else if (g_hover.pending && f > g_hover.frame + 1) g_hover.pending = false;
     }
 
@@ -205,7 +266,7 @@ void focus_hover(CPU& c, uint64_t f) {
     if (t == entry->node) return;
 
     if (tracing())
-        log("acnh: mouse over %u x %u: item %llx takes the cursor", g_hover.x, g_hover.y,
+        log("acnh: mouse over %d x %d: item %llx takes the cursor", g_hover.x, g_hover.y,
             (unsigned long long)t->focus_delegates[0].object);
     set_focus(c, mgr, entry, t);
 }
@@ -218,7 +279,7 @@ void focus_input(CPU& c) {
         uint32_t x, y;
         uint64_t at;
         if (!touch_take_tap(x, y, at)) return;
-        g_click = {true, x, y, at, at + 6, false};
+        g_click = {true, int32_t(x), int32_t(y), at, at + 6, false};
     }
     // A frame later, once guiTouchManager has had its turn with the same click; a few frames to find a taker.
     if (f <= g_click.frame) return;
@@ -241,7 +302,7 @@ void focus_input(CPU& c) {
         target_at(mgr, float(g_click.x), float(g_click.y), true)) {
         g_click.woke = true;
         g_click.until = f + 45;
-        if (tracing()) log("acnh: click at %u x %u on a list without a cursor: A to wake it", g_click.x, g_click.y);
+        if (tracing()) log("acnh: click at %d x %d on a list without a cursor: A to wake it", g_click.x, g_click.y);
         hid_hold_buttons(1 /* A */, 3);
         return;
     }
@@ -253,7 +314,7 @@ void focus_input(CPU& c) {
 
     g_click.pending = false;
     if (tracing())
-        log("acnh: click at %u x %u: item %llx (target %llx, manager %llx), focus and A", g_click.x, g_click.y,
+        log("acnh: click at %d x %d: item %llx (target %llx, manager %llx), focus and A", g_click.x, g_click.y,
             (unsigned long long)t->focus_delegates[0].object, (unsigned long long)t, (unsigned long long)mgr);
     set_focus(c, mgr, entry, t);
     hid_hold_buttons(1 /* A */, 3);
@@ -292,7 +353,7 @@ void button_input(CPU& c) {
         uint32_t x, y;
         uint64_t at;
         if (!touch_take_tap(x, y, at)) return;
-        g_click = {true, x, y, at, at + 6, false};
+        g_click = {true, int32_t(x), int32_t(y), at, at + 6, false};
     }
     if (f < g_click.frame + 2) return;
     if (f > g_click.until || g_gui_click_frame >= g_click.frame) {
@@ -300,7 +361,7 @@ void button_input(CPU& c) {
         return;
     }
     g_click.pending = false;
-    if (tracing()) log("acnh: click at %u x %u while a message waits: A", g_click.x, g_click.y);
+    if (tracing()) log("acnh: click at %d x %d while a message waits: A", g_click.x, g_click.y);
     hid_hold_buttons(1 /* A */, 3);
 }
 

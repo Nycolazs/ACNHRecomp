@@ -85,18 +85,22 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
 - **Online:** by default Nextendo mode can enable nifm/sockets/DNS redirects and account tokens for Dodo / Search
   ([docs/NEXTENDO.md](NEXTENDO.md)). Local mode keeps NEX/Pia/friends offline and uses LDN peer play
   ([docs/LOCAL_PLAY.md](LOCAL_PLAY.md)). Nintendo servers are never contacted.
-- **Touch / mouse:** the left mouse button over the picture is the touch screen (`runtime/src/hle_hid.cpp`), and a
-  click is answered by the game's two UI systems (`games/acnh/pointer.cpp`):
+- **Touch / mouse:** the left mouse button over the picture is the touch screen (`runtime/src/hle_hid.cpp`; at another
+  aspect its 1280x720 are the 16:9 UI in the middle, and positions beside it go past them), and a click is answered by
+  the game's two UI systems (`games/acnh/pointer.cpp`):
   - `guiTouchManager::update()` (main+31c3b50), the game's own touch support, reads `GetTouchScreenStates<16>`: a
     touch grabs the registered button under it (hit test main+31c3360 over two layers, the second one for windows)
     and presses it when the touch ends with a sample carrying the End attribute (a touch that just disappears
-    cancels). It moves every touch 15 up (fingertip), which `touch_y_bias` undoes. Registered: the software keyboard
+    cancels). It moves every touch 15 up (fingertip), which `touch_y_bias` undoes; the bulletin board's
+    handwriting reads the same function and does not, so it gets touches as they are. The design editor's canvas
+    shares that code but never gets its touch buffer: it has no touch. Registered: the software keyboard
     and the buttons of windows such as "Are you OK with ...?", which the game leaves out of reach (their window's
     content node is disabled unless it scrolls); a hook before its hit tests (main+31c3f98) enables them.
   - The layout framework's focus managers (main+3c48c60, one per page with a cursor: dialogue choices, the birthday
     and character screens, menus) know no touch. A hook on their input (main+3c48c60) hit-tests the click against
     their items' rectangles (target+0x14a0 centre, +0x14a8 size, layout units of 1920x1080 around the centre),
-    moves the cursor there as the game does (main+31017d0, main+3c48b68) and presses A for three frames. A page
+    cut to the ScissorPanes above their pane (the phone's other pages stay enabled, clipped out of sight), moves the
+    cursor there as the game does (main+31017d0, main+3c48b68) and presses A for three frames. A page
     whose cursor is not shown yet (all items disabled, the intro's style choice) gets an A first to show it. Clicks
     the touch tree took are left alone. Moving the mouse (button up) over an item moves the cursor there without
     A; a mouse that does not move leaves the cursor to the pad.

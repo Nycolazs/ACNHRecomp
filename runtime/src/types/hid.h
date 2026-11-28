@@ -58,8 +58,8 @@ struct TouchState {
     uint64_t delta_time;
     uint32_t attributes;  // 1: start, 2: end
     uint32_t finger_id;
-    uint32_t x;  // 1280x720 screen
-    uint32_t y;
+    int32_t x;  // 1280x720 screen; past it beside (or above and below) the 16:9 UI of another aspect
+    int32_t y;
     uint32_t diameter_x;
     uint32_t diameter_y;
     uint32_t rotation_angle;

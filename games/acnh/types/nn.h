@@ -17,6 +17,25 @@ struct IntrusiveListNode {
 
 namespace nn::ui2d {
 
+// An entry of a pane's extended user data; its name is at name_offset from the entry
+struct ResExtUserData {
+    uint32_t name_offset;  // 0: no name
+    uint32_t data_offset;
+    uint16_t data_count;
+    uint8_t type;
+    uint8_t _pad_b[0x1];
+};
+static_assert(sizeof(ResExtUserData) == 0xc);
+
+// The usd1 block of a pane in its layout file, count ResExtUserData after it
+struct ResExtUserDataList {
+    char magic[4];
+    uint32_t size;
+    uint16_t count;
+    uint8_t _pad_a[0x2];
+};
+static_assert(sizeof(ResExtUserDataList) == 0xc);
+
 struct Pane {
     const uint64_t* vtable;
     nn::util::IntrusiveListNode link;  // in its parent's children
@@ -44,7 +63,7 @@ struct Pane {
     uint8_t _pad_64[0xc];
     float global_matrix[3][4];  // layout units
     const float (*user_matrix)[4];
-    const void* ext_user_data;
+    const ResExtUserDataList* ext_user_data;  // null: none
     char name[25];
     char user_data[9];
     uint8_t _pad_d2[0xe];

@@ -20,6 +20,10 @@
 #include "platform.h"
 #include "types/hid.h"
 
+namespace nx::nvn {
+float uw_factor();  // nvn_ultrawide.cpp: the picture's aspect over 16:9
+}
+
 namespace nx {
 
 namespace {
@@ -38,7 +42,7 @@ struct Scripted {
     int32_t lx = 0, ly = 0;  // left stick (LUp, LDown, LLeft, LRight): full tilt
     bool touch = false;      // T<x>x<y>: a touch at that point of the 1280x720 screen
     bool move = false;       // M<x>x<y>: the mouse moves to that point
-    uint32_t tx = 0, ty = 0;
+    int32_t tx = 0, ty = 0;
 };
 
 std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
@@ -59,8 +63,8 @@ std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
             if (b == "LDown") sc.ly = -kStickMax;
             if (b == "LLeft") sc.lx = -kStickMax;
             if (b == "LRight") sc.lx = kStickMax;
-            if (b.size() > 1 && b[0] == 'T' && std::sscanf(b.c_str() + 1, "%ux%u", &sc.tx, &sc.ty) == 2) sc.touch = true;
-            if (b.size() > 1 && b[0] == 'M' && std::sscanf(b.c_str() + 1, "%ux%u", &sc.tx, &sc.ty) == 2) sc.move = true;
+            if (b.size() > 1 && b[0] == 'T' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.touch = true;
+            if (b.size() > 1 && b[0] == 'M' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.move = true;
             v.push_back(sc);
         }
         if (comma == std::string::npos) break;
@@ -382,7 +386,7 @@ void noop(CPU& c) { c.x[0] = 0; }
 // frames).
 struct Touch {
     bool down = false;
-    uint32_t x = 0, y = 0;
+    int32_t x = 0, y = 0;
 };
 std::mutex g_touch_lock;
 float g_box[4] = {0, 0, 1, 1};
@@ -390,7 +394,7 @@ Touch g_mouse;
 bool g_mouse_tap = false;  // pressed since the last sample: a click shorter than a frame still touches once
 // Where the mouse is over the picture with its button up, and a count of its moves (mouse_take_hover).
 struct Hover {
-    uint32_t x = 0, y = 0;
+    int32_t x = 0, y = 0;
     uint64_t moves = 0;
 };
 Hover g_hover;
@@ -416,12 +420,12 @@ struct TouchSample {
     uint64_t sampling = 0;
     uint32_t attributes = 0;  // 1: Start, 2: End
     bool listed = false;
-    uint32_t x = 0, y = 0;
+    int32_t x = 0, y = 0;
 };
 
 struct Tap {
     bool pending = false;
-    uint32_t x = 0, y = 0;
+    int32_t x = 0, y = 0;
     uint64_t frame = 0;
 };
 Tap g_tap;  // the last touch that ended, until the game side takes it (touch_take_tap)
@@ -446,12 +450,12 @@ TouchSample touch_sample() {
     } else
         cur.listed = false, cur.attributes = 0;
     if (std::getenv("NX_TRACE_TOUCH") && cur.listed)
-        log("hid: touch at frame %llu: %u x %u%s", (unsigned long long)frame, cur.x, cur.y,
+        log("hid: touch at frame %llu: %d x %d%s", (unsigned long long)frame, cur.x, cur.y,
             cur.attributes == 1 ? " (start)" : cur.attributes == 2 ? " (end)" : "");
     return cur;
 }
 
-// y_bias: added to the reported y (kept on the screen).
+// y_bias: added to the reported y.
 template <int N>
 void fill_touch(TouchScreenState<N>* out, uint32_t y_bias = 0) {
     TouchSample t = touch_sample();
@@ -462,7 +466,7 @@ void fill_touch(TouchScreenState<N>* out, uint32_t y_bias = 0) {
     TouchState& s = out->touches[0];
     s.attributes = t.attributes;
     s.x = t.x;
-    s.y = std::min<uint32_t>(t.y + y_bias, 719);
+    s.y = t.y + int32_t(y_bias);
     s.diameter_x = s.diameter_y = 15;
 }
 
@@ -474,6 +478,20 @@ void GetTouchScreenState1(CPU& c) {
     fill_touch(as<TouchScreenState<1>>(c.x[0]));
 }
 
+// Whether the caller moves touches up by `by`: `sub wN, wN, #by` in its code, from the call to its first ret. Of ACNH's
+// two callers guiTouchManager does, the bulletin board's handwriting does not.
+bool moves_touches_up(uint64_t lr, uint32_t by) {
+    const LoadedModule* m = module_at(lr);
+    if (!by || !m) return false;
+    const uint64_t end = std::min(lr + 0x800, m->base + m->size);
+    for (uint64_t pc = lr; pc < end; pc += 4) {
+        const uint32_t w = ld<uint32_t>(pc);
+        if (w == 0xD65F03C0) return false;  // ret
+        if ((w & 0xFFFFFC00) == (0x51000000 | by << 10)) return true;
+    }
+    return false;
+}
+
 void GetTouchScreenStates16(CPU& c) {  // int (TouchScreenState<16>*, int count): the newest state only
     if (std::getenv("NX_TRACE_TOUCH")) {
         static int n = 0;
@@ -483,7 +501,8 @@ void GetTouchScreenStates16(CPU& c) {  // int (TouchScreenState<16>*, int count)
         c.x[0] = 0;
         return;
     }
-    fill_touch(as<TouchScreenState<16>>(c.x[0]), game::kInfo.touch_y_bias);
+    const uint32_t bias = game::kInfo.touch_y_bias;
+    fill_touch(as<TouchScreenState<16>>(c.x[0]), moves_touches_up(c.x[30], bias) ? bias : 0);
     c.x[0] = 1;
 }
 
@@ -634,18 +653,29 @@ void keyboard_text_entry(bool open) {
 
 bool keyboard_state_known() { return g_typing_known; }
 
+// A position across the picture (0..1) on the touch screen, whose 1280x720 are the 16:9 UI in the picture's middle:
+// `size` of its pixels span 1 / `wider` of the picture.
+constexpr int32_t to_touch(float pos, float size, float wider) {
+    return int32_t(size / 2 + (pos - 0.5f) * size * wider);
+}
+static_assert(to_touch(0.25f, 1280, 1) == 320);
+static_assert(to_touch(0.5f, 1280, 1.5f) == 640);
+static_assert(to_touch(0.75f, 1280, 1.5f) == 1120);
+static_assert(to_touch(0, 1280, 1.5f) == -320);
+
 void set_mouse_touch(bool down, float u, float v) {
     std::lock_guard lk(g_touch_lock);
     float x = (u - g_box[0]) / g_box[2], y = (v - g_box[1]) / g_box[3];
     bool inside = x >= 0 && x < 1 && y >= 0 && y < 1;
-    uint32_t px = uint32_t(x * 1280), py = uint32_t(y * 720);
+    const float k = nvn::uw_factor();
+    int32_t px = to_touch(x, 1280, std::max(1.0f, k)), py = to_touch(y, 720, std::max(1.0f, 1 / k));
     if (down && inside) {
         if (!g_mouse.down) g_mouse_tap = true;
         g_mouse = {true, px, py};
     } else {
         g_mouse.down = false;
         // A move of a couple of pixels or more: a resting mouse, or one outside the picture, hovers nothing.
-        int dx = int(px) - int(g_hover.x), dy = int(py) - int(g_hover.y);
+        int dx = px - g_hover.x, dy = py - g_hover.y;
         if (inside && dx * dx + dy * dy >= 4) g_hover = {px, py, g_hover.moves + 1};
     }
 }

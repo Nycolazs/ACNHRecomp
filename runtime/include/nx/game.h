@@ -16,7 +16,8 @@ struct Info {
     // region; svcGetInfo(SystemResourceSizeTotal) reports it.
     uint64_t system_resource_size = 0;
     // Added to the y of touches read with GetTouchScreenStates (the 1280x720 screen): a game that moves touches up
-    // to make up for the fingertip would miss where the mouse points by that much.
+    // to make up for the fingertip would miss where the mouse points by that much. Only for callers
+    // that do (hle_hid.cpp).
     uint32_t touch_y_bias = 0;
 };
 extern const Info kInfo;
