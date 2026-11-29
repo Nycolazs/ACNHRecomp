@@ -525,6 +525,12 @@ else()
     add_executable(${NX_GAME} ${NX_RUNTIME_SOURCES} runtime/src/platform_win.cpp runtime/src/platform_sdl.cpp
                    runtime/src/app_icon.cpp assets/acnhrecomp.manifest runtime/src/memguard_win.cpp)
     nx_add_windows_rc(${NX_GAME} assets/acnhrecomp.rc)
+    # Parsing these again took most of the runtime's compile time. Each file still includes what it uses: the other
+    # platforms build without this.
+    target_precompile_headers(${NX_GAME} PRIVATE
+        <algorithm> <array> <atomic> <bit> <chrono> <cmath> <condition_variable> <cstdint> <cstdio> <cstdlib> <cstring>
+        <deque> <filesystem> <fstream> <functional> <map> <memory> <mutex> <optional> <set> <sstream> <string>
+        <string_view> <thread> <unordered_map> <unordered_set> <utility> <vector> <nx/runtime.h>)
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
     target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3 ole32 psapi winmm dxgi ws2_32 bcrypt)
     if(NX_GAME_FROM_FOLDER)
