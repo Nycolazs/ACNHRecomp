@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 project(SwitchGamesRecomp C CXX)
 if(WIN32)
+    # Compiler arguments through response files: Bitdefender holds each compiler process for a second, one at a time,
+    # when its command line has vcpkg's installed/<triplet>/include (the runtime's files: 40 s of a clean build).
+    set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
     enable_language(RC)  # assets/acnhrecomp.rc: the executables' icon
     # clang-cl + Ninja uses cmake_llvm_rc (preprocess via clang-cl, then rc.exe). That path breaks here
     # ("Empty resource compilation command", literal -I SOURCE_DIR). Compile .rc with rc.exe instead.
