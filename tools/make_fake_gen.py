@@ -26,8 +26,6 @@ def module(gen, m, base, files, per_file=4):
     offs = [0x10 * k for k in range(files * per_file)]
     with open(os.path.join(d, "funcs.h"), "w") as f:
         f.write("#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + 0x%xull)\n\n" % base)
-        for o in offs:
-            f.write(f"void {m}_{o:08X}(nx::CPU& c);\n")
     for k in range(files):
         with open(os.path.join(d, f"code_{k:03d}.cpp"), "w") as f:
             f.write('#include "funcs.h"\n\n')
@@ -38,7 +36,10 @@ def module(gen, m, base, files, per_file=4):
                         f"    c.x[0] = x0;\n"
                         f"}}\n\n")
     with open(os.path.join(d, "table.cpp"), "w") as f:
-        f.write('#include "funcs.h"\n#include <nx/module.h>\n\nstatic const nx::FuncEntry funcs[] = {\n')
+        f.write('#include "funcs.h"\n#include <nx/module.h>\n\n')
+        for o in offs:
+            f.write(f"void {m}_{o:08X}(nx::CPU& c);\n")
+        f.write("\nstatic const nx::FuncEntry funcs[] = {\n")
         for o in offs:
             f.write(f"    {{0x{o:x}, {m}_{o:08X}}},\n")
         f.write("};\n\n" + MODULE_INFO.format(m=m, base=base, size=offs[-1] + 0x10, n=len(offs)))

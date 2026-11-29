@@ -106,8 +106,8 @@ RC_H(i_scvtf); RC_H(i_ucvtf);
 std::pair<int, int> vinfo(const Op& o);
 std::string lane_t(int bits, const std::string& kind);
 std::string v_src(const Insn& i, const Op& o, int bits, const std::string& kind, const std::string& k);
-std::string v_loop(const Insn& i, const Op& dst, int lanes, int bits, const std::function<std::string()>& body_fn,
-                   bool keep_dst = false);
+std::string v_whole(const Reg& d, int bits, int n, const std::string& expr);
+std::string v_shuffle(const Insn& i, const Ops& ops, const std::function<std::pair<int, int>(int, int)>& pick);
 // The keyword arguments of v_bin / v_un (lanes, fp_from_int: nullptr for None; v_bin's unused acc left out)
 struct VOpt {
     bool fp = false;
@@ -128,6 +128,7 @@ RC_H(i_sqdmulh); RC_H(i_sshl); RC_H(i_ushl);
 std::string cmp_mask(const Insn& i, const Ops& ops, const std::string& op, const std::string& kind);
 RC_H(i_cmeq); RC_H(i_cmgt); RC_H(i_cmge); RC_H(i_cmhi); RC_H(i_cmhs); RC_H(i_cmlt); RC_H(i_cmle); RC_H(i_cmtst);
 RC_H(i_fcmeq); RC_H(i_fcmgt); RC_H(i_fcmge); RC_H(i_fcmlt); RC_H(i_fcmle);
+std::string v_shift_whole(const Insn& i, const Ops& ops, const std::string& op, bool signed_ = false);
 std::string v_shift_imm(const Insn& i, const Ops& ops, const std::string& expr, bool signed_ = false, bool acc = false);
 RC_H(i_shl); RC_H(i_ushr); RC_H(i_sshr); RC_H(i_srshr); RC_H(i_urshr); RC_H(i_ssra); RC_H(i_usra); RC_H(i_srsra);
 RC_H(i_ursra);
@@ -148,7 +149,6 @@ RC_H(i_uaddlv); RC_H(i_smaxv); RC_H(i_frsqrts); RC_H(i_frecps); RC_H(i_sqxtun); 
 RC_H(i_sqshrun); RC_H(i_sqrshrun); RC_H(i_fcvtn); RC_H(i_fcvtl);
 std::string v_cvt_to_int(const Insn& i, const Ops& ops, char rnd, bool signed_);
 RC_H(i_ext);
-std::string permute(const Insn& i, const Ops& ops, const std::string& body);
 RC_H(i_zip1); RC_H(i_zip2); RC_H(i_uzp1); RC_H(i_uzp2); RC_H(i_trn1); RC_H(i_trn2);
 std::string v_rev(const Insn& i, const Ops& ops, int container);
 RC_H(i_tbl); RC_H(i_addv); RC_H(i_umaxv); RC_H(i_fmaxnmv); RC_H(i_fminnmv); RC_H(i_faddp); RC_H(i_addp); RC_H(i_cnt);

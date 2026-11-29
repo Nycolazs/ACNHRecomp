@@ -269,36 +269,27 @@ class NeonWideOps:
         return (f"{{ uint8_t t_[32]; std::memcpy(t_, &c.v[{a.n}], {nbytes}); std::memcpy(t_ + {nbytes}, &c.v[{b.n}], {nbytes}); "
                 f"nx::V128 r = nx::vzero(); std::memcpy(&r, t_ + {imm}, {nbytes}); c.v[{d.n}] = r; }}")
 
-    def permute(self, i, ops, body):
-        bits, n = self.vinfo(ops[0])
-        d, a, b = (self.regop(i, o) for o in ops[:3])
-        return (f"{{ nx::V128 A_ = c.v[{a.n}], B_ = c.v[{b.n}]; nx::V128 r = nx::vzero(); "
-                f"for (int k = 0; k < {n // 2}; k++) {{ {body.format(t=f'u{bits}', h=n // 2)} }} c.v[{d.n}] = r; }}")
-
     def i_zip1(self, f, i, ops):
-        return self.permute(i, ops, "r.{t}[2 * k] = A_.{t}[k]; r.{t}[2 * k + 1] = B_.{t}[k];")
+        return self.v_shuffle(i, ops, lambda j, n: (j % 2, j // 2))
 
     def i_zip2(self, f, i, ops):
-        return self.permute(i, ops, "r.{t}[2 * k] = A_.{t}[k + {h}]; r.{t}[2 * k + 1] = B_.{t}[k + {h}];")
+        return self.v_shuffle(i, ops, lambda j, n: (j % 2, n // 2 + j // 2))
 
     def i_uzp1(self, f, i, ops):
-        return self.permute(i, ops, "r.{t}[k] = A_.{t}[2 * k]; r.{t}[k + {h}] = B_.{t}[2 * k];")
+        return self.v_shuffle(i, ops, lambda j, n: (j // (n // 2), j % (n // 2) * 2))
 
     def i_uzp2(self, f, i, ops):
-        return self.permute(i, ops, "r.{t}[k] = A_.{t}[2 * k + 1]; r.{t}[k + {h}] = B_.{t}[2 * k + 1];")
+        return self.v_shuffle(i, ops, lambda j, n: (j // (n // 2), j % (n // 2) * 2 + 1))
 
     def i_trn1(self, f, i, ops):
-        return self.permute(i, ops, "r.{t}[2 * k] = A_.{t}[2 * k]; r.{t}[2 * k + 1] = B_.{t}[2 * k];")
+        return self.v_shuffle(i, ops, lambda j, n: (j % 2, j - j % 2))
 
     def i_trn2(self, f, i, ops):
-        return self.permute(i, ops, "r.{t}[2 * k] = A_.{t}[2 * k + 1]; r.{t}[2 * k + 1] = B_.{t}[2 * k + 1];")
+        return self.v_shuffle(i, ops, lambda j, n: (j % 2, j - j % 2 + 1))
 
     def v_rev(self, i, ops, container):
-        bits, n = self.vinfo(ops[0])
-        d, a = self.regop(i, ops[0]), self.regop(i, ops[1])
-        per = container // bits
-        return (f"{{ nx::V128 S = c.v[{a.n}]; nx::V128 r = nx::vzero(); for (int k = 0; k < {n}; k++) "
-                f"r.u{bits}[k] = S.u{bits}[(k / {per}) * {per} + ({per} - 1 - k % {per})]; c.v[{d.n}] = r; }}")
+        per = container // self.vinfo(ops[0])[0]
+        return self.v_shuffle(i, ops, lambda j, n: (0, j // per * per + per - 1 - j % per))
 
     def i_tbl(self, f, i, ops):
         bits, n = self.vinfo(ops[0])

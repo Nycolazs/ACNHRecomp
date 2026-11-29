@@ -118,7 +118,7 @@ from .emit_sdk20 import Sdk20Ops  # noqa: E402
 from .emit_vldst import VecLdSt  # noqa: E402
 from .emit_int import IntOps  # noqa: E402
 from .emit_fp import FpOps  # noqa: E402
-from .emit_neon import NeonOps  # noqa: E402
+from .emit_neon import NeonOps, unroll  # noqa: E402
 from .emit_neon_wide import NeonWideOps  # noqa: E402
 
 
@@ -137,6 +137,8 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
         # registers up to date in the context and may change them (a game's NX_HOOK, runtime.h). Declared in the
         # functions that have one, so adding hooks does not touch cpu.h (which every generated file includes).
         self.hooks = set()
+        # clobbers.analyze(): what direct calls may change (None: not analyzed, anything).
+        self.clobbers = None
         self.unhandled = collections.Counter()
         self.handled = 0
 
@@ -158,6 +160,11 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
 
     def fn(self, addr):
         return f"{self.prefix}_{addr:08X}"
+
+    def call_fn(self, t):
+        """A direct call: its function is declared in the function being emitted."""
+        self.called.add(t)
+        return f"{self.fn(t)}(c);"
 
     def shifted(self, i, o, bits):
         """Value of a register/immediate second operand with shift or extend applied, as uint{bits}."""
@@ -202,7 +209,7 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
             self.labels.add(t)
             return f"goto L_{t:X};"
         if t in self.entries:
-            return f"{{ {self.fn(t)}(c); return; }}"
+            return f"{{ {self.call_fn(t)} return; }}"
         return f"{{ nx::call(c, {B} + {t:#x}ull); return; }}"
 
     # ---- memory addressing --------------------------------------------------------------------------------
@@ -242,6 +249,7 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
 
     def function(self, f):
         self.labels = set()
+        self.called = set()
         self.setjmp_sites = []
         body = []
         code = bytes(self.m.image[f.start:f.end])
@@ -287,8 +295,8 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
             out.append("    " + stmt)
         if not last_term:
             # Falls off the end: continue into whatever follows.
-            out.append("    " + (f"{self.fn(f.end)}(c);" if f.end in self.entries else
-                                 f"nx::call(c, {B} + {f.end:#x}ull);"))
+            out.append("    " + (f"{{ {self.call_fn(f.end)} return; }}" if f.end in self.entries else
+                                 f"{{ nx::call(c, {B} + {f.end:#x}ull); return; }}"))
         if sj:
             out.append("    return;")
             out.append("    } catch (const nx::LongJmp& e_) {")
@@ -298,11 +306,17 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
             out.append("        js_[jr_].restore(c); c.x[0] = e_.val ? e_.val : 1;")
             out.append("    } }")
         out.append("}")
-        return "\n".join(regcache.apply(out, 0))
+        out = regcache.apply(out, 0, self.clobbers)
+        if self.called:
+            out.insert(1, "    void " + ", ".join(f"{self.fn(t)}(nx::CPU&)" for t in sorted(self.called)) + ";")
+        return "\n".join(out)
 
     # ---- instruction dispatch -----------------------------------------------------------------------------
 
     def insn(self, f, i, jt):
+        return unroll(self.insn_lanes(f, i, jt))
+
+    def insn_lanes(self, f, i, jt):
         mn = i.mnemonic
         ops = i.operands
         h = getattr(self, "i_" + mn.replace(".", "_"), None)
@@ -328,7 +342,7 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
             self.setjmp_sites.append(i.address + 4)
             self.labels.add(i.address + 4)
             return f"js_[{k}].save(c); c.x[0] = 0;"
-        call = f"{self.fn(t)}(c);" if t in self.entries else f"nx::call(c, {B} + {t:#x}ull);"
+        call = self.call_fn(t) if t in self.entries else f"nx::call(c, {B} + {t:#x}ull);"
         return f"c.x[30] = {B} + {i.address + 4:#x}ull; {call}"
 
     def i_blr(self, f, i, ops):

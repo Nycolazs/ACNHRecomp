@@ -228,8 +228,8 @@ foreach(mod ${NX_MODULES})
     file(GLOB src CONFIGURE_DEPENDS "${NX_GEN_DIR}/${mod}/*.cpp")
     add_library(game_${mod} STATIC ${src})
     target_include_directories(game_${mod} PRIVATE runtime/include "${NX_GEN_DIR}/${mod}")
-    # Every generated file starts with #include "funcs.h" (the declarations of the whole module + nx/cpu.h): parsed
-    # once into a precompiled header instead of once per file (~1000 files). The code it compiles is the same.
+    # Every generated file starts with #include "funcs.h" (the module's load address + nx/cpu.h): parsed once into a
+    # precompiled header instead of once per file (~1000 files). The code it compiles is the same.
     if(EXISTS "${NX_GEN_DIR}/${mod}/funcs.h")
         target_precompile_headers(game_${mod} PRIVATE "${NX_GEN_DIR}/${mod}/funcs.h")
         # table.cpp is built with other visibility options on Android (below): a header of its own

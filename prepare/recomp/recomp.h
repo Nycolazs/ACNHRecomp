@@ -1,7 +1,7 @@
 // Recompile an NSO module to C++ (ACNHRecomp's `python -m recomp`, ported): writes into out_dir
-//   funcs.h           NXB (the module's load address) and the declarations of every recompiled function
+//   funcs.h           NXB (the module's load address) and nx/cpu.h; each function declares the ones it calls
 //   table.cpp         nx::ModuleInfo: guest offset -> function, relocations, symbols, init arrays, segments
-//   code_NNN.cpp      the functions, in translation units of about INSNS_PER_FILE instructions
+//   code_NNN.cpp      the functions, a translation unit per FILE_SIZE bytes of the module's code
 //   code_variant.cpp  with a variant patch: the functions only the patched code has
 //   report.txt        coverage: unhandled instructions, unresolved indirect branches
 // Files whose text is unchanged are left alone (and keep their time stamps), so a rebuild compiles only what changed.

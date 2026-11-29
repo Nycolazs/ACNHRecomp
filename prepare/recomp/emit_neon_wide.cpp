@@ -245,36 +245,33 @@ RC_DEF(i_ext) {
                "); c.v[", dec(d.n), "] = r; }");
 }
 
-std::string Emitter::permute(const Insn& i, const Ops& ops, const std::string& body) {
-    auto [bits, n] = vinfo(ops.at(0));
-    Reg d = regop(i, ops[0]), a = regop(i, ops.at(1)), b = regop(i, ops.at(2));
-    return cat("{ nx::V128 A_ = c.v[", dec(a.n), "], B_ = c.v[", dec(b.n), "]; nx::V128 r = nx::vzero(); ",
-               "for (int k = 0; k < ", dec(n / 2), "; k++) { ",
-               pyformat(body, {{"t", cat("u", dec(bits))}, {"h", dec(n / 2)}}), " } c.v[", dec(d.n), "] = r; }");
+RC_DEF(i_zip1) {
+    return v_shuffle(i, ops, [](int j, int) { return std::pair(j % 2, j / 2); });
 }
 
-RC_DEF(i_zip1) { return permute(i, ops, "r.{t}[2 * k] = A_.{t}[k]; r.{t}[2 * k + 1] = B_.{t}[k];"); }
+RC_DEF(i_zip2) {
+    return v_shuffle(i, ops, [](int j, int n) { return std::pair(j % 2, n / 2 + j / 2); });
+}
 
-RC_DEF(i_zip2) { return permute(i, ops, "r.{t}[2 * k] = A_.{t}[k + {h}]; r.{t}[2 * k + 1] = B_.{t}[k + {h}];"); }
+RC_DEF(i_uzp1) {
+    return v_shuffle(i, ops, [](int j, int n) { return std::pair(j / (n / 2), j % (n / 2) * 2); });
+}
 
-RC_DEF(i_uzp1) { return permute(i, ops, "r.{t}[k] = A_.{t}[2 * k]; r.{t}[k + {h}] = B_.{t}[2 * k];"); }
+RC_DEF(i_uzp2) {
+    return v_shuffle(i, ops, [](int j, int n) { return std::pair(j / (n / 2), j % (n / 2) * 2 + 1); });
+}
 
-RC_DEF(i_uzp2) { return permute(i, ops, "r.{t}[k] = A_.{t}[2 * k + 1]; r.{t}[k + {h}] = B_.{t}[2 * k + 1];"); }
-
-RC_DEF(i_trn1) { return permute(i, ops, "r.{t}[2 * k] = A_.{t}[2 * k]; r.{t}[2 * k + 1] = B_.{t}[2 * k];"); }
+RC_DEF(i_trn1) {
+    return v_shuffle(i, ops, [](int j, int) { return std::pair(j % 2, j - j % 2); });
+}
 
 RC_DEF(i_trn2) {
-    return permute(i, ops, "r.{t}[2 * k] = A_.{t}[2 * k + 1]; r.{t}[2 * k + 1] = B_.{t}[2 * k + 1];");
+    return v_shuffle(i, ops, [](int j, int) { return std::pair(j % 2, j - j % 2 + 1); });
 }
 
 std::string Emitter::v_rev(const Insn& i, const Ops& ops, int container) {
-    auto [bits, n] = vinfo(ops.at(0));
-    Reg d = regop(i, ops[0]), a = regop(i, ops.at(1));
-    std::string per = dec(container / bits);
-    std::string Bt = dec(bits);
-    return cat("{ nx::V128 S = c.v[", dec(a.n), "]; nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(n), "; k++) ",
-               "r.u", Bt, "[k] = S.u", Bt, "[(k / ", per, ") * ", per, " + (", per, " - 1 - k % ", per, ")]; c.v[",
-               dec(d.n), "] = r; }");
+    int per = container / vinfo(ops.at(0)).first;
+    return v_shuffle(i, ops, [per](int j, int) { return std::pair(0, j / per * per + per - 1 - j % per); });
 }
 
 RC_DEF(i_tbl) {

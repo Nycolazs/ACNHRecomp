@@ -19,6 +19,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -388,9 +389,27 @@ bool terminal(sv stmt) {
 
 constexpr int FL = 32, VB = 33;
 
+// _kept: the registers (a clobbers mask) still equal to their locals after a call, nothing: none, flags included.
+// DIRECT (\w+_([0-9A-F]{8,})): a recompiled function's symbol.
+std::optional<uint64_t> kept_after(sv call, const Clobbers* clobbers) {
+    sv name = call.substr(0, call.find_first_of("(<"));
+    if (name == "nx::call") return KEPT;
+    size_t us = name.rfind('_');
+    if (!clobbers || us == sv::npos || us == 0 || name.size() - us - 1 < 8) return std::nullopt;
+    for (size_t k = 0; k < us; k++)
+        if (!w(name[k])) return std::nullopt;
+    uint64_t addr = 0;
+    for (char ch : name.substr(us + 1)) {
+        if (!(dig(ch) || (ch >= 'A' && ch <= 'F'))) return std::nullopt;
+        addr = addr << 4 | uint64_t(dig(ch) ? ch - '0' : ch - 'A' + 10);
+    }
+    auto it = clobbers->find(addr);
+    return KEPT & ~(it == clobbers->end() ? 0 : it->second);
+}
+
 }  // namespace
 
-std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t header_index) {
+std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t header_index, const Clobbers* clobbers) {
     const Settings& st = settings();
     if (!st.enabled) return lines;
     std::set<int> used_set, v_set;
@@ -407,10 +426,17 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
     }
     std::vector<int> used(used_set.begin(), used_set.end()), vused(v_set.begin(), v_set.end());
     if (used.empty() && !flags && vused.empty()) return lines;
-    std::string fill_all;
-    for (int n : used) fill_all += cat(" x", dec(n), " = c.x[", dec(n), "];");
-    for (int n : vused) fill_all += cat(" vr", dec(n), " = c.v[", dec(n), "];");
-    if (flags) fill_all += " fl_ = {c.nf, c.zf, c.cf, c.vf};";
+    const std::string flags_init = "{c.nf, c.zf, c.cf, c.vf, uint8_t(c.nf != c.vf)}";
+    auto fill = [&](std::optional<uint64_t> kept) {
+        uint64_t k = kept.value_or(0);
+        std::string s;
+        for (int r : used)
+            if (!(k >> r & 1)) s += cat(" x", dec(r), " = c.x[", dec(r), "];");
+        for (int r : vused)
+            if (!(k >> (32 + r) & 1)) s += cat(" vr", dec(r), " = c.v[", dec(r), "];");
+        if (flags && !kept) s += cat(" fl_ = ", flags_init, ";");
+        return s;
+    };
 
     auto rewrite = [&](const std::string& ln) -> std::string {
         if (contains(ln, RESTORE)) return ln;
@@ -442,7 +468,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
                 p = e;
             });
             v.append(o, p, std::string::npos);
-            o = std::move(v);
+            o = replace_all(replace_all(v, "fl_.nf == fl_.vf", "!fl_.lt"), "fl_.nf != fl_.vf", "fl_.lt");
             v.clear();
             p = 0;
             each_flag_helper(o, [&](size_t a, size_t, size_t g2) {
@@ -461,7 +487,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
 
     struct Ev {
         size_t pos;
-        int kind;  // 0 sync ("sync" < "w"), 1 write
+        int kind;  // 0 sync, 1 write, 2 tail: a call the function returns right after
         size_t val;
         bool operator<(const Ev& o) const { return std::tie(pos, kind, val) < std::tie(o.pos, o.kind, o.val); }
     };
@@ -487,7 +513,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
         for (auto [p, r] : writes(code)) ev.push_back({p, 1, size_t(r)});
         for (size_t p : flag_writes(code)) ev.push_back({p, 1, size_t(FL)});
         for (auto [p, r] : vwrites(code)) ev.push_back({p, 1, size_t(VB + r)});
-        for (auto [s0, e0] : calls(code)) ev.push_back({s0, 0, e0});
+        for (auto [s0, e0] : calls(code)) ev.push_back({s0, at(code, e0, " return;") ? 2 : 0, e0});
         std::sort(ev.begin(), ev.end());
         sv cs = strip(code);
         info[k].cond = at(cs, 0, "if ") || at(cs, 0, "if(") || at(cs, 0, "switch");
@@ -501,13 +527,18 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
     // forward may-dirty dataflow (bit masks: x0..x31, flags at 32, v0..v31 from 33), to a fixed point
     using Mask = std::bitset<VB + 32>;
     std::vector<Mask> din(n);
+    auto after = [&](sv call, Mask d) {  // the dirty mask after a call: only flags it does not sync stay
+        bool fl = d.test(FL) && kept_after(call, clobbers);
+        return d.reset().set(FL, fl);
+    };
     auto transfer = [&](size_t k, Mask d) {
         for (const Ev& e : info[k].ev) {
             if (e.kind == 1) d.set(e.val);
-            else if (!info[k].cond) d.reset();
+            else if (!info[k].cond) d = after(sv(lines[k]).substr(e.pos, e.val - e.pos), d);
         }
         return d;
     };
+    auto no_flags = [](Mask d) { return d.reset(FL); };
     for (bool changed = true; changed;) {
         changed = false;
         for (size_t k = 0; k < n; k++) {
@@ -539,7 +570,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
                 for (int r : used) d.push_back(cat("x", dec(r), " = c.x[", dec(r), "]"));
                 res.push_back("    uint64_t " + join(d, ", ") + ";");
             }
-            if (flags) res.push_back("    nx::Flags fl_{c.nf, c.zf, c.cf, c.vf};");
+            if (flags) res.push_back(cat("    nx::Flags fl_", flags_init, ";"));
             if (!vused.empty()) {
                 std::vector<std::string> d;
                 for (int r : vused) d.push_back(cat("vr", dec(r), " = c.v[", dec(r), "]"));
@@ -548,7 +579,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
             continue;
         }
         if (contains(ln, RESTORE)) {
-            res.push_back(ln + fill_all);
+            res.push_back(ln + fill(std::nullopt));
             continue;
         }
         size_t cut = ln.find(" // ");
@@ -556,19 +587,27 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
         Mask d = din[k];
         std::string out;
         size_t pos = 0;
+        bool tail = false;
         for (const Ev& e : info[k].ev) {
             if (e.kind == 1) {
                 d.set(e.val);
                 continue;
             }
+            std::string call = code.substr(e.pos, e.val - e.pos);
             out.append(code, pos, e.pos - pos);
-            out += cat("{ ", spill_of(d), code.substr(e.pos, e.val - e.pos), fill_all, " }");
             pos = e.val;
-            if (!info[k].cond) d.reset();
+            if (e.kind == 2) {  // nothing is read after it
+                out += cat("{ ", spill_of(d), call, " }");
+                tail = true;
+                continue;
+            }
+            auto kept = kept_after(call, clobbers);
+            out += cat("{ ", spill_of(kept ? no_flags(d) : d), call, fill(kept), " }");
+            if (!info[k].cond) d = after(call, d);
         }
         out.append(code, pos, std::string::npos);
-        if (contains(out, "return;")) {  // re.sub(r"\breturn;", "{ <spill>return; }", code)
-            std::string rep = cat("{ ", spill_of(d), "return; }"), o2;
+        if (!tail && contains(out, "return;")) {  // re.sub(r"\breturn;", "{ <spill>return; }", code)
+            std::string rep = cat("{ ", spill_of(no_flags(d)), "return; }"), o2;
             size_t i = 0;
             while (i < out.size()) {
                 if (at(out, i, "return;") && bnd_before(out, i)) {

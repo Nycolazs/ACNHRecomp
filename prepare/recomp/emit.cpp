@@ -146,7 +146,7 @@ std::string Emitter::goto_or_tail(const Function& f, uint64_t t) {
         labels.insert(t);
         return cat("goto L_", hX(t), ";");
     }
-    if (entries.count(t)) return cat("{ ", fn(t), "(c); return; }");
+    if (entries.count(t)) return cat("{ ", call_fn(t), " return; }");
     return cat("{ nx::call(c, ", B, " + ", hxu(t), "ull); return; }");
 }
 
@@ -179,6 +179,7 @@ std::pair<std::string, std::string> Emitter::address(const Insn& i, const Op& me
 
 std::string Emitter::function(const Function& f) {
     labels.clear();
+    called.clear();
     setjmp_sites.clear();
     std::vector<std::pair<uint64_t, std::string>> body;
     std::vector<uint8_t> code(m.image.begin() + long(f.start), m.image.begin() + long(f.end));
@@ -231,7 +232,8 @@ std::string Emitter::function(const Function& f) {
         out.push_back("    " + stmt);
     }
     if (!last_term)  // falls off the end: continue into whatever follows
-        out.push_back("    " + (entries.count(f.end) ? cat(fn(f.end), "(c);") : cat("nx::call(c, ", B, " + ", hxu(f.end), "ull);")));
+        out.push_back("    { " + (entries.count(f.end) ? call_fn(f.end) : cat("nx::call(c, ", B, " + ", hxu(f.end), "ull);")) +
+                      " return; }");
     if (!sj.empty()) {
         out.push_back("    return;");
         out.push_back("    } catch (const nx::LongJmp& e_) {");
@@ -242,10 +244,55 @@ std::string Emitter::function(const Function& f) {
         out.push_back("    } }");
     }
     out.push_back("}");
-    return join(regcache_apply(std::move(out), 0), "\n");
+    out = regcache_apply(std::move(out), 0, clobbers);
+    if (!called.empty()) {
+        std::vector<std::string> decls;
+        for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");
+        out.insert(out.begin() + 1, cat("    void ", join(decls, ", "), ";"));
+    }
+    return join(out, "\n");
 }
 
-std::string Emitter::insn(const Function& f, const Insn& i) {
+// unroll (emit_neon.py): the loops over up to four lanes written out. LANE_LOOP:
+// for \(int k = (\d+); k < (\d+); k\+\+\) (\{[^{}]*\}|[^;{}]*;)
+static std::string unroll(const std::string& st) {
+    static const std::string head = "for (int k = ", mid = "; k < ", tail = "; k++) ";
+    std::string out;
+    size_t pos = 0, at;
+    auto num = [&](size_t& p, int& v) {
+        size_t b = p;
+        for (v = 0; p < st.size() && st[p] >= '0' && st[p] <= '9'; p++) v = v * 10 + (st[p] - '0');
+        return p > b;
+    };
+    for (size_t from = 0; (at = st.find(head, from)) != std::string::npos;) {
+        size_t p = at + head.size();
+        int lo = 0, hi = 0;
+        from = at + 1;
+        if (!num(p, lo) || st.compare(p, mid.size(), mid)) continue;
+        p += mid.size();
+        if (!num(p, hi) || st.compare(p, tail.size(), tail)) continue;
+        p += tail.size();
+        size_t end = st.find_first_of(p < st.size() && st[p] == '{' ? "{}" : ";{}", st[p] == '{' ? p + 1 : p);
+        if (end == std::string::npos || st[end] != (st[p] == '{' ? '}' : ';')) continue;
+        from = ++end;
+        if (hi > 4) continue;
+        out.append(st, pos, at - pos);
+        for (int k = lo; k < hi; k++) {
+            if (k > lo) out += ' ';
+            for (size_t q = p; q < end; q++) {
+                bool word = st[q] == 'k' && !is_word(st[q - 1]) && !is_word(st[q + 1]);
+                if (word) out += dec(k);
+                else out += st[q];
+            }
+        }
+        pos = end;
+    }
+    return out.append(st, pos, std::string::npos);
+}
+
+std::string Emitter::insn(const Function& f, const Insn& i) { return unroll(insn_lanes(f, i)); }
+
+std::string Emitter::insn_lanes(const Function& f, const Insn& i) {
     const std::string& mn = i.mnemonic;
     std::string key = "i_" + replace_all(mn, ".", "_");
     const auto& h = handlers();
@@ -273,7 +320,7 @@ std::string Emitter::i_bl(const Function&, const Insn& i, const Ops& ops) {
         labels.insert(i.address + 4);
         return cat("js_[", dec(int64_t(k)), "].save(c); c.x[0] = 0;");
     }
-    std::string call = entries.count(t) ? cat(fn(t), "(c);") : cat("nx::call(c, ", B, " + ", hxu(t), "ull);");
+    std::string call = entries.count(t) ? call_fn(t) : cat("nx::call(c, ", B, " + ", hxu(t), "ull);");
     return cat("c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; ", call);
 }
 
