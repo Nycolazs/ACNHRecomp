@@ -84,6 +84,7 @@ public:
         for (size_t i = 0; i < n; i++)
             if (mn_[i]) fn(t0 + 4 * i, names_[mn_[i]], ops_[op_[i]]);
     }
+    void merge(const Insns& part);  // adds part's instructions, a range of this one's
     void done() { op_ids_.clear(), op_ids_.rehash(0), mn_ids_.clear(); }
 
 private:
@@ -119,8 +120,8 @@ struct Analysis {
     std::vector<uint64_t> unresolved_br;
 };
 
-// analysis.analyze(m, log, patched)
+// analysis.analyze(m, log, patched); jobs: the disassembly's threads (0: one per processor), same result with any
 void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log,
-             const std::vector<uint64_t>& patched = {});
+             const std::vector<uint64_t>& patched = {}, unsigned jobs = 0);
 
 }  // namespace rc

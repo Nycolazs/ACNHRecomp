@@ -89,7 +89,7 @@ struct Variant {
 };
 
 std::unique_ptr<Variant> build_variant(const Module& m, const Analysis& an, std::vector<std::pair<uint64_t, uint32_t>> words,
-                                       const std::function<void(const std::string&)>& log) {
+                                       const std::function<void(const std::string&)>& log, unsigned jobs) {
     auto t = std::chrono::steady_clock::now();
     auto v = std::make_unique<Variant>();
     v->m2 = m;
@@ -100,7 +100,7 @@ std::unique_ptr<Variant> build_variant(const Module& m, const Analysis& an, std:
         if (m.in_text(off)) patched.push_back(off);
     text = patched;
     std::sort(text.begin(), text.end());
-    analyze(v->m2, v->an2, [](const std::string&) {}, patched);
+    analyze(v->m2, v->an2, [](const std::string&) {}, patched, jobs);
     auto touched = [&](const Function& f) {
         auto k = std::lower_bound(text.begin(), text.end(), f.start);
         return k != text.end() && *k < f.end;
@@ -155,7 +155,7 @@ RecompResult recompile(const RecompOptions& opt) {
     const std::string& name = opt.name;
     Module m = load_nso(opt.nso, name);
     Analysis an;
-    analyze(m, an, log);
+    analyze(m, an, log, {}, opt.jobs);
     {
         char b[160];
         std::snprintf(b, sizeof b, "analysis: %zu functions, %zu jump tables (%.1fs)", an.functions.size(),
@@ -180,7 +180,7 @@ RecompResult recompile(const RecompOptions& opt) {
         log("  " + std::to_string(hooks.size()) + " hooks from " + (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
     }
     std::unique_ptr<Variant> variant;
-    if (!opt.variant.empty()) variant = build_variant(m, an, read_pchtxt(opt.variant), log);
+    if (!opt.variant.empty()) variant = build_variant(m, an, read_pchtxt(opt.variant), log, opt.jobs);
     Clobbers clobbers = analyze_clobbers(an);
     if (variant) {  // a function either body of which clobbers does
         Clobbers own2, new2;
