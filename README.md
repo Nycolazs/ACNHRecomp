@@ -669,7 +669,22 @@ the previous one (where a crash or freeze shows up), your settings and the compu
 your home folder's path replaced by `~`. Attach it to a GitHub issue. If the game crashes before the settings screen
 opens, run `NX_REPORT=1 private/acnh/build/acnh` once after the crash.
 
+**Windows Defender removes `acnh.exe` or calls it a trojan.**
+The executables are not signed with a paid certificate and few people have run each new version, which is what
+Defender's guesses go by. Check first that the file is the release's: download the `.zip` only from this repository's
+[releases](https://github.com/Nycolazs/ACNHRecomp/releases) and compare its SHA-256 (`Get-FileHash <file>.zip` in
+PowerShell) with the one GitHub shows next to it. If it matches, Windows Security > Virus & threat protection >
+Protection history > the entry > Actions > **Restore** brings the file back (or unpack the release again), and Virus &
+threat protection settings > Exclusions keeps Defender from removing it again: add ACNHRecomp's folder only. Please
+also send the file to Microsoft as [incorrectly detected](https://www.microsoft.com/wdsi/filesubmission), which fixes
+it for everyone. If the SHA-256 differs, delete the download and do not run it.
+
 **The picture tears in full screen.** Settings > Video > VSync (on by default).
+
+**The frame rate is an exact half or quarter of the one chosen, or far above it.**
+Remove any frame rate limit set for the game in the graphics driver or another program (Radeon Chill, RivaTuner) and
+try Settings > Video > VSync off. The log says when the display does not refresh as it says it does (`nvn/vk: ...the
+timer paces the game`, `vi: ...`): attach a problem report if it goes on.
 
 **Native 60 FPS at the normal game speed.** Run `tools/setup_60fps.sh` once: it downloads tmouh's
 [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) (CC BY-NC 4.0; its patches of main are in
