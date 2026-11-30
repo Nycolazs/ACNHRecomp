@@ -136,7 +136,7 @@ public class Picker extends Activity {
                 String text;
                 try {
                     text = request == PICK_DRIVER ? importDriver(uri) : copyFile(uri);
-                } catch (RuntimeException e) {  // a provider's, e.g. its access taken back
+                } catch (RuntimeException | Error e) {  // a provider's, e.g. its access taken back; no memory left
                     text = "error:" + e;
                 }
                 synchronized (copy) {
@@ -168,20 +168,47 @@ public class Picker extends Activity {
         finish();
     }
 
+    // The game waits for this answer. When it cannot be written (the storage is full), an empty <request>.fail says so,
+    // which needs no space for data; when that cannot be made either, both are tried again for ten minutes.
     private static void write(String out, String path) {
-        File f = new File(out), tmp = new File(out + ".tmp");
-        try (FileOutputStream o = new FileOutputStream(tmp)) {
-            o.write((path + "\n").getBytes(StandardCharsets.UTF_8));
+        if (tryWrite(out, path)) return;
+        Thread retry = new Thread(() -> {
+            for (int i = 0; i < 600; i++) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (tryWrite(out, path)) return;
+            }
+        });
+        retry.setDaemon(true);
+        retry.start();
+    }
+
+    private static boolean tryWrite(String out, String path) {
+        File tmp = new File(out + ".tmp");
+        try {
+            try (FileOutputStream o = new FileOutputStream(tmp)) {
+                o.write((path + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+            if (tmp.renameTo(new File(out))) return true;  // whole, or not at all: the game polls for it
         } catch (Exception e) {
-            return;
+            // below
         }
-        tmp.renameTo(f);  // whole, or not at all: the game polls for it
+        tmp.delete();
+        try {
+            File fail = new File(out.substring(0, out.length() - ".txt".length()) + ".fail");
+            return fail.createNewFile() || fail.exists();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // The picked driver into drivers/, alone there (the game loads the first .so in it, platform_android.cpp): a .so as
     // it is, or from a .zip the .so its meta.json names (AdrenoTools' "libraryName"), else its only .so. Written to a
-    // temporary file first, checked, and renamed into place before the other drivers there are removed, so a failure
-    // leaves the old one in use.
+    // temporary file first, checked, and renamed into place before the other drivers there are removed (DriverFile), so
+    // a failure leaves a driver in use.
     private String importDriver(Uri uri) {
         File dir = new File(getIntent().getStringExtra("driver"));
         if (!dir.isDirectory() && !dir.mkdirs()) return "error:cannot create " + dir;
@@ -215,31 +242,11 @@ public class Picker extends Activity {
             tmp.delete();
             return "error:" + e.getMessage();
         }
-        if (!isDriver(tmp)) {
+        if (!DriverFile.isDriver(tmp)) {
             tmp.delete();
-            return "error:" + outName + " is not a 64-bit ARM library";
+            return "error:" + outName + " is not a 64-bit ARM library, or is incomplete";
         }
-        if (outName.isEmpty() || outName.contains("/") || outName.contains("..")) outName = "driver.so";
-        File dst = new File(dir, outName);
-        if (!tmp.renameTo(dst)) {  // over one of the same name in one step, so it is kept when this fails
-            tmp.delete();
-            return "error:cannot write " + dst;
-        }
-        File[] old = dir.listFiles();
-        if (old != null)
-            for (File f : old)
-                if (!f.equals(dst) && f.getName().toLowerCase(Locale.ROOT).endsWith(".so")) f.delete();
-        return "ok:" + outName;
-    }
-    // An ELF file, 64-bit, for AArch64: not an empty file, a damaged download or another kind of file renamed.
-    private static boolean isDriver(File f) {
-        byte[] h = new byte[20];
-        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
-            in.readFully(h);
-        } catch (Exception e) {
-            return false;
-        }
-        return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[4] == 2 && (h[18] & 0xff) == 183 && h[19] == 0;
+        return DriverFile.install(DriverFile.DISK, dir, tmp, outName);
     }
     // The picked file copied to "file", in the app's own folder. The game checks it and puts it among the player's
     // Amiibo, where nothing is replaced (amiibo_import.cpp): nothing of theirs is touched here.

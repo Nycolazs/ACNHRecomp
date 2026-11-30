@@ -119,6 +119,20 @@ if(NX_TESTS AND NOT ANDROID)
         target_include_directories(amiibo_import_test PRIVATE runtime/src)
         add_test(NAME amiibo_import COMMAND amiibo_import_test)
     endif()
+    # Android's driver import (Java without Android's classes), where there is a JDK.
+    find_program(NX_JAVAC javac)
+    find_program(NX_JAVA java)
+    if(NX_JAVAC AND NX_JAVA)
+        set(_driver_classes "${CMAKE_BINARY_DIR}/driver_file_classes")
+        file(MAKE_DIRECTORY "${_driver_classes}")
+        add_test(NAME driver_file_build COMMAND "${NX_JAVAC}" -encoding UTF-8 -nowarn -d "${_driver_classes}"
+                 "${CMAKE_SOURCE_DIR}/android/java/io/github/acnhrecomp/DriverFile.java"
+                 "${CMAKE_SOURCE_DIR}/tests/DriverFileTest.java")
+        add_test(NAME driver_file COMMAND "${NX_JAVA}" -cp "${_driver_classes}"
+                 io.github.acnhrecomp.DriverFileTest "${CMAKE_BINARY_DIR}")
+        set_tests_properties(driver_file_build PROPERTIES FIXTURES_SETUP driver_file_classes)
+        set_tests_properties(driver_file PROPERTIES FIXTURES_REQUIRED driver_file_classes)
+    endif()
     add_executable(astc_test tests/astc_test.cpp runtime/src/nvn/nvn_astc.cpp)
     target_include_directories(astc_test PRIVATE runtime/src/nvn)
     add_test(NAME astc COMMAND astc_test --selftest)

@@ -1123,13 +1123,20 @@ bool pick_result(uint32_t id, std::string& path) {
         const uint64_t now = monotonic_ns();
         if (now < r->next_look) return false;
         r->next_look = now + 90'000'000;
-        FILE* f = std::fopen((r->base + ".txt").c_str(), "r");
-        if (!f) return false;
-        char buf[4096];
-        size_t n = std::fread(buf, 1, sizeof buf, f);
-        std::fclose(f);
-        std::remove((r->base + ".txt").c_str());
-        path.assign(buf, n);
+        if (FILE* f = std::fopen((r->base + ".txt").c_str(), "r")) {
+            char buf[4096];
+            size_t n = std::fread(buf, 1, sizeof buf, f);
+            std::fclose(f);
+            std::remove((r->base + ".txt").c_str());
+            path.assign(buf, n);
+        } else if (access((r->base + ".fail").c_str(), F_OK) == 0) {  // the picker could not write it (Picker.write)
+            std::remove((r->base + ".fail").c_str());
+            nx::log("app: the picker could not write its answer");
+            // A folder's answer is a path, so a failed one is an empty one, as a cancelled one is.
+            if (r - std::begin(g_picks) != kPickFolder) path = "error:the answer could not be written (is the storage full?)";
+        } else {
+            return false;
+        }
         while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
     }
     std::vector<uint8_t> copy;

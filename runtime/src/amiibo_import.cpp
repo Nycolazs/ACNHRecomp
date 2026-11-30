@@ -37,7 +37,8 @@ int publish(const std::string& from, const std::string& to) {
     if (import_rename_new(from.c_str(), to.c_str()) == 0) return 0;
     if (errno != EINVAL && errno != ENOSYS && errno != ENOTSUP && errno != EOPNOTSUPP) return errno;
     // Without it: the name is taken by creating it, which fails if it exists, and the rename then replaces that empty
-    // file of ours, in one step too.
+    // file of ours, in one step too. The app ended between the two, or an unlink that fails below, leaves that empty
+    // file there: it is no Amiibo, and the next import of that name takes another one. The player can delete it.
     const int fd = open(to.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0660);
     if (fd < 0) return errno;
     close(fd);
