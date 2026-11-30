@@ -17,6 +17,7 @@
 #include <nx/runtime.h>
 
 #include "config.h"
+#include "finger_queue.h"
 #include "platform.h"
 #include "types/hid.h"
 
@@ -387,7 +388,6 @@ void noop(CPU& c) { c.x[0] = 0; }
 struct Touch {
     bool down = false;
     int32_t x = 0, y = 0;
-    plat::TouchEnd end = plat::TouchEnd::Click;  // set_finger_touch
 };
 std::mutex g_touch_lock;
 float g_box[4] = {0, 0, 1, 1};
@@ -399,17 +399,17 @@ struct Hover {
     uint64_t moves = 0;
 };
 Hover g_hover;
+FingerQueue g_fingers;  // Android's touches (plat::finger_down ...): every one of them, in order
 
 Touch current_touch() {
     {
         std::lock_guard lk(g_script_lock);
         for (const auto& s : script())
-            if (s.touch && g_frame >= s.frame && g_frame < s.frame + 8) return {true, s.tx, s.ty, {}};
+            if (s.touch && g_frame >= s.frame && g_frame < s.frame + 8) return {true, s.tx, s.ty};
     }
     std::lock_guard lk(g_touch_lock);
     Touch t = g_mouse;
     if (g_mouse_tap) t.down = true, g_mouse_tap = false;
-    else if (!t.down) g_mouse.end = plat::TouchEnd::Click;  // this sample ends it
     return t;
 }
 
@@ -437,18 +437,34 @@ TouchSample touch_sample() {
     static std::mutex lock;
     static uint64_t frame = ~0ull;
     static TouchSample cur;
+    static bool finger = false;  // the touch listed is a finger's (g_fingers), not the mouse's or the script's
     std::lock_guard lk(lock);
     if (g_frame == frame) return cur;
     frame = g_frame;
     Touch t = current_touch();
     bool was_down = cur.listed && !(cur.attributes & 2);
     cur.sampling++;
-    if (t.down)
+    FingerQueue::Sample f;
+    {  // Each source's touch ends before the other's begins; a host has one or the other.
+        std::lock_guard fk(g_touch_lock);
+        if (!was_down) finger = !t.down && g_fingers.busy();
+        if (finger) f = g_fingers.sample();
+    }
+    if (finger) {
+        using State = FingerQueue::State;
+        cur.listed = f.state != State::None;
+        cur.attributes = f.state == State::Start ? 1 : f.state == State::End ? 2 : 0;
+        if (cur.listed) cur.x = f.x, cur.y = f.y;
+        if (f.state == State::End && f.click) {
+            std::lock_guard tk(g_tap_lock);
+            g_tap = {true, cur.x, cur.y, frame};
+        }
+    } else if (t.down)
         cur.listed = true, cur.attributes = was_down ? 0 : 1, cur.x = t.x, cur.y = t.y;
-    else if (was_down && t.end != plat::TouchEnd::Cancel) {
+    else if (was_down) {
         cur.attributes = 2;  // lifted: listed once more, where it was
         std::lock_guard tk(g_tap_lock);
-        if (t.end == plat::TouchEnd::Click) g_tap = {true, cur.x, cur.y, frame};
+        g_tap = {true, cur.x, cur.y, frame};
     } else
         cur.listed = false, cur.attributes = 0;
     if (std::getenv("NX_TRACE_TOUCH") && cur.listed)
@@ -679,10 +695,9 @@ namespace {
 // (u, v) across the window as a point of the touch screen; false beside the picture. Under g_touch_lock.
 bool touch_point(float u, float v, int32_t& px, int32_t& py) {
     float x = (u - g_box[0]) / g_box[2], y = (v - g_box[1]) / g_box[3];
-    bool inside = x >= 0 && x < 1 && y >= 0 && y < 1;
     const float k = nvn::uw_factor();
     px = to_touch(x, 1280, std::max(1.0f, k)), py = to_touch(y, 720, std::max(1.0f, 1 / k));
-    return inside;
+    return x >= 0 && x < 1 && y >= 0 && y < 1;
 }
 }  // namespace
 
@@ -692,7 +707,7 @@ void set_mouse_touch(bool down, float u, float v) {
     const bool inside = touch_point(u, v, px, py);
     if (down && inside) {
         if (!g_mouse.down) g_mouse_tap = true;
-        g_mouse = {true, px, py, TouchEnd::Click};
+        g_mouse = {true, px, py};
     } else {
         g_mouse.down = false;
         // A move of a couple of pixels or more: a resting mouse, or one outside the picture, hovers nothing.
@@ -701,17 +716,39 @@ void set_mouse_touch(bool down, float u, float v) {
     }
 }
 
-void set_finger_touch(bool down, float u, float v, TouchEnd end) {
+bool finger_down(float u, float v) {
     std::lock_guard lk(g_touch_lock);
     int32_t px, py;
-    if (down && touch_point(u, v, px, py)) {
-        if (!g_mouse.down) g_mouse_tap = true;
-        g_mouse = {true, px, py, end};
-        return;
-    }
-    g_mouse.down = false;
-    g_mouse.end = end;
-    if (end == TouchEnd::Cancel) g_mouse_tap = false;
+    if (!touch_point(u, v, px, py)) return false;
+    g_fingers.begin(px, py);
+    return true;
+}
+
+void finger_move(float u, float v, bool drag) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    if (touch_point(u, v, px, py)) g_fingers.move(px, py, drag);
+}
+
+void finger_up() {
+    std::lock_guard lk(g_touch_lock);
+    g_fingers.end();
+}
+
+void finger_cancel() {
+    std::lock_guard lk(g_touch_lock);
+    g_fingers.cancel();
+}
+
+void finger_tap(float u, float v) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    if (touch_point(u, v, px, py)) g_fingers.tap(px, py);
+}
+
+void fingers_clear() {
+    std::lock_guard lk(g_touch_lock);
+    g_fingers.clear();
 }
 
 void set_picture_box(float x, float y, float w, float h) {

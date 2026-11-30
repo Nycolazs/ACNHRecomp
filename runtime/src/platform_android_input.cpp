@@ -127,33 +127,28 @@ bool screen_held() {
     return std::any_of(g_touches.begin(), g_touches.end(), [](const Touch& t) { return t.screen; });
 }
 
-void touch_screen(const Touch& t, bool down, bool cancelled = false) {
+void touch_screen_move(const Touch& t) {
     constexpr float kDrag = 0.05f;  // screen heights (3 mm on a phone): a swipe that ends on a menu item is no tap
-    set_finger_touch(down, t.x / g_w, t.y / g_h,
-                     cancelled              ? TouchEnd::Cancel
-                     : t.moved > kDrag * g_h ? TouchEnd::Drag
-                                             : TouchEnd::Click);
+    finger_move(t.x / g_w, t.y / g_h, t.moved > kDrag * g_h);
 }
 
 // Touches whose end is not known (the settings opened, the controls went off): the game's screen drops its own.
 void clear_touches() {
     for (const Touch& t : g_touches)
-        if (t.screen) touch_screen(t, false, true);
+        if (t.screen) finger_cancel();
     g_touches.clear();
 }
 
 // A finger lifted from the stick that was a tap, down a moment and still, so the stick was not pushed: it taps the
-// game's screen where it went down, as a click shorter than a frame does (hle_hid.cpp). The keys of the game's keyboard
-// and menu items in the stick's half answer so. In the world a tap does nothing; while a message waits for its next
-// page (the ▼) it turns the page, as A does.
+// game's screen where it went down. The keys of the game's keyboard and menu items in the stick's half answer so, in
+// the order the fingers lift, also while another one is on the game's screen (finger_tap). In the world a tap does
+// nothing; while a message waits for its next page (the ▼) it turns the page, as A does.
 void stick_tap(const Touch& t) {
     constexpr uint64_t kTapNs = 300'000'000;
     constexpr float kStill = 0.02f;  // screen heights: a sixth of the stick's way, about Android's own touch slop
     if (!t.left || t.moved > kStill * g_h || monotonic_ns() - t.down_ns > kTapNs) return;
     const float x = t.x0 / g_w, y = t.y0 / g_h;
-    if (screen_held() || !touch_screen_at(x, y, g_w / g_h)) return;
-    set_finger_touch(true, x, y, TouchEnd::Click);
-    set_finger_touch(false, x, y, TouchEnd::Click);
+    if (touch_screen_at(x, y, g_w / g_h)) finger_tap(x, y);
 }
 
 uint64_t touch_button(float x, float y) {
@@ -249,7 +244,7 @@ int32_t on_input(android_app*, AInputEvent* e) {
             t.left = zone == TouchZone::Stick;
             t.screen = zone == TouchZone::Screen && !screen_held();
             if (t.button == kTouchRightStick) t.reach = std::max(1.0f, layout[drawn - 1].r * g_h);  // the last one
-            if (t.screen) touch_screen(t, true);
+            if (t.screen) finger_down(x / g_w, y / g_h);
             if (t.button || t.left || t.screen) g_touches.push_back(t);
         } else {
             bool left = x < g_w * 0.5f;
@@ -266,8 +261,11 @@ int32_t on_input(android_app*, AInputEvent* e) {
         if (it != g_touches.end()) {
             Touch t = *it;
             g_touches.erase(it);
-            t.moved = std::max(t.moved, std::hypot(AMotionEvent_getX(e, index) - t.x0, AMotionEvent_getY(e, index) - t.y0));
-            if (t.screen) touch_screen(t, false, cancelled);
+            t.x = AMotionEvent_getX(e, index);
+            t.y = AMotionEvent_getY(e, index);
+            t.moved = std::max(t.moved, std::hypot(t.x - t.x0, t.y - t.y0));
+            if (t.screen && cancelled) finger_cancel();
+            else if (t.screen) touch_screen_move(t), finger_up();
             else if (!cancelled) stick_tap(t);
         }
         if (kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_CANCEL) clear_touches();
@@ -279,7 +277,7 @@ int32_t on_input(android_app*, AInputEvent* e) {
                     t.x = AMotionEvent_getX(e, k);
                     t.y = AMotionEvent_getY(e, k);
                     t.moved = std::max(t.moved, std::hypot(t.x - t.x0, t.y - t.y0));
-                    if (t.screen) touch_screen(t, true);
+                    if (t.screen) touch_screen_move(t);
                 }
         }
     }

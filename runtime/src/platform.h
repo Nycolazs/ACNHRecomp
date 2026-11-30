@@ -148,11 +148,14 @@ void rumble(float low_freq, float high_freq, uint32_t duration_ms);
 // The picture's place in the window comes from the present step (set_picture_box: x, y, w, h in 0..1), so a click
 // on the bars touches nothing.
 void set_mouse_touch(bool down, float u, float v);
-// The same for a finger (Android), which hovers nothing while it is up. `end` is what it would do, lifting now: a Click
-// as the mouse's; after a Drag the game's own touch support sees it lift, but nothing is clicked for the player
-// (touch_take_tap); a Cancel (the system took the gesture) is no touch at all, and the game drops what it held.
-enum class TouchEnd { Click, Drag, Cancel };
-void set_finger_touch(bool down, float u, float v, TouchEnd end);
+// A finger on it (Android), one at a time; it hovers nothing. Every touch reaches the game whole and in order, however
+// fast (finger_queue.h): its start, the last of its moves each frame, and its end.
+bool finger_down(float u, float v);             // false beside the picture: no touch. Cancels one still down.
+void finger_move(float u, float v, bool drag);  // `drag`: from now on its end clicks nothing (touch_take_tap)
+void finger_up();      // where it is
+void finger_cancel();  // it was no touch (the system took the gesture): the game drops what it held
+void finger_tap(float u, float v);  // another finger's tap, start to end: before the touch that is down, after a drag
+void fingers_clear();  // the touch down is cancelled, and what the game has not seen yet is dropped
 void set_picture_box(float x, float y, float w, float h);
 // The PC keyboard as the console's USB keyboard (hle_hid.cpp): the held keys as USB HID usage ids (SDL's scancodes
 // are the same numbers) and KeyboardModifier bits. The game's text entry reads them; keyboard_typing() says it is
