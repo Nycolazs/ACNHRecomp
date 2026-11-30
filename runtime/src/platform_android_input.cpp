@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -72,6 +73,7 @@ std::vector<Touch> g_touches;
 float g_w = 1, g_h = 1;
 bool g_gamepad = false;  // the last input came from a controller: the drawn touch controls hide
 bool g_pad_connected = false;  // a controller is connected (platform_android.cpp polls the system's input devices)
+std::string g_pad_name, g_pad_kind;  // the first one's (controller_name, controller_kind)
 std::atomic<uint64_t> g_ui_taps{0};     // ui_taps
 std::atomic<bool> g_ui_finger{false};  // ui_finger_down
 
@@ -296,14 +298,59 @@ void read_pad(PadState& p) {
     if (ui) p = PadState{};
 }
 
-// A controller connected: the touch controls hide at once (as on its first input); disconnected: they come back.
-void set_gamepad_connected(bool connected) {
+namespace {
+// What kind of controller, for the button icons and the settings screen's hints (controller_kind): by its maker's USB
+// id, else by its name; "generic" for the rest, which glyphs.cpp shows with Xbox icons, as on the desktop.
+std::string kind_of(const GamepadInfo& pad) {
+    switch (pad.vendor) {
+        case 0x045e: return "xbox";         // Microsoft
+        case 0x054c: return "playstation";  // Sony
+        case 0x057e: return "switch";       // Nintendo
+    }
+    std::string n = pad.name;
+    for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+    auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+    if (has("xbox")) return "xbox";
+    if (has("dualsense") || has("dualshock") || has("playstation") || has("ps4") || has("ps5") ||
+        n == "wireless controller")
+        return "playstation";
+    if (has("pro controller") || has("joy-con") || has("nintendo") || has("switch")) return "switch";
+    return "generic";
+}
+
+}  // namespace
+
+// The controllers connected: one hides the touch controls at once (as on its first input); none brings them back.
+void set_gamepads(std::vector<GamepadInfo> pads) {
     std::lock_guard lk(g_in);
+    static std::string seen;  // the controllers logged last: each change once
+    std::string ids;
+    for (const GamepadInfo& p : pads)
+        ids += std::to_string(p.id) + ":" + std::to_string(p.vendor) + ":" + std::to_string(p.product) + ":" + p.name + ";";
+    if (ids != seen) {
+        seen = ids;
+        for (const GamepadInfo& p : pads)
+            nx::log("input: controller \"%s\" (%04x:%04x, device %d, %s)", p.name.c_str(), p.vendor & 0xffff,
+                    p.product & 0xffff, p.id, kind_of(p).c_str());
+    }
+    g_pad_name = pads.empty() ? std::string() : pads[0].name.empty() ? std::string("Controller") : pads[0].name;
+    g_pad_kind = pads.empty() ? std::string() : kind_of(pads[0]);
+    const bool connected = !pads.empty();
     if (connected == g_pad_connected) return;
     g_pad_connected = connected;
     g_gamepad = connected;
     nx::log("input: a controller %s: touch controls %s", connected ? "connected" : "disconnected",
             connected ? "hidden" : "shown");
+}
+
+std::string controller_name() {
+    std::lock_guard lk(g_in);
+    return g_pad_name;
+}
+
+std::string controller_kind() {
+    std::lock_guard lk(g_in);
+    return g_pad_kind;
 }
 
 // The drawn layout's buttons (brighter while pressed) and the stick under the thumb; nothing while a controller is

@@ -167,7 +167,6 @@ struct OverlayShape {
     uint32_t label = 0;  // its letters for present.frag: (first + 1) | (second + 1) << 8 into "ABXYRLZ+-"; 0: none
 };
 size_t touch_overlay(OverlayShape* out, size_t max);
-void set_gamepad_connected(bool connected);  // Android: a controller connected hides the touch controls
 // Performance hints (perf_hint.cpp; Android ADPF, nothing elsewhere): the calling thread takes part in making frames;
 // a frame's work took `ns`.
 void perf_hint_thread();

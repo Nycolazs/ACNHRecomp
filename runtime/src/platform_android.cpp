@@ -967,8 +967,7 @@ std::atomic<int> g_refresh_hz{60};
 int display_refresh_hz() { return g_refresh_hz.load(std::memory_order_relaxed); }
 void show_fatal(const char*) {}  // the app's own screens explain (Home.java reads nx.log's FATAL line)
 void set_master_volume(float) {}
-std::string controller_name() { return ""; }
-std::string controller_kind() { return ""; }
+// controller_name, controller_kind: platform_android_input.cpp (the controllers set_gamepads gets)
 void rumble(float, float, uint32_t) {}
 // The folder picker and "open folder" (the settings screen's Saves page) are android/java Picker: NativeActivity gets
 // no activity results, so the picked path comes back through a file in the app's own folder.
@@ -1178,36 +1177,49 @@ int read_refresh_rate(android_app* app) {
     return value;
 }
 
-// Whether a physical game controller is connected (InputDevice: a gamepad or joystick source, not virtual), through
-// JNI on android_main's thread.
-bool gamepad_connected(android_app* app) {
+// The physical game controllers connected (InputDevice: a gamepad or joystick source, not virtual), with their names
+// and USB/Bluetooth ids, through JNI on android_main's thread.
+std::vector<nx::plat::GamepadInfo> gamepads_connected(android_app* app) {
+    std::vector<nx::plat::GamepadInfo> pads;
     static JNIEnv* env = nullptr;
-    if (!env && app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+    if (!env && app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return pads;
     jclass dev = env->FindClass("android/view/InputDevice");
-    if (!dev || env->ExceptionCheck()) return env->ExceptionClear(), false;
+    if (!dev || env->ExceptionCheck()) return env->ExceptionClear(), pads;
     jmethodID ids_m = env->GetStaticMethodID(dev, "getDeviceIds", "()[I");
     jmethodID get_m = env->GetStaticMethodID(dev, "getDevice", "(I)Landroid/view/InputDevice;");
     jmethodID src_m = env->GetMethodID(dev, "getSources", "()I");
     jmethodID virt_m = env->GetMethodID(dev, "isVirtual", "()Z");
-    bool found = false;
-    if (ids_m && get_m && src_m && virt_m) {
+    jmethodID name_m = env->GetMethodID(dev, "getName", "()Ljava/lang/String;");
+    jmethodID vendor_m = env->GetMethodID(dev, "getVendorId", "()I");
+    jmethodID product_m = env->GetMethodID(dev, "getProductId", "()I");
+    if (ids_m && get_m && src_m && virt_m && name_m && vendor_m && product_m) {
         auto ids = static_cast<jintArray>(env->CallStaticObjectMethod(dev, ids_m));
         jsize n = ids ? env->GetArrayLength(ids) : 0;
         jint* v = n ? env->GetIntArrayElements(ids, nullptr) : nullptr;
-        for (jsize k = 0; k < n && !found; k++) {
+        for (jsize k = 0; k < n; k++) {
             jobject d = env->CallStaticObjectMethod(dev, get_m, v[k]);
             if (!d) continue;
             const jint src = env->CallIntMethod(d, src_m);
             const bool virt = env->CallBooleanMethod(d, virt_m);
-            found = !virt && ((src & 0x401) == 0x401 || (src & 0x1000010) == 0x1000010);  // SOURCE_GAMEPAD / _JOYSTICK
+            if (!virt && ((src & 0x401) == 0x401 || (src & 0x1000010) == 0x1000010)) {  // SOURCE_GAMEPAD / _JOYSTICK
+                nx::plat::GamepadInfo pad{v[k], env->CallIntMethod(d, vendor_m), env->CallIntMethod(d, product_m), {}};
+                if (auto name = static_cast<jstring>(env->CallObjectMethod(d, name_m))) {
+                    if (const char* c = env->GetStringUTFChars(name, nullptr)) {
+                        pad.name = c;
+                        env->ReleaseStringUTFChars(name, c);
+                    }
+                    env->DeleteLocalRef(name);
+                }
+                pads.push_back(std::move(pad));
+            }
             env->DeleteLocalRef(d);
         }
         if (v) env->ReleaseIntArrayElements(ids, v, JNI_ABORT);
         if (ids) env->DeleteLocalRef(ids);
     }
-    if (env->ExceptionCheck()) env->ExceptionClear(), found = false;
+    if (env->ExceptionCheck()) env->ExceptionClear(), pads.clear();
     env->DeleteLocalRef(dev);
-    return found;
+    return pads;
 }
 
 void on_cmd(android_app* app, int32_t cmd) {
@@ -1682,7 +1694,7 @@ extern "C" void android_main(android_app* app) {
         static uint64_t next_pad_poll = 0;
         if (uint64_t now = monotonic_ns(); now >= next_pad_poll) {
             next_pad_poll = now + 2'000'000'000;
-            set_gamepad_connected(gamepad_connected(app));
+            set_gamepads(gamepads_connected(app));
         }
     }
 }
