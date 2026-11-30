@@ -159,6 +159,8 @@ cp prepare/recomp/acnh/SPEEDFIX.md "$OUT/assets/licenses/SPEEDFIX.txt"
 # zig's licence (MIT; LLVM's and the libraries' own are in its lib folder) and that folder, unpacked on the phone
 cp "$TOOLS/zig/LICENSE" "$OUT/assets/licenses/LICENSE-zig.txt"
 cp "$TOOLS/zig-lib.zip" "$OUT/assets/zig-lib.zip"
+# The fonts built into libacnh.so (the menus'): their licences ask for their text in the package
+cp assets/fonts/*.txt "$OUT/assets/licenses/"
 (cd "$OUT" && zip -q -r base.apk lib classes.dex && zip -q -r -0 base.apk assets)
 "$BT/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"
 KEY=private/android-debug.keystore

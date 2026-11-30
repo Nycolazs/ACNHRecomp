@@ -3,7 +3,8 @@
 # system), LICENSE (this project's), THIRD-PARTY.txt (the libraries beside the executables and built in),
 # LICENSE-capstone*.txt (Capstone is built into the launcher and acnh_prepare; BSD 3-clause and LLVM's licence ask for
 # their notice in a binary distribution), SPEEDFIX.txt (tmouh's SpeedFix, built in with them: CC BY-NC 4.0 asks for its
-# attribution) and, with <build>, LICENSE-mbedtls.txt (Mbed TLS is linked into acnh; Apache 2.0 asks for its licence
+# attribution), OFL-*.txt, LICENSE-Lucide.txt and LICENSE-ProggyClean.txt (the fonts built into the launcher and acnh:
+# their licences ask for their text in the package) and, with <build>, LICENSE-mbedtls.txt (Mbed TLS is linked into acnh; Apache 2.0 asks for its licence
 # text in the package).
 # usage: tools/release_readme.sh <folder> windows|macos|linux [<version>] [<build>]
 cd "$(dirname "$0")/.." || exit 1
@@ -94,6 +95,7 @@ cp LICENSE "$DIR/LICENSE.txt"
 cp third_party/capstone/LICENSE.TXT "$DIR/LICENSE-capstone.txt"
 cp third_party/capstone/LICENSE_LLVM.TXT "$DIR/LICENSE-capstone-llvm.txt"
 cp prepare/recomp/acnh/SPEEDFIX.md "$DIR/SPEEDFIX.txt"
+cp assets/fonts/*.txt "$DIR/"
 if [ -n "$4" ]; then
   cp "$4/_deps/mbedtls-src/LICENSE" "$DIR/LICENSE-mbedtls.txt"
 fi
@@ -114,6 +116,12 @@ fi
   echo "main for 3.0.2 and 3.0.3 (https://github.com/tmouh/acnh-60fps), unchanged, by tmouh, licensed CC BY-NC 4.0"
   echo "(https://creativecommons.org/licenses/by-nc/4.0/; SPEEDFIX.txt), with which the preparation recompiles main for"
   echo "the native 60 FPS."
+  echo
+  echo "The fonts of the menus, built into the launcher and acnh: Fredoka (https://github.com/hafontia/Fredoka-One,"
+  echo "OFL-Fredoka.txt), Nunito (https://github.com/googlefonts/nunito, OFL-Nunito.txt) and parts of Noto Sans SC and KR"
+  echo "(https://github.com/notofonts/noto-cjk, OFL-Noto.txt), all SIL OFL 1.1; some of Lucide's icons"
+  echo "(https://lucide.dev, ISC, and MIT for those from Feather: LICENSE-Lucide.txt); and ProggyClean, in Dear ImGui"
+  echo "(https://github.com/bluescan/proggyfonts, MIT, LICENSE-ProggyClean.txt)."
   echo
   echo "The preparation's tools (tools/): zig 0.17.0 (https://ziglang.org, MIT; trimmed, its own licence and those of"
   echo "the C libraries' headers it carries are in tools/zig), which compiles the game's code; and the shader converter"
