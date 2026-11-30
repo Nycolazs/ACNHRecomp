@@ -62,6 +62,7 @@ std::vector<VkImage> g_sc_images;
 VkExtent2D g_sc_extent{};
 VkExtent2D g_sc_current{};  // the surface's currentExtent when the swapchain was made (SUBOPTIMAL: did it change?)
 VkSurfaceTransformFlagBitsKHR g_sc_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+VkExtent2D g_sc_window{};  // the window's pixel size (plat::window_size) when the swapchain was made: window_resized
 VkFormat g_sc_format = VK_FORMAT_B8G8R8A8_UNORM;
 VkColorSpaceKHR g_sc_color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 VkSemaphore g_acquired = VK_NULL_HANDLE, g_rendered = VK_NULL_HANDLE;
@@ -620,6 +621,7 @@ bool make_swapchain() {
             g_swapchain = VK_NULL_HANDLE;
         }
     }
+    plat::window_size(g_sc_window.width, g_sc_window.height);  // before the surface's: a change in between is seen later
     VkSurfaceCapabilitiesKHR caps{};
     p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_physical, g_surface, &caps);
     VkExtent2D extent = caps.currentExtent;
@@ -1422,6 +1424,37 @@ void present_image(const int32_t* crop, Record&& record) {
     if (!g_pres_unreaped) after_present(r, real);  // else when it is done (presenter_wait)
 }
 
+// The window's pixel size changed (full screen, a drag, a display of another scale) with the swapchain still at the old
+// one. Vulkan lets a driver go on presenting the old images without OUT_OF_DATE or SUBOPTIMAL, and Windows drivers do:
+// a 4K full screen showed the game in its top-left corner at the window's earlier size. The surface's size is read
+// again while the window's differs from the one the swapchain was made at; when the surface keeps its own size for
+// 60 presents (the window system may lag behind SDL's event), that window size is no longer asked about.
+bool window_resized() {
+#if defined(__ANDROID__)
+    return false;  // a new window there (window_generation), and the transform: after_present
+#else
+    uint32_t w = 0, h = 0;
+    plat::window_size(w, h);
+    if (!w || !h || (w == g_sc_window.width && h == g_sc_window.height)) return false;
+    static VkExtent2D seen{};
+    static int checks = 0;
+    if (w != seen.width || h != seen.height) seen = {w, h}, checks = 0;
+    VkSurfaceCapabilitiesKHR caps{};
+    p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_physical, g_surface, &caps);
+    const bool changed = caps.currentExtent.width == UINT32_MAX
+                             ? w != g_sc_extent.width || h != g_sc_extent.height  // the swapchain sets the size
+                             : caps.currentExtent.width != g_sc_current.width ||
+                                   caps.currentExtent.height != g_sc_current.height;
+    if (changed) {
+        log("nvn/vk: the window is %ux%u now (swapchain %ux%u): swapchain made again", w, h, g_sc_extent.width,
+            g_sc_extent.height);
+        return true;
+    }
+    if (++checks >= 60) g_sc_window = {w, h};
+    return false;
+#endif
+}
+
 void after_present(VkResult r, bool real) {
     if (g_display_timing && real) display_timing_log();
     // SUBOPTIMAL re-makes the swapchain only when the surface size changed: Android returns it for every present when
@@ -1508,6 +1541,7 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
         g_swapchain = VK_NULL_HANDLE;
         log("nvn/vk: frame generation turned %s: swapchain made again", ffx_fg_should() ? "on" : "off");
     }
+    if (g_swapchain && window_resized() && !make_swapchain()) return;
     if (!g_swapchain && !make_swapchain()) return;
     GpuImage* src = image_of(texture);
     int32_t src_crop[4];  // the game's crop, on the window texture's size (a resized screen target, nvn_ultrawide.cpp)
