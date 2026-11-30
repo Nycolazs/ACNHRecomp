@@ -1,6 +1,10 @@
-# ACNHRecomp
+<div align="center">
+
+![Project Logo](./artwork/projectLogo.png)
 
 **A native PC port of Animal Crossing: New Horizons, made by static recompilation.**
+
+</div>
 
 <p align="center">
   <a href="https://discord.gg/VJW9Dtdu7a">
@@ -796,8 +800,9 @@ More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader 
 - [erickgodev](https://github.com/erickgodev): controller navigation in the launcher and in-game settings, controller
   vibration, launcher fullscreen, and related UI fixes.
 - [SirOMGitsYOU](https://github.com/SirOMGitsYOU): Amiibo / NFC support, Time Travel, Auto-start overhaul, Mod Manager,
-  NookKit JSON patch mod support, Multi Save system, Discord Rich Presence integration, Camera App functionality, Nextendo + Online support,
-  Ultrawide flicker fix, and FidelityFX / DLSS in the Windows release.
+  NookKit JSON patch mod support, Multi Save system, Discord Rich Presence integration, Camera App functionality,
+  Nextendo + Online support, Ultrawide flicker fix, FidelityFX / DLSS in the Windows release, and the vectorised
+  Project Dodo logo.
 - [vzeol](https://github.com/vzeol): online / local play between computers, Discord Rich Presence, Windows packaging
   fixes, present pacing, and SpeedFix for 3.0.3.
 - [YaBoi69er](https://github.com/YaBoi69er): HDR output (scRGB / HDR10) and temporal AA / upscaling — NVIDIA DLSS,
@@ -806,6 +811,7 @@ More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader 
 - [RonyNjr](https://github.com/RonyNjr): Party Play — up to four controllers on macOS and Linux.
 - [cashcon57](https://github.com/cashcon57): recompiler — SADALP / UADALP 64-bit forms clear the destination's upper
   half.
+- [Norin](https://www.artstation.com/norinn): the Project Dodo name and the original logo.
 
 ### Project references
 

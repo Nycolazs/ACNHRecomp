@@ -1004,18 +1004,19 @@ bool g_update_in_header = false;  // ribbon() shows the new release, so the home
 void ribbon() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = S(64), w = ImGui::GetContentRegionAvail().x;
+    float w = ImGui::GetContentRegionAvail().x;
+    // The project's name, a yellow line (as in artwork/fullProjectLogo.png) and the tagline under it.
+    const char* name = "Project Dodo";
+    const char* sub = tr("launcher.subtitle");
+    float tsz = font_size(g_title) * 1.05f, ssz = font_size(g_body) * 0.82f, line = S(4), lgap = S(4);
+    ImVec2 ts = measure(g_title, tsz, name, -1), ss = measure(g_body, ssz, sub, -1);
+    float h = std::max(S(64), ts.y + lgap + line + lgap + ss.y + S(12));
     draw_leaf(dl, ImVec2(p.x + S(24), p.y + h * 0.5f), S(46), -0.5f);
     // Measured in the combo's own font, with room for the frame padding, the arrow and the globe.
     float combo_w = measure(g_body, font_size(g_body), language_shown().c_str(), -1).x + ImGui::GetFrameHeight() +
                     ImGui::GetStyle().FramePadding.x * 2 + S(48);
     combo_w = std::clamp(combo_w, S(150), g_portrait ? w * 0.5f : S(420));
-    float tsz = font_size(g_title) * 1.05f;
-    ImVec2 ts = measure(g_title, tsz, "ACNHRecomp", -1);
     float x = p.x + S(58);
-    const char* sub = tr("launcher.subtitle");
-    float ssz = font_size(g_body) * 0.82f;
-    ImVec2 ss = measure(g_body, ssz, sub, -1);
     bool show_sub = ss.x < w - (x - p.x) - combo_w - S(16);
     // A newer release (desktop.cpp): a sand pill between the name and the language, its text and Download. The
     // tagline gives way to it, then the text (the version alone); where even that does not fit, the home page says it.
@@ -1037,9 +1038,13 @@ void ribbon() {
             if (right - left >= need(t)) note = &t, show_sub = sub_on;
         }
     }
-    float ty = show_sub ? p.y + (h - ts.y - ss.y) * 0.5f : p.y + (h - ts.y) * 0.5f;
-    dl->AddText(g_title, tsz, ImVec2(x, ty), kInk, "ACNHRecomp");
-    if (show_sub) dl->AddText(g_body, ssz, ImVec2(x + S(1), ty + ts.y - S(2)), kInkSoft, sub);
+    float ty = p.y + (h - ts.y - (show_sub ? lgap + line + lgap + ss.y : 0)) * 0.5f;
+    dl->AddText(g_title, tsz, ImVec2(x, ty), kInk, name);
+    if (show_sub) {
+        float ly = ty + ts.y + lgap;
+        dl->AddRectFilled(ImVec2(x + S(1), ly), ImVec2(x + std::max(ts.x, ss.x), ly + line), kSunDeep, line * 0.5f);
+        dl->AddText(g_body, ssz, ImVec2(x + S(1), ly + line + lgap), kInkSoft, sub);
+    }
     if (note) {
         g_update_in_header = true;
         float fh = ImGui::GetFrameHeight(), ph = fh + S(14);
@@ -3882,6 +3887,7 @@ void page_credits() {
     credit_entry("Rafacasari", tr("launcher.credits.contrib.rafacasari"), "https://github.com/Rafacasari");
     credit_entry("RonyNjr", tr("launcher.credits.contrib.ronynjr"), "https://github.com/RonyNjr");
     credit_entry("cashcon57", tr("launcher.credits.contrib.cashcon57"), "https://github.com/cashcon57");
+    credit_entry("Norin", tr("launcher.credits.contrib.norin"), "https://www.artstation.com/norinn");
 
     ImGui::Dummy(ImVec2(0, S(10)));
     ImGui::PushFont(g_title);
