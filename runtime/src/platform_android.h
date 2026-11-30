@@ -15,6 +15,8 @@ JavaVM* java_vm();                                 // platform_android.cpp; null
 void rumble_device(int32_t device);
 void rumble_active(bool active);
 int32_t on_input(android_app*, AInputEvent* e);    // platform_android_input.cpp: the glue's input callback
+// platform_android_input.cpp: the app lost the focus or was paused: no touch, button or stick is held any more.
+void input_lost();
 // platform_android_input.cpp: the touches the settings screen took that ended, counted; whether one is on it now.
 uint64_t ui_taps();
 bool ui_finger_down();

@@ -132,11 +132,18 @@ void touch_screen_move(const Touch& t) {
     finger_move(t.x / g_w, t.y / g_h, t.moved > kDrag * g_h);
 }
 
-// Touches whose end is not known (the settings opened, the controls went off): the game's screen drops its own.
+// Touches whose end was not seen: the game's screen drops its own. Taps that ended still reach it.
 void clear_touches() {
     for (const Touch& t : g_touches)
         if (t.screen) finger_cancel();
     g_touches.clear();
+}
+
+// Nothing more from the touches until new ones (the settings opened, the controls went off, the app lost the focus): not
+// even what the game has not seen yet. Under g_in, then g_touch_lock (hle_hid.cpp).
+void drop_touches() {
+    g_touches.clear();
+    fingers_clear();
 }
 
 // A finger lifted from the stick that was a tap, down a moment and still, so the stick was not pushed: it taps the
@@ -211,14 +218,14 @@ int32_t on_input(android_app*, AInputEvent* e) {
         int32_t kind0 = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK;
         bool up = kind0 == AMOTION_EVENT_ACTION_UP || kind0 == AMOTION_EVENT_ACTION_CANCEL;
         if (nx::ui::ui_touch(AMotionEvent_getX(e, 0), AMotionEvent_getY(e, 0), !up)) {
-            clear_touches();
+            drop_touches();
             if (up) g_ui_taps.fetch_add(1, std::memory_order_relaxed);
             g_ui_finger.store(!up, std::memory_order_relaxed);
             return 1;
         }
     }
     if (!touch_enabled()) {  // NX_TOUCH_SHOW=0, or turned off in the settings
-        clear_touches();
+        drop_touches();
         return 0;
     }
     int32_t action = AMotionEvent_getAction(e);
@@ -351,7 +358,15 @@ void read_pad(PadState& p) {
     // The settings screen takes the controller while it is open (and watches for its Minus + Plus combo).
     bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly);
     p.buttons = nx::ui::ui_filter_game_buttons(p.buttons, ui);
-    if (ui) p = PadState{};
+    // A finger may be down with no event to come: the settings opened with the controller, or it rests.
+    if (ui) p = PadState{}, drop_touches();
+}
+
+// Their ends may go elsewhere or nowhere: held, they would stay so when the player comes back.
+void input_lost() {
+    std::lock_guard lk(g_in);
+    drop_touches();
+    g_pad_buttons = PadState{};  // its sticks too
 }
 
 // A controller connected: the touch controls hide at once (as on its first input); disconnected: they come back.
