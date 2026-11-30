@@ -117,6 +117,8 @@ the test prints, goes into `SOURCE`.
 
 `-DNX_TESTS=ON`, `ctest -R "prepare|recomp"`, synthetic inputs only (no game data):
 
+- `recomp_test`: the analysis on made-up modules (`tests/jump_tables.txt`, which `python -m tests.jump_tables` checks
+  the Python recompiler with).
 - `prepare_io_test`: the probe, the NSOs, the packs (byte for byte with `tools/pack_*.py`).
 - `prepare_e2e`: the stages and `acnh_prepare` end to end on a synthetic ExeFS (`io/test_inputs.h`), RomFS, add-on
   and a package beside them, the recompile skipped and `fake_shader_tool` for the shaders; the folder checked as the

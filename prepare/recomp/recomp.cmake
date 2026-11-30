@@ -74,12 +74,12 @@ foreach(t nx_capstone nx_recomp acnh_recomp)
     endif()
 endforeach()
 
-# recomp_test: the analysis on a tiny hand-made module (no game code). recomp_source_test: recomp/*.py is still the
+# recomp_test: the analysis on tiny hand-made modules (no game code). recomp_source_test: recomp/*.py is still the
 # version this port was made from (SOURCE: tools/setup_acnh.py's recomp_hash()).
 if(NX_TESTS)
     add_executable(recomp_test "${NX_RECOMP_DIR}/recomp_test.cpp")
     target_link_libraries(recomp_test PRIVATE nx_recomp)
-    add_test(NAME recomp_test COMMAND recomp_test)
+    add_test(NAME recomp_test COMMAND recomp_test "${NX_RECOMP_ROOT}/tests/jump_tables.txt")
     add_executable(recomp_source_test "${NX_RECOMP_DIR}/recomp_source_test.cpp")
     target_include_directories(recomp_source_test PRIVATE "${NX_RECOMP_ROOT}/runtime/src")
     add_test(NAME recomp_source_test COMMAND recomp_source_test "${NX_RECOMP_ROOT}" "${NX_RECOMP_DIR}/SOURCE")

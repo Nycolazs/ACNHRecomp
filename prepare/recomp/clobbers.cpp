@@ -17,44 +17,45 @@ constexpr uint64_t KEPT_X = 0x3FF80000, SP = 1ull << 31, FP = 1ull << 29, KEPT_V
 int64_t sx(uint32_t v, int bits) { return v >> (bits - 1) & 1 ? int64_t(v) - (int64_t(1) << bits) : int64_t(v); }
 
 // The bit of a load's target register, 0 when it is none of KEPT (31 is XZR).
-uint64_t reg(uint32_t n, bool v) { return v ? 1ull << (32 + n) & KEPT_V : 1ull << n & KEPT_X; }
+uint64_t reg(uint32_t n, bool v, uint64_t gp = KEPT_X) { return v ? 1ull << (32 + n) & KEPT_V : 1ull << n & gp; }
 
-// The registers of KEPT the instruction may write, base register updates included.
-uint64_t writes(uint32_t w) {
+}  // namespace
+
+uint64_t writes(uint32_t w, uint64_t gp) {
     uint32_t op = w >> 25 & 0xF, rd = w & 31, rn = w >> 5 & 31;
     if ((op & 0b1110) == 0b1000) {  // data processing, immediate
-        if (rd != 31) return 1ull << rd & KEPT_X;
+        if (rd != 31) return 1ull << rd & gp;
         uint32_t k = w >> 23 & 7;  // add/sub and logical write SP, except their flag-setting forms
         if (k == 2 || k == 3) return w >> 29 & 1 ? 0 : SP;
         return k == 4 && (w >> 29 & 3) != 3 ? SP : 0;
     }
     if ((op & 0b1110) == 0b1010)  // branches, exceptions, system: only MRS and SYSL write a register
-        return (w & 0xFFE00000) == 0xD5200000 ? 1ull << rd & KEPT_X : 0;
+        return (w & 0xFFE00000) == 0xD5200000 ? 1ull << rd & gp : 0;
     if ((op & 0b0101) == 0b0100) {  // loads and stores
         uint32_t k = w >> 27 & 7, rt2 = w >> 10 & 31;
         bool v = w >> 26 & 1, load = w >> 22 & 1;
-        uint64_t base = 1ull << rn & (KEPT_X | SP);
+        uint64_t base = 1ull << rn & (gp | SP);
         if (k == 5)  // pairs
-            return (load ? reg(rd, v) | reg(rt2, v) : 0) | (w >> 23 & 1 ? base : 0);
+            return (load ? reg(rd, v, gp) | reg(rt2, v, gp) : 0) | (w >> 23 & 1 ? base : 0);
         if (k == 7) {  // single register
-            uint64_t m = load || ((w >> 23 & 1) && !v) ? reg(rd, v) : 0;
+            uint64_t m = load || ((w >> 23 & 1) && !v) ? reg(rd, v, gp) : 0;
             if (!(w >> 24 & 1)) {
                 if (!(w >> 21 & 1)) return m | (w >> 10 & 1 ? base : 0);  // post- and pre-index
-                if ((w >> 10 & 3) != 2) return reg(rd, v) | base;         // atomics, authenticated loads
+                if ((w >> 10 & 3) != 2) return reg(rd, v, gp) | base;     // atomics, authenticated loads
             }
             return m;
         }
-        if (k == 3) return reg(rd, v);  // literal
-        if (v) {                        // structures: up to four registers
+        if (k == 3) return reg(rd, v, gp);  // literal
+        if (v) {                            // structures: up to four registers
             uint64_t m = 0;
-            for (uint32_t j = 0; j < (load ? 4u : 0u); j++) m |= reg((rd + j) % 32, true);
+            for (uint32_t j = 0; j < (load ? 4u : 0u); j++) m |= reg((rd + j) % 32, true, gp);
             return m | (w >> 23 & 1 ? base : 0);
         }
         // exclusive, ordered, compare and swap, tags: whatever their fields name
-        return reg(rd, false) | reg(rt2, false) | reg(w >> 16 & 31, false) | (k == 1 ? 0 : base);
+        return reg(rd, false, gp) | reg(rt2, false, gp) | reg(w >> 16 & 31, false, gp) | (k == 1 ? 0 : base);
     }
     if ((op & 0b0111) == 0b0101) {  // data processing, register
-        if (rd != 31) return 1ull << rd & KEPT_X;
+        if (rd != 31) return 1ull << rd & gp;
         return (w & 0x3FE00000) == 0x0B200000 ? SP : 0;  // add/sub, extended register
     }
     if ((op & 0b0111) == 0b0111) {  // SIMD and floating point
@@ -62,16 +63,18 @@ uint64_t writes(uint32_t w) {
         // conversions to and moves of a general register
         if ((w & 0x5F20FC00) == 0x1E200000 || (w & 0x5F200000) == 0x1E000000) {
             uint32_t o = w >> 16 & 7;
-            return reg(rd, o == 2 || o == 3 || o == 7);
+            return reg(rd, o == 2 || o == 3 || o == 7, gp);
         }
         if ((w & 0xBFE08400) == 0x0E000400) {  // copies: smov and umov
             uint32_t o = w >> 11 & 15;
-            return reg(rd, o != 5 && o != 7);
+            return reg(rd, o != 5 && o != 7, gp);
         }
-        return reg(rd, true);
+        return reg(rd, true, gp);
     }
-    return KEPT;  // SVE and unallocated: nothing the Switch runs
+    return KEPT | gp;  // SVE and unallocated: nothing the Switch runs
 }
+
+namespace {
 
 struct Access {
     uint32_t regs[2];
@@ -190,11 +193,8 @@ uint64_t flow(const Analysis& an, const Function& f, const std::vector<uint32_t>
                 } else if (w >> 25 == 0x6B) {
                     if ((w & 0xFFFFFC1F) != 0xD63F0000) {  // not blr: br, ret
                         falls = false;
-                        if ((w & 0xFFFFFC1F) == 0xD61F0000) {
-                            auto jt = an.jump_tables.find(a);
-                            if (jt != an.jump_tables.end()) targets = jt->second;
-                        }
-                        if (targets.empty()) out |= leaves(s);
+                        if ((w & 0xFFFFFC1F) == 0xD61F0000) targets = an.br_targets(f, a);
+                        if (targets.empty() || an.jump_notes.count(a)) out |= leaves(s);  // it may leave f
                     }
                 } else if ((w & 0xFFE0001F) == 0xD4200000) {  // brk
                     falls = false;

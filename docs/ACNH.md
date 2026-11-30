@@ -50,6 +50,14 @@ in the function before). Those targets are now promoted to entries and tail-call
 `recomp/emit.py` `i_br`). Without it the C++ did not compile (`goto` to a label of another function); the `sdk`
 had 6 such targets too.
 
+A jump table target the recompiler does not know ends the game with `call into the middle of a function`. That may be
+what happens at main+62140c when K.K. plays ([#107](https://github.com/Nycolazs/ACNHRecomp/issues/107)), but it has not
+been confirmed against the game's binary. `recomp/jumptables.py` follows
+the table's address over the function's branches (through a loop's calls, past an epilogue in the middle of the
+function) and takes every target it can have; what it cannot know is in the recompiler's output and in `report.txt`
+("br with a jump table not fully known"), and so in a player's `prepare.log`. `python -m tests.jump_tables` and
+`recomp_test` check it on made-up modules, and `python -m tests.switch_fuzz` on random C++ that clang compiles.
+
 ## RomFS (3.0.2 applied)
 
 103,400 files, 242 folders, 10.5 GB. Compression is **zstd** (`.zs`, 61k files) and **Yaz0** (`.szs`):

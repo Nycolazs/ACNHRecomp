@@ -3,6 +3,7 @@
 // read the way the Python's regular expressions read them, so the results are the same.
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <exception>
 #include <optional>
 #include <stdexcept>
@@ -10,6 +11,7 @@
 
 #include "analysis.h"
 #include "insn.h"
+#include "jumptables.h"
 #include "pyfmt.h"
 
 namespace rc {
@@ -60,6 +62,23 @@ void Insns::merge(const Insns& part) {
     size_t at = size_t((part.t0 - t0) >> 2);
     for (size_t i = 0; i < part.n; i++)
         if (part.mn_[i]) mn_[at + i] = mn[part.mn_[i]], op_[at + i] = op[part.op_[i]];
+}
+
+std::vector<uint64_t> Analysis::br_targets(const Function& f, uint64_t a) const {
+    std::vector<uint64_t> out;
+    if (auto jt = jump_tables.find(a); jt != jump_tables.end()) out = jt->second;
+    if (auto jw = jump_windows.find(a); jw != jump_windows.end()) {
+        for (uint64_t t : jw->second)
+            if (f.start <= t && t < f.end) out.push_back(t);
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+    }
+    return out;
+}
+
+const Function* Analysis::function_at(uint64_t a) const {
+    auto it = std::upper_bound(functions.begin(), functions.end(), a, [](uint64_t x, const Function& f) { return x < f.start; });
+    return it != functions.begin() && a < std::prev(it)->end ? &*std::prev(it) : nullptr;
 }
 
 namespace {
@@ -296,23 +315,8 @@ std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Functi
     auto count = bound(an, f, ld->a, idx);
 
     auto entries = [&](int64_t table, int& misses) {
-        int64_t limit = count ? *count : 256;
-        std::vector<uint64_t> out;
-        misses = 0;
-        for (int64_t kk = 0; kk < limit; kk++) {
-            int64_t p = table + kk * size;
-            if (p + size > int64_t(m.image.size())) break;
-            uint64_t raw = 0;
-            for (int b = 0; b < size; b++) raw |= uint64_t(m.image[size_t(p + b)]) << (8 * b);
-            int64_t v = signed_ ? (size == 1 ? int8_t(raw) : size == 2 ? int16_t(raw) : int32_t(raw)) : int64_t(raw);
-            int64_t t = *anchor + (v << shift);  // Python: arbitrary precision; these stay far inside 64 bits
-            if (!(int64_t(f.start) <= t && t < int64_t(f.end)) || !an.insns.contains(uint64_t(t))) {
-                misses++;
-                if (!count && misses > 4) break;
-                continue;
-            }
-            out.push_back(uint64_t(t));
-        }
+        auto [out, missed] = read_entries(an, f, table, *anchor, size, signed_, shift, count ? *count : -1);
+        misses = missed;
         return out;
     };
     auto sorted_set = [](std::vector<uint64_t> v) {
@@ -397,6 +401,101 @@ std::vector<Function> ranges(const Analysis& an, const std::vector<uint64_t>& en
         f.name = it != an.names.end() ? it->second : "";
     }
     return funcs;
+}
+
+using Targets = std::map<uint64_t, std::vector<uint64_t>>;
+
+// _outside: the jump table targets outside a function that holds their br, which are no entries yet
+std::set<uint64_t> outside(const Analysis& an, const std::set<uint64_t>& entries) {
+    std::set<uint64_t> out;
+    for (const Function& f : an.functions)
+        for (auto jt = an.jump_tables.lower_bound(f.start); jt != an.jump_tables.end() && jt->first < f.end; ++jt)
+            for (uint64_t t : jt->second)
+                if (!(f.start <= t && t < f.end) && an.insns.contains(t) && !entries.count(t)) out.insert(t);
+    return out;
+}
+
+// _fixpoint: the functions and their jump tables (an.functions, an.jump_tables), from and into entries
+// extra: br -> targets its table has too
+void fixpoint(Analysis& an, std::set<uint64_t>& entries, const Fdes& fdes, const std::map<uint64_t, uint64_t>& fde_bounds,
+              const Targets& extra, const std::function<void(const std::string&)>& log) {
+    const Insns& insns = an.insns;
+    // fixpoint: ranges, jump tables, out-of-range branch targets promoted to entries
+    for (int it = 0;; it++) {
+        if (it == 400) throw std::runtime_error("analysis: branch targets still growing after 400 passes");
+        an.functions = ranges(an, std::vector<uint64_t>(entries.begin(), entries.end()), fdes, fde_bounds);
+        an.jump_tables = extra;
+        std::set<uint64_t> fresh;
+        for (const Function& f : an.functions) {
+            if (an.plt.count(f.start)) continue;
+            for (uint64_t a = f.start; a < f.end; a += 4) {
+                const std::string* mnp = insns.mnemonic(a);
+                if (!mnp) continue;
+                const std::string& mn = *mnp;
+                if (mn[0] != 'b' && mn[0] != 'c' && mn[0] != 't') continue;  // no branch
+                if (BRANCH_OUT.count(mn) || cond_b(mn)) {
+                    if (mn == "bl") continue;
+                    auto all = imms(insns.op_str(a));
+                    uint64_t t = uint64_t(imm_of(all.back()));
+                    if (!(f.start <= t && t < f.end) && insns.contains(t) && !entries.count(t)) fresh.insert(t);
+                } else if (mn == "br") {
+                    auto tg = jump_table(an, f, a);
+                    if (tg) {
+                        // Keep every function's view: the table is cut to each function's bounds, and a function
+                        // that overlaps this br must not lose the targets another one saw (ACNHRecomp 8d0f374, issue
+                        // #58: the SpeedFix's entry 0x10cac40 in the middle of a table; a lost case became a call
+                        // into a function's middle). sorted(set(old) | set(new)), as analysis.py does.
+                        std::vector<uint64_t>& seen = an.jump_tables[a];
+                        seen.insert(seen.end(), tg->begin(), tg->end());
+                        std::sort(seen.begin(), seen.end());
+                        seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+                    }
+                }
+            }
+        }
+        fresh.merge(outside(an, entries));
+        log("  pass " + std::to_string(it) + ": " + std::to_string(an.functions.size()) + " functions, " +
+            std::to_string(an.jump_tables.size()) + " jump tables, +" + std::to_string(fresh.size()) + " entries");
+        if (fresh.empty()) break;
+        entries.insert(fresh.begin(), fresh.end());
+    }
+}
+
+// _more_targets: what jumptables.cpp finds for the functions as they are, into an.jump_tables (and extra, for the next
+// fixpoint) and an.jump_windows; how many targets are new
+size_t more_targets(Analysis& an, Targets& extra, const std::vector<uint32_t>& words) {
+    uint64_t t0 = an.module->text[0];
+    size_t fresh = 0;
+    auto add = [&](Targets& into, const std::map<uint64_t, std::set<uint64_t>>& got) {
+        for (auto& [a, ts] : got) {
+            if (ts.empty()) continue;
+            std::vector<uint64_t>& v = into[a];
+            std::set<uint64_t> all(v.begin(), v.end());
+            all.insert(ts.begin(), ts.end());
+            if (all.size() == v.size()) continue;
+            fresh += all.size() - v.size();
+            v.assign(all.begin(), all.end());
+            if (&into == &an.jump_tables) extra[a] = v;
+        }
+    };
+    std::vector<uint64_t> brs;
+    for (size_t k = 0; k < words.size(); k++)
+        if ((words[k] & 0xFFFFFC1F) == 0xD61F0000) brs.push_back(t0 + 4 * k);
+    for (size_t k = 0; k < an.functions.size(); k++) {
+        const Function& f = an.functions[k];
+        auto lo = std::lower_bound(brs.begin(), brs.end(), f.start), hi = std::lower_bound(lo, brs.end(), f.end);
+        if (lo == hi || an.plt.count(f.start) || f.end > t0 + 4 * words.size()) continue;
+        std::set<uint64_t> roots;
+        for (size_t j = k + 1; j < an.functions.size() && an.functions[j].start < f.end; j++) roots.insert(an.functions[j].start);
+        TableTargets r = resolve_tables(an, f, {lo, hi}, std::move(roots), words, t0);
+        for (auto& [a, n] : r.wide)
+            an.jump_notes[a] = "its jump table's address is not known (" + std::to_string(n) + " targets possible): some may be missing";
+        for (auto& [a, ts] : r.windows)
+            an.jump_notes[a] = "its jump table's address is not known: all " + std::to_string(ts.size()) + " targets possible are taken";
+        add(an.jump_tables, r.found);
+        add(an.jump_windows, r.windows);
+    }
+    return fresh;
 }
 
 }  // namespace
@@ -502,55 +601,25 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     log("  seeds: " + std::to_string(fdes.size()) + " FDE, " + std::to_string(an.plt.size()) + " PLT stubs, " +
         std::to_string(entries.size()) + " entries");
 
-    // fixpoint: ranges, jump tables, out-of-range branch targets promoted to entries
-    for (int it = 0;; it++) {
-        if (it == 400) throw std::runtime_error("analysis: branch targets still growing after 400 passes");
-        an.functions = ranges(an, std::vector<uint64_t>(entries.begin(), entries.end()), fdes, fde_bounds);
-        an.jump_tables.clear();
-        std::set<uint64_t> fresh;
-        for (const Function& f : an.functions) {
-            if (an.plt.count(f.start)) continue;
-            for (uint64_t a = f.start; a < f.end; a += 4) {
-                const std::string* mnp = insns.mnemonic(a);
-                if (!mnp) continue;
-                const std::string& mn = *mnp;
-                if (mn[0] != 'b' && mn[0] != 'c' && mn[0] != 't') continue;  // no branch
-                if (BRANCH_OUT.count(mn) || cond_b(mn)) {
-                    if (mn == "bl") continue;
-                    auto all = imms(insns.op_str(a));
-                    uint64_t t = uint64_t(imm_of(all.back()));
-                    if (!(f.start <= t && t < f.end) && insns.contains(t) && !entries.count(t)) fresh.insert(t);
-                } else if (mn == "br") {
-                    auto tg = jump_table(an, f, a);
-                    if (tg) {
-                        // Keep every function's view: the table is cut to each function's bounds, and a function
-                        // that overlaps this br must not lose the targets another one saw (ACNHRecomp 8d0f374, issue
-                        // #58: the SpeedFix's entry 0x10cac40 in the middle of a table; a lost case became a call
-                        // into a function's middle). sorted(set(old) | set(new)), as analysis.py does.
-                        std::vector<uint64_t>& seen = an.jump_tables[a];
-                        seen.insert(seen.end(), tg->begin(), tg->end());
-                        std::sort(seen.begin(), seen.end());
-                        seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
-                    }
-                }
-            }
-        }
-        for (const Function& f : an.functions)
-            for (uint64_t a = f.start; a < f.end; a += 4) {
-                auto jt = an.jump_tables.find(a);
-                if (jt == an.jump_tables.end()) continue;
-                for (uint64_t t : jt->second)
-                    if (!(f.start <= t && t < f.end) && insns.contains(t) && !entries.count(t)) fresh.insert(t);
-            }
-        log("  pass " + std::to_string(it) + ": " + std::to_string(an.functions.size()) + " functions, " +
-            std::to_string(an.jump_tables.size()) + " jump tables, +" + std::to_string(fresh.size()) + " entries");
-        if (fresh.empty()) break;
-        entries.insert(fresh.begin(), fresh.end());
+    // the targets jumptables.cpp finds that this search does not, with the paths they open, until there is no other
+    Targets extra;
+    std::vector<uint32_t> words(size_t(tn / 4));
+    std::memcpy(words.data(), m.image.data() + t0, words.size() * 4);
+    for (;;) {
+        fixpoint(an, entries, fdes, fde_bounds, extra, log);
+        while (const size_t more = more_targets(an, extra, words))
+            log("  jump tables: +" + std::to_string(more) + " targets, " + std::to_string(an.jump_notes.size()) +
+                " with an unknown address");
+        if (outside(an, entries).empty()) break;
     }
 
     insns.each([&](uint64_t a, const std::string& mn, const std::string&) {
-        if (mn == "br" && !an.jump_tables.count(a) && !in_plt(an, a)) an.unresolved_br.push_back(a);
+        if (mn == "br" && !an.jump_tables.count(a) && !an.jump_windows.count(a) && !in_plt(an, a)) an.unresolved_br.push_back(a);
     });
+    for (uint64_t a : an.unresolved_br) {
+        const Function* f = an.function_at(a);
+        if (f && looks_like_table(a, f->start, words, t0)) an.jump_notes[a] = "looks like a jump table, but is not resolved";
+    }
 }
 
 }  // namespace rc

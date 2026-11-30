@@ -331,11 +331,11 @@ std::string Emitter::i_blr(const Function&, const Insn& i, const Ops& ops) {
 
 std::string Emitter::i_br(const Function& f, const Insn& i, const Ops& ops) {
     Reg r = regop(i, ops.at(0));
-    auto jt = an.jump_tables.find(i.address);
-    if (jt != an.jump_tables.end()) {
+    const std::vector<uint64_t> targets = an.br_targets(f, i.address);
+    if (!targets.empty()) {
         // targets inside the function are labels; any other is a tail call (goto_or_tail)
         std::vector<std::string> cases;
-        for (uint64_t t : jt->second) cases.push_back(cat("case ", B, " + ", hxu(t), "ull: ", goto_or_tail(f, t)));
+        for (uint64_t t : targets) cases.push_back(cat("case ", B, " + ", hxu(t), "ull: ", goto_or_tail(f, t)));
         return cat("switch (", r.r(), ") { ", join(cases, " "), " default: nx::call(c, ", r.r(), "); return; }");
     }
     return cat("{ nx::call(c, ", r.r(), "); return; }");

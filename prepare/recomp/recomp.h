@@ -3,7 +3,7 @@
 //   table.cpp         nx::ModuleInfo: guest offset -> function, relocations, symbols, init arrays, segments
 //   code_NNN.cpp      the functions, a translation unit per FILE_SIZE bytes of the module's code
 //   code_variant.cpp  with a variant patch: the functions only the patched code has
-//   report.txt        coverage: unhandled instructions, unresolved indirect branches
+//   report.txt        coverage: unhandled instructions, unresolved indirect branches, jump tables not fully known
 // Files whose text is unchanged are left alone (and keep their time stamps), so a rebuild compiles only what changed.
 #pragma once
 
