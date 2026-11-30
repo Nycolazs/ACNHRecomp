@@ -3478,7 +3478,8 @@ void page_home() {
     // rest (prepare/README.md: run again on the same folder).
     const std::string folder = settings().get("launcher.build");
     const bool again = player && prepare_built() && is_prepared_folder(folder) &&
-                       ((valid && g_build_stale) || std::strcmp(g_build_problem, "launcher.reason.no_game_lib") == 0);
+                       ((valid && g_build_stale) || std::strcmp(g_build_problem, "launcher.reason.no_game_lib") == 0 ||
+                        std::strcmp(g_build_problem, "launcher.reason.cpu_game_lib") == 0);
     if (again)
         acts.push_back({"##again", kIconRefresh, kGreen, tr("launcher.home.prepare_again"),
                         tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"), true, 5});

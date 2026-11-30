@@ -17,7 +17,8 @@ case $OS in
   windows) START='double-click "Start ACNHRecomp.bat" (or "ACNHRecomp Launcher.exe")'
            KEEP='"Add to desktop" on the launcher'"'"'s home page puts a shortcut with the icon on the desktop and in
    the Start menu.'
-           NEEDS='Windows 10 or 11 (x64) and a GPU with a Vulkan 1.3 driver (NVIDIA, AMD or Intel; keep it up to date).'
+           NEEDS='Windows 10 or 11 (x64), a CPU with SSE4.2 (Intel Core 1st generation / AMD FX or newer)
+   and a GPU with a Vulkan 1.3 driver (NVIDIA, AMD or Intel; keep it up to date).'
            LIBS='SDL3 (zlib licence); the Microsoft Visual C++ runtime (vcruntime140, msvcp140: redistributable);
    AMD FidelityFX (amd_fidelityfx_*_vk.dll, MIT) and NVIDIA DLSS (nvngx_dlss.dll, NVIDIA DLSS SDK licence): see licenses\.'
            EOL=$'\r\n' ;;
@@ -32,7 +33,7 @@ case $OS in
   linux)   START='run "./Start ACNHRecomp.sh" (or open it from your file manager).'
            KEEP='"Add to desktop" on the launcher'"'"'s home page adds Project Dodo, with its icon, to the applications
    menu and to the desktop (keep this folder where it is: the shortcut points into it).'
-           NEEDS='a 64-bit x86 PC (a CPU with AVX2: Intel Haswell / AMD Zen or newer), glibc 2.35 or newer (Ubuntu 22.04,
+           NEEDS='a 64-bit x86 PC (a CPU with SSE4.2: Intel Core 1st generation / AMD FX or newer), glibc 2.35 or newer (Ubuntu 22.04,
    Fedora 36, Debian 12 and newer) and a Vulkan 1.3 driver (Mesa, or NVIDIA'"'"'s): sudo apt install mesa-vulkan-drivers'
            LIBS='SDL3 (zlib licence), libvpx, libvorbis and libogg (BSD). The Vulkan loader and driver are the system'"'"'s.'
            EOL=$'\n' ;;

@@ -44,7 +44,9 @@ nx_embed(NX_GL_DATA
     nx/module.h "${NX_PREPARE_ROOT}/runtime/include/nx/module.h"
     nx/runtime.h "${NX_PREPARE_ROOT}/runtime/include/nx/runtime.h"
     game_abi.cpp "${NX_PREPARE_ROOT}/runtime/src/game_abi.cpp"
-    cpu_model.c "${NX_PREPARE_DIR}/gamelib/cpu_model.c")
+    cpu_model.c "${NX_PREPARE_DIR}/gamelib/cpu_model.c"
+    soft_fma.c "${NX_PREPARE_DIR}/gamelib/soft_fma.c"
+    soft_fma.h "${NX_PREPARE_DIR}/gamelib/soft_fma.h")
 set(NX_GL_INC "${CMAKE_BINARY_DIR}/prepare_gamelib")
 file(WRITE "${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_DATA}")
 configure_file("${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_INC}/gamelib_data.inc" COPYONLY)
@@ -63,7 +65,8 @@ set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEP
 
 find_package(Threads REQUIRED)
 add_library(nx_gamelib STATIC "${NX_PREPARE_DIR}/gamelib/gamelib.cpp")
-target_include_directories(nx_gamelib PUBLIC "${NX_PREPARE_DIR}/gamelib" PRIVATE "${NX_GL_INC}")
+target_include_directories(nx_gamelib PUBLIC "${NX_PREPARE_DIR}/gamelib" PRIVATE "${NX_GL_INC}"
+                           "${NX_PREPARE_ROOT}/runtime/src")  # x86_level.h
 target_compile_definitions(nx_gamelib PRIVATE GL_GAME_ABI="${NX_GAME_ABI}")
 target_compile_features(nx_gamelib PUBLIC cxx_std_20)
 target_link_libraries(nx_gamelib PUBLIC Threads::Threads)
@@ -168,5 +171,9 @@ if(NX_TESTS AND NOT ANDROID)
         add_test(NAME prepare_launcher COMMAND prepare_launcher_test "${CMAKE_BINARY_DIR}/prepare_e2e/out1"
                  "${CMAKE_BINARY_DIR}/prepare_e2e_zig/out_zig" "${CMAKE_BINARY_DIR}/prepare_e2e/in/ACNH")
         set_tests_properties(prepare_launcher PROPERTIES FIXTURES_REQUIRED prepare_folder DEPENDS prepare_e2e_zig)
+        add_test(NAME prepare_launcher_x86_v2 COMMAND prepare_launcher_test "${CMAKE_BINARY_DIR}/prepare_e2e/out1"
+                 "${CMAKE_BINARY_DIR}/prepare_e2e_zig/out_zig" "${CMAKE_BINARY_DIR}/prepare_e2e/in/ACNH")
+        set_tests_properties(prepare_launcher_x86_v2 PROPERTIES FIXTURES_REQUIRED prepare_folder
+                             DEPENDS "prepare_e2e_zig;prepare_launcher" ENVIRONMENT NX_CPU_LEVEL=2)
     endif()
 endif()

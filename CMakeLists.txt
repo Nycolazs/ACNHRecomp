@@ -78,9 +78,58 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(-Wno-unused-label -Wno-unused-value -Wno-parentheses-equality -Wno-unused-variable
                         -Wno-unused-but-set-variable -Wno-constant-logical-operand -Wno-unused-function)
 endif()
-if(MSVC)
+# The x86-64 level the player and the game's code are built for (Linux, Windows): v3 (AVX2, FMA, BMI1/2, F16C, LZCNT,
+# MOVBE: Intel Haswell, AMD Zen and newer), or v2 (SSE4.2, POPCNT: the CPUs before them, ACNHRecomp #46). A release
+# carries both players: acnh (v3) and acnh_compat (a second build at v2, tools/package_release_*.sh); the launcher
+# starts the one this CPU runs (launcher/files.cpp). The launcher and the preparation are built without either, so they
+# run on any x86-64 and say what is missing.
+set(NX_X86_LEVEL "v3" CACHE STRING "x86-64 level of the player and the game's code: v3 or v2")
+set_property(CACHE NX_X86_LEVEL PROPERTY STRINGS v3 v2)
+if(NOT NX_X86_LEVEL MATCHES "^v[23]$")
+    message(FATAL_ERROR "NX_X86_LEVEL: v3 or v2, not ${NX_X86_LEVEL}")
+endif()
+string(SUBSTRING "${NX_X86_LEVEL}" 1 1 NX_X86_LEVEL_NUMBER)
+set(NX_X86_MARCH "x86-64-${NX_X86_LEVEL}")  # -march (Linux; clang-cl's /clang:-march)
+if(MSVC AND NX_X86_LEVEL STREQUAL "v3")
     add_compile_options(/arch:AVX2)
 endif()
+# The player's check of the CPU before its own code runs (runtime/src/cpu_guard.cpp), built without the level's flags
+function(nx_add_cpu_guard target)
+    add_library(${target}_cpu_guard OBJECT runtime/src/cpu_guard.cpp)
+    target_include_directories(${target}_cpu_guard PRIVATE runtime/src)
+    target_compile_definitions(${target}_cpu_guard PRIVATE NX_X86_LEVEL_BUILT=${NX_X86_LEVEL_NUMBER})
+    get_target_property(opts ${target}_cpu_guard COMPILE_OPTIONS)
+    if(opts)
+        list(REMOVE_ITEM opts /arch:AVX2)
+        set_target_properties(${target}_cpu_guard PROPERTIES COMPILE_OPTIONS "${opts}")
+    endif()
+    target_sources(${target} PRIVATE $<TARGET_OBJECTS:${target}_cpu_guard>)
+endfunction()
+# Generated code built here at x86-64-v2 rather than by gamelib.cpp: its std::fma is prepare/gamelib/soft_fma.c's exact
+# one, as in the game folder's libraries, whatever C runtime it is linked with. soft_fma.h, included first in the
+# code (nx_use_soft_fma), has it call nx_fma and nx_fmaf, which what it is linked into carries (nx_add_soft_fma): it
+# does not link without them.
+function(nx_use_soft_fma target)
+    if(NX_X86_LEVEL STREQUAL "v2" AND NOT ANDROID AND NOT APPLE)
+        set(header "${CMAKE_SOURCE_DIR}/prepare/gamelib/soft_fma.h")
+        if(MSVC)
+            target_compile_options(${target} PRIVATE "/FI${header}")
+        else()
+            target_compile_options(${target} PRIVATE "SHELL:-include \"${header}\"")
+        endif()
+    endif()
+endfunction()
+function(nx_add_soft_fma target)
+    if(NX_X86_LEVEL STREQUAL "v2")
+        add_library(${target}_soft_fma OBJECT prepare/gamelib/soft_fma.c)
+        if(MSVC)
+            target_compile_options(${target}_soft_fma PRIVATE /clang:-march=${NX_X86_MARCH} /clang:-ffp-contract=off)
+        else()
+            target_compile_options(${target}_soft_fma PRIVATE -march=${NX_X86_MARCH} -ffp-contract=off -fPIC)
+        endif()
+        target_sources(${target} PRIVATE $<TARGET_OBJECTS:${target}_soft_fma>)
+    endif()
+endfunction()
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
@@ -178,6 +227,12 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(finger_queue_test tests/finger_queue_test.cpp)
     target_include_directories(finger_queue_test PRIVATE runtime/src)
     add_test(NAME finger_queue COMMAND finger_queue_test)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND NOT MSVC)  # the fma of x86-64-v2 game libraries
+        add_executable(soft_fma_test tests/soft_fma_test.cpp prepare/gamelib/soft_fma.c)
+        target_include_directories(soft_fma_test PRIVATE runtime/src prepare/gamelib)
+        target_compile_options(soft_fma_test PRIVATE -ffp-contract=off)
+        add_test(NAME soft_fma COMMAND soft_fma_test)
+    endif()
     if(WIN32)
         add_executable(memguard_test tests/memguard_test.cpp)
         target_link_libraries(memguard_test PRIVATE psapi)
@@ -287,6 +342,7 @@ foreach(mod ${NX_MODULES})
     file(GLOB src CONFIGURE_DEPENDS "${NX_GEN_DIR}/${mod}/*.cpp")
     add_library(game_${mod} STATIC ${src})
     target_include_directories(game_${mod} PRIVATE runtime/include "${NX_GEN_DIR}/${mod}")
+    nx_use_soft_fma(game_${mod})
     # Every generated file starts with #include "funcs.h" (the module's load address + nx/cpu.h): parsed once into a
     # precompiled header instead of once per file (~1000 files). The code it compiles is the same.
     if(EXISTS "${NX_GEN_DIR}/${mod}/funcs.h")
@@ -310,17 +366,20 @@ foreach(mod ${NX_MODULES})
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
         endif()
     elseif(UNIX)
-        # Linux x86-64: AVX2/FMA/BMI as the Windows build (/arch:AVX2); no FMA contraction, so a guest fmul + fadd
-        # rounds twice, as on the Switch.
-        target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden -march=x86-64-v3 -ffp-contract=off)
+        # Linux x86-64: AVX2/FMA/BMI as the Windows build (/arch:AVX2), or x86-64-v2 (NX_X86_LEVEL); no FMA
+        # contraction, so a guest fmul + fadd rounds twice, as on the Switch.
+        target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden -march=${NX_X86_MARCH} -ffp-contract=off)
         if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in lib<game>_game.so
             set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        # Windows, clang-cl: /arch:AVX2 comes from above; no FMA contraction either (clang fuses within a statement
-        # by default). -O1: 12% less compile time than -O2 for code of the same size.
+        # Windows, clang-cl: /arch:AVX2 comes from above (x86-64-v2: -march here); no FMA contraction either (clang
+        # fuses within a statement by default). -O1: 12% less compile time than -O2 for code of the same size.
         target_compile_options(game_${mod} PRIVATE /clang:-O1 /clang:-ffp-contract=off)
+        if(NX_X86_LEVEL STREQUAL "v2")
+            target_compile_options(game_${mod} PRIVATE /clang:-march=${NX_X86_MARCH})
+        endif()
     endif()
 endforeach()
 
@@ -554,7 +613,8 @@ elseif(UNIX)
                    runtime/src/app_icon.cpp)
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
     target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS})
-    target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden -march=x86-64-v3 -ffp-contract=off)
+    target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden -march=${NX_X86_MARCH} -ffp-contract=off)
+    nx_add_cpu_guard(${NX_GAME})
     if(NX_GAME_FROM_FOLDER)
         # The runtime's calls (NX_GAME_API) exported to the game's library, which the player loads from the folder.
         target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
@@ -568,9 +628,11 @@ elseif(UNIX)
             target_compile_options(${NX_GAME}_game PRIVATE -fvisibility=hidden)
             target_compile_definitions(${NX_GAME}_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
             target_link_libraries(${NX_GAME}_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>")
+            nx_add_soft_fma(${NX_GAME}_game)
         endif()
     else()
         target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
+        nx_add_soft_fma(${NX_GAME})
     endif()
     # The executable (PIE) loads near 0x55_5555_0000_0000, far above the guest ranges (0x40_0000_0000 and up). The
     # game runs on its own thread with a 64 MiB stack (platform_linux.cpp).
@@ -591,12 +653,17 @@ else()
         <string_view> <thread> <unordered_map> <unordered_set> <utility> <vector> <nx/runtime.h>)
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
     target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3 ole32 psapi winmm dxgi ws2_32 bcrypt)
+    if(NX_X86_LEVEL STREQUAL "v2" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")  # clang-cl; v3: /arch:AVX2 from above
+        target_compile_options(${NX_GAME} PRIVATE /clang:-march=${NX_X86_MARCH})
+    endif()
+    nx_add_cpu_guard(${NX_GAME})
     if(NX_GAME_FROM_FOLDER)
         # The game's code from game/windows-x64/<game>_game.dll, which the player hands its runtime calls to
         # (game_abi.cpp: nx_game_bind).
         target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
     else()
         target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
+        nx_add_soft_fma(${NX_GAME})
     endif()
     # SDL3.dll next to the game, so it starts from a double click.
     add_custom_command(TARGET ${NX_GAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -3,7 +3,7 @@
 // also uses some of the settings screen's keys (common.*, game.language, video.*).
 
 const Entry kLauncherEn[] = {
-    {"launcher.cpu_unsupported", "This computer's processor lacks {}, which the game needs for now (Intel Core 4th generation, AMD Ryzen or newer). Support for older processors is planned: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "This computer's processor lacks {}, which the game needs: it runs on 64-bit processors with SSE4.2 (Intel Core 1st generation, AMD FX or newer)"},
     {"launcher.home.desktop", "Create Desktop Shortcut"},
     {"launcher.home.desktop.desc", "A shortcut with the icon on the desktop and in the start menu"},
     {"launcher.home.install_app", "Install in Applications"},
@@ -247,6 +247,7 @@ const Entry kLauncherEn[] = {
     {"launcher.welcome.play", "Choose a prepared game folder"},
     {"launcher.welcome.play.desc", "A folder Project Dodo prepared before (ACNHRecomp-Importer's work too). It is only read; the game starts from it, nothing to install."},
     {"launcher.reason.no_game_lib", "this folder has no game code for this computer: prepare it again with Project Dodo (Prepare again), with this computer ticked"},
+    {"launcher.reason.cpu_game_lib", "this folder's game code was built for a newer processor (with AVX2) than this computer's: prepare it again here with Project Dodo (Prepare again), with this computer ticked"},
     {"launcher.home.change_game.desc", "Play another prepared game folder"},
     {"launcher.err.game_unprepared", "This folder is not prepared yet: Project Dodo prepares it from these files first (Prepare this folder, below)"},
     {"launcher.err.not_game", "This folder is neither a prepared game folder nor the files your emulator extracted (an ExeFS and a RomFS)"},
@@ -349,7 +350,7 @@ const Entry kLauncherPtBr[] = {
     {"launcher.credits.references.desc", "Bibliotecas e projetos de recompilação em que este port se baseia ou com que aprendeu."},
     {"launcher.credits.ref.ptbr.name", "Tradução brasileira feita por fãs"},
     {"launcher.credits.ref.ptbr", "Os autores da tradução pt-BR feita por fãs, que este projeto carrega mas não distribui."},
-    {"launcher.cpu_unsupported", "O processador deste computador não tem {}, que o jogo precisa por enquanto (Intel Core de 4ª geração, AMD Ryzen ou mais novos). O suporte a processadores mais antigos está planejado: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "O processador deste computador não tem {}, que o jogo precisa: ele roda em processadores de 64 bits com SSE4.2 (Intel Core de 1ª geração, AMD FX ou mais novos)"},
     {"launcher.home.desktop", "Criar atalho na área de trabalho"},
     {"launcher.home.desktop.desc", "Um atalho com o ícone na área de trabalho e no menu iniciar"},
     {"launcher.home.install_app", "Instalar em Aplicativos"},
@@ -563,6 +564,7 @@ const Entry kLauncherPtBr[] = {
     {"launcher.welcome.play", "Escolher uma pasta do jogo preparada"},
     {"launcher.welcome.play.desc", "Uma pasta que o Project Dodo preparou antes (as do ACNHRecomp-Importer também servem). Ela só é lida; o jogo abre a partir dela, sem instalar nada."},
     {"launcher.reason.no_game_lib", "esta pasta não tem o código do jogo para este computador: prepare-a de novo com o Project Dodo (Preparar de novo), com este computador marcado"},
+    {"launcher.reason.cpu_game_lib", "o código do jogo desta pasta foi feito para um processador mais novo (com AVX2) que o deste computador: prepare-a de novo aqui com o Project Dodo (Preparar de novo), com este computador marcado"},
     {"launcher.home.change_game.desc", "Jogar outra pasta do jogo preparada"},
     {"launcher.err.game_unprepared", "Esta pasta ainda não foi preparada: o Project Dodo a prepara a partir destes arquivos primeiro (Preparar esta pasta, abaixo)"},
     {"launcher.err.not_game", "Esta pasta não é uma pasta do jogo preparada nem os arquivos que o seu emulador extraiu (um ExeFS e um RomFS)"},
@@ -707,7 +709,7 @@ const Entry kLauncherEs[] = {
     {"launcher.credits.references.desc", "Bibliotecas y proyectos de recompilación en los que se basa este port o de los que aprendió."},
     {"launcher.credits.ref.ptbr.name", "Traducción brasileña hecha por fans"},
     {"launcher.credits.ref.ptbr", "Los autores de la traducción pt-BR hecha por fans, que este proyecto carga pero no distribuye."},
-    {"launcher.cpu_unsupported", "El procesador de este ordenador no tiene {}, que el juego necesita por ahora (Intel Core de 4.ª generación, AMD Ryzen o posteriores). El soporte para procesadores más antiguos está previsto: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "El procesador de este ordenador no tiene {}, que el juego necesita: funciona en procesadores de 64 bits con SSE4.2 (Intel Core de 1.ª generación, AMD FX o posteriores)"},
     {"launcher.home.desktop", "Crear acceso directo en el escritorio"},
     {"launcher.home.desktop.desc", "Un acceso directo con el icono en el escritorio y en el menú de inicio"},
     {"launcher.home.install_app", "Instalar en Aplicaciones"},
@@ -920,6 +922,7 @@ const Entry kLauncherEs[] = {
     {"launcher.welcome.play", "Elegir una carpeta del juego preparada"},
     {"launcher.welcome.play.desc", "Una carpeta que Project Dodo preparó antes (las de ACNHRecomp-Importer también sirven). Solo se lee; el juego arranca desde ella, sin instalar nada."},
     {"launcher.reason.no_game_lib", "esta carpeta no tiene el código del juego para este ordenador: vuelve a prepararla con Project Dodo (Preparar de nuevo), con este ordenador marcado"},
+    {"launcher.reason.cpu_game_lib", "el código del juego de esta carpeta se hizo para un procesador más nuevo (con AVX2) que el de este ordenador: vuelve a prepararla aquí con Project Dodo (Preparar de nuevo), con este ordenador marcado"},
     {"launcher.home.change_game.desc", "Jugar otra carpeta del juego preparada"},
     {"launcher.err.game_unprepared", "Esta carpeta aún no está preparada: Project Dodo la prepara primero a partir de estos archivos (Preparar esta carpeta, abajo)"},
     {"launcher.err.not_game", "Esta carpeta no es una carpeta del juego preparada ni los archivos que extrajo tu emulador (un ExeFS y un RomFS)"},
@@ -1047,7 +1050,7 @@ const Entry kLauncherEs[] = {
 };
 
 const Entry kLauncherFr[] = {
-    {"launcher.cpu_unsupported", "Le processeur de cet ordinateur ne prend pas en charge {}, nécessaire au jeu pour l'instant (Intel Core de 4e génération, AMD Ryzen ou plus récent). La prise en charge des processeurs plus anciens est prévue : github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "Le processeur de cet ordinateur ne prend pas en charge {}, nécessaire au jeu : il fonctionne sur les processeurs 64 bits avec SSE4.2 (Intel Core de 1re génération, AMD FX ou plus récent)"},
     {"launcher.autostart.setting", "Lancer le jeu automatiquement à l'ouverture du lanceur"},
     {"launcher.fullscreen", "Afficher le lanceur en plein écran"},
     {"launcher.welcome.title", "Bienvenue !"},
@@ -1239,7 +1242,7 @@ const Entry kLauncherFr[] = {
 };
 
 const Entry kLauncherDe[] = {
-    {"launcher.cpu_unsupported", "Der Prozessor dieses Computers unterstützt kein {}, das das Spiel derzeit benötigt (Intel Core 4. Generation, AMD Ryzen oder neuer). Unterstützung für ältere Prozessoren ist geplant: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "Der Prozessor dieses Computers unterstützt kein {}, das das Spiel benötigt: Es läuft auf 64-Bit-Prozessoren mit SSE4.2 (Intel Core 1. Generation, AMD FX oder neuer)"},
     {"launcher.autostart.setting", "Spiel beim Öffnen des Launchers automatisch starten"},
     {"launcher.fullscreen", "Launcher im Vollbild anzeigen"},
     {"launcher.welcome.title", "Willkommen!"},
@@ -1431,7 +1434,7 @@ const Entry kLauncherDe[] = {
 };
 
 const Entry kLauncherIt[] = {
-    {"launcher.cpu_unsupported", "Il processore di questo computer non supporta {}, necessario al gioco per ora (Intel Core di 4ª generazione, AMD Ryzen o successivi). Il supporto ai processori più vecchi è previsto: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "Il processore di questo computer non supporta {}, necessario al gioco: funziona sui processori a 64 bit con SSE4.2 (Intel Core di 1ª generazione, AMD FX o successivi)"},
     {"launcher.autostart.setting", "Avvia il gioco automaticamente all'apertura del launcher"},
     {"launcher.fullscreen", "Mostra il launcher a schermo intero"},
     {"launcher.welcome.title", "Benvenuto!"},
@@ -1623,7 +1626,7 @@ const Entry kLauncherIt[] = {
 };
 
 const Entry kLauncherNl[] = {
-    {"launcher.cpu_unsupported", "De processor van deze computer heeft geen {}, dat het spel voorlopig nodig heeft (Intel Core 4e generatie, AMD Ryzen of nieuwer). Ondersteuning voor oudere processors is gepland: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "De processor van deze computer heeft geen {}, dat het spel nodig heeft: het draait op 64-bitprocessors met SSE4.2 (Intel Core 1e generatie, AMD FX of nieuwer)"},
     {"launcher.autostart.setting", "Start het spel automatisch wanneer de launcher opent"},
     {"launcher.fullscreen", "Launcher op volledig scherm weergeven"},
     {"launcher.welcome.title", "Welkom!"},
@@ -1803,7 +1806,7 @@ const Entry kLauncherNl[] = {
 };
 
 const Entry kLauncherRu[] = {
-    {"launcher.cpu_unsupported", "Процессор этого компьютера не поддерживает {}, необходимый игре (Intel Core 4-го поколения, AMD Ryzen или новее). Поддержка более старых процессоров запланирована: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "Процессор этого компьютера не поддерживает {}, необходимый игре: она работает на 64-битных процессорах с SSE4.2 (Intel Core 1-го поколения, AMD FX или новее)"},
     {"launcher.autostart", "Запуск игры через {}..."},
     {"launcher.autostart.stay", "Нажмите на лаунчер, чтобы остаться"},
     {"launcher.autostart.setting", "Автоматически запускать игру при открытии лаунчера"},
@@ -1983,7 +1986,7 @@ const Entry kLauncherRu[] = {
 };
 
 const Entry kLauncherJa[] = {
-    {"launcher.cpu_unsupported", "このコンピューターのプロセッサーは、現在ゲームに必要な {} に対応していません (第 4 世代 Intel Core、AMD Ryzen 以降)。古いプロセッサーへの対応は予定されています: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "このコンピューターのプロセッサーは、ゲームに必要な {} に対応していません。ゲームは SSE4.2 対応の 64 ビットプロセッサー (第 1 世代 Intel Core、AMD FX 以降) で動作します"},
     {"launcher.autostart", "{} 秒後にゲームを開始します..."},
     {"launcher.autostart.stay", "ランチャーをクリックするとここに留まります"},
     {"launcher.autostart.setting", "ランチャーを開いたときにゲームを自動で開始する"},
@@ -2163,7 +2166,7 @@ const Entry kLauncherJa[] = {
 };
 
 const Entry kLauncherKo[] = {
-    {"launcher.cpu_unsupported", "이 컴퓨터의 프로세서는 현재 게임에 필요한 {}을(를) 지원하지 않습니다 (4세대 Intel Core, AMD Ryzen 이상). 이전 프로세서 지원은 계획되어 있습니다: github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "이 컴퓨터의 프로세서는 게임에 필요한 {}을(를) 지원하지 않습니다. 게임은 SSE4.2를 지원하는 64비트 프로세서(1세대 Intel Core, AMD FX 이상)에서 실행됩니다"},
     {"launcher.autostart", "{}초 후 게임을 시작합니다..."},
     {"launcher.autostart.stay", "런처를 클릭하면 여기에 머무릅니다"},
     {"launcher.autostart.setting", "런처를 열 때 게임을 자동으로 시작"},
@@ -2343,7 +2346,7 @@ const Entry kLauncherKo[] = {
 };
 
 const Entry kLauncherZhCn[] = {
-    {"launcher.cpu_unsupported", "此电脑的处理器不支持游戏目前需要的 {}（第 4 代 Intel Core、AMD Ryzen 或更新）。对旧处理器的支持已在计划中：github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "此电脑的处理器不支持游戏需要的 {}：游戏可在支持 SSE4.2 的 64 位处理器（第 1 代 Intel Core、AMD FX 或更新）上运行"},
     {"launcher.autostart", "{} 秒后启动游戏..."},
     {"launcher.autostart.stay", "点击启动器以留在此处"},
     {"launcher.autostart.setting", "打开启动器时自动启动游戏"},
@@ -2523,7 +2526,7 @@ const Entry kLauncherZhCn[] = {
 };
 
 const Entry kLauncherZhTw[] = {
-    {"launcher.cpu_unsupported", "此電腦的處理器不支援遊戲目前需要的 {}（第 4 代 Intel Core、AMD Ryzen 或更新）。對舊處理器的支援已在規劃中：github.com/Nycolazs/ACNHRecomp/issues/46"},
+    {"launcher.cpu_unsupported", "此電腦的處理器不支援遊戲需要的 {}：遊戲可在支援 SSE4.2 的 64 位元處理器（第 1 代 Intel Core、AMD FX 或更新）上執行"},
     {"launcher.autostart", "{} 秒後啟動遊戲..."},
     {"launcher.autostart.stay", "點擊啟動器以留在此處"},
     {"launcher.autostart.setting", "開啟啟動器時自動啟動遊戲"},

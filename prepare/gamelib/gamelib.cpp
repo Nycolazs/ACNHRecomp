@@ -3,6 +3,8 @@
 // module. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
 #include "gamelib.h"
 
+#include "library_level.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -54,7 +56,7 @@ std::string u8s(const fs::path& p) {
 namespace {
 
 // ACNHRecomp's runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h), runtime/src/game_abi.cpp and
-// cpu_model.c, built in (gamelib_data.inc, made by prepare/prepare.cmake)
+// cpu_model.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
     const char* text;
@@ -555,9 +557,24 @@ const char* const kToolchainFault = "the toolchain files the preparation carries
 constexpr int kRevision = 4;
 static int first_good_revision(const std::string&) { return 4; }
 
-bool library_current(const std::string& out, const std::string& target, const std::string& build_id) {
+static bool x86_target(const Target& t) { return std::string(t.triple).rfind("x86_64", 0) == 0; }
+
+int default_x86_level() {
+    const int host = nx::x86::host();
+    return host == nx::x86::kNotX86 || host >= nx::x86::kV3 ? nx::x86::kV3 : nx::x86::kV2;
+}
+
+int library_x86_level(const std::string& out, const std::string& target) {
+    const Target* t = find_target(target);
+    std::error_code ec;
+    if (!t || !x86_target(*t) || !fs::exists(u8p(out) / "game" / t->name / t->lib_name, ec)) return 0;
+    return nx::x86::library_level(u8p(out) / "game" / t->name);
+}
+
+bool library_current(const std::string& out, const std::string& target, const std::string& build_id, int x86_level) {
     const Target* t = find_target(target);
     if (!t) return false;
+    if (x86_target(*t) && library_x86_level(out, target) != (x86_level ? x86_level : default_x86_level())) return false;
     std::error_code ec;
     fs::path dir = u8p(out) / "game" / t->name;
     if (!fs::exists(dir / t->lib_name, ec)) return false;
@@ -569,6 +586,53 @@ bool library_current(const std::string& out, const std::string& target, const st
     std::ifstream(dir / "abi.txt") >> built_abi;
     if (built_abi != GL_GAME_ABI) return false;
     return build_id.empty() || library_build_id(out, target) == build_id;
+}
+
+// The whole text or the file as it was: written beside it, then renamed over it.
+static bool write_text(const fs::path& file, const std::string& text, std::string& error) {
+    const fs::path part = u8p(u8s(file) + ".part");
+    std::error_code ec;
+    std::ofstream f(part, std::ios::binary | std::ios::trunc);
+    f << text;
+    f.close();
+    if (f) {
+        fs::rename(part, file, ec);
+        if (!ec) return true;
+    }
+    error = "cannot write " + u8s(file) + (ec ? ": " + ec.message() : "");
+    fs::remove(part, ec);
+    return false;
+}
+
+bool install_library(const std::string& out, const std::string& target, const std::string& part,
+                     const std::string& build_id, int x86_level, std::string& error) {
+    const Target* t = find_target(target);
+    if (!t) return error = "no such target: " + target, false;
+    const fs::path dir = u8p(out) / "game" / t->name, lib = dir / t->lib_name, cpu = dir / "cpu.txt",
+                   aside = dir / "cpu.txt.old";
+    const bool v2 = x86_level == nx::x86::kV2;
+    std::error_code ec, e2;
+    // At every step, the files say x86-64-v2 (library_level.h) only of a library that is: cpu.txt goes before a
+    // library that is not takes the place of one that may be, comes back when it could not, and is written last.
+    fs::remove(aside, ec);
+    bool moved = false;
+    if (!v2) {
+        fs::rename(cpu, aside, ec);
+        moved = !ec;
+        if (ec && ec != std::errc::no_such_file_or_directory)
+            return error = "cannot write " + u8s(cpu) + ": " + ec.message(), false;
+    }
+    fs::rename(u8p(part), lib, ec);
+    if (ec) {
+        if (moved) fs::rename(aside, cpu, e2);
+        return error = "cannot write " + u8s(lib) + ": " + ec.message(), false;
+    }
+    fs::remove(aside, e2);
+    // build.txt: main's build id, a re-import of another update builds the library again
+    return write_text(dir / "abi.txt", std::string(GL_GAME_ABI) + "\n", error) &&
+           write_text(dir / "rev.txt", std::to_string(kRevision) + (v2 ? " x86-64-v2\n" : "\n"), error) &&
+           write_text(dir / "build.txt", build_id + "\n", error) &&
+           (!x86_level || write_text(cpu, nx::x86::name(x86_level) + std::string("\n"), error));
 }
 
 std::string library_build_id(const std::string& out, const std::string& target) {
@@ -670,6 +734,14 @@ int build(const Options& o, std::string& error) {
     std::vector<std::string> base = {o.zig, "c++", "-target", t->triple, "-std=c++20", "-g0", "-w",
                                      "-I" + u8s(work / "runtime")};
     base.insert(base.end(), t->cflags.begin(), t->cflags.end());
+    const bool x86 = x86_target(*t);
+    const int level = x86 ? (o.x86_level ? o.x86_level : default_x86_level()) : 0;
+    if (x86 && level != nx::x86::kV2 && level != nx::x86::kV3)
+        return error = "no such x86-64 level: " + std::to_string(level), 1;
+    if (level == nx::x86::kV2) {  // no FMA instructions: std::fma is soft_fma.c's (soft_fma.h)
+        std::replace(base.begin(), base.end(), std::string("-mcpu=x86_64_v3"), std::string("-mcpu=x86_64_v2"));
+        base.insert(base.end(), {"-include", u8s(work / "runtime" / "soft_fma.h")});
+    }
     if (opt_flags(o.opt).empty()) return error = "no such optimisation level: " + o.opt, 1;
 
     // With a hot list for this game (hot/<build id>.txt): its functions at o.opt, the rest at "fast", regrouped into
@@ -724,6 +796,7 @@ int build(const Options& o, std::string& error) {
 
     unsigned jobs = o.jobs ? o.jobs : default_jobs();
     log("compiling " + std::to_string(srcs.size()) + " files for " + t->name + " (" +
+        (x86 ? nx::x86::name(level) + std::string(", ") : std::string()) +
         (hot_id.empty() ? o.opt : o.opt + " for the " + std::to_string(hot.size()) + " functions of " + hot_id + ", fast for the rest") +
         ", " + std::to_string(jobs) + " jobs)");
     std::atomic<size_t> next{0}, done{0};
@@ -772,12 +845,18 @@ int build(const Options& o, std::string& error) {
     if (step(a, u8s(work / "abi.log")) != 0) return error = failed("game_abi.cpp: " + slurp_tail(u8s(work / "abi.log"), 2000)), 1;
 
     // __cpu_model for __builtin_cpu_supports (x86: no libgcc / compiler-rt is linked in)
-    bool x86 = std::string(t->triple).rfind("x86_64", 0) == 0;
     if (x86) {
         std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-O2", "-c", u8s(work / "runtime" / "cpu_model.c"),
                                       "-o", u8s(work / "cpu_model.o")};
         if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
         if (step(c, u8s(work / "cpu.log")) != 0) return error = failed("cpu_model.c: " + slurp_tail(u8s(work / "cpu.log"), 2000)), 1;
+    }
+    // x86-64-v2: the exact nx_fma and nx_fmaf soft_fma.h has the code call
+    if (level == nx::x86::kV2) {
+        std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-mcpu=x86_64_v2", "-O2", "-ffp-contract=off",
+                                      "-c", u8s(work / "runtime" / "soft_fma.c"), "-o", u8s(work / "soft_fma.o")};
+        if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
+        if (step(c, u8s(work / "fma.log")) != 0) return error = failed("soft_fma.c: " + slurp_tail(u8s(work / "fma.log"), 2000)), 1;
     }
 
     // stubs of the libraries the player's process provides, for their DT_NEEDED entries (Android's linker resolves a
@@ -805,6 +884,7 @@ int build(const Options& o, std::string& error) {
     fs::path tmp = dir / (std::string(t->lib_name) + ".part");
     link.insert(link.end(), {"-o", u8s(tmp), u8s(work / "game_abi.o")});
     if (x86) link.push_back(u8s(work / "cpu_model.o"));
+    if (level == nx::x86::kV2) link.push_back(u8s(work / "soft_fma.o"));
     for (const auto& obj : objects) link.push_back(obj);
     // Everything after "zig c++" in a response file: 1600 objects are far more than Windows' 32767-character command
     // line (it then refuses to start the linker).
@@ -817,11 +897,7 @@ int build(const Options& o, std::string& error) {
     log("linking " + u8s(dir / t->lib_name));
     if (step({link[0], link[1], "@" + u8s(rsp)}, u8s(work / "link.log")) != 0)
         return error = failed("link: " + slurp_tail(u8s(work / "link.log"), 3000)), 1;
-    fs::rename(tmp, dir / t->lib_name, ec);
-    if (ec) return error = "cannot write " + u8s(dir / t->lib_name) + ": " + ec.message(), 1;
-    std::ofstream(dir / "abi.txt") << GL_GAME_ABI << "\n";
-    std::ofstream(dir / "rev.txt") << kRevision << "\n";
-    std::ofstream(dir / "build.txt") << o.build_id << "\n";  // main's build id: a re-import of another update rebuilds it
+    if (!install_library(o.out, o.target, u8s(tmp), o.build_id, level, error)) return 1;
     // lld-link's by-products beside the DLL (its .pdb, an import library): the player needs neither
     for (const auto& e : fs::directory_iterator(dir, ec))
         if (e.path().extension() == ".pdb" || e.path().extension() == ".lib") fs::remove(e.path(), ec);

@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
@@ -182,6 +183,38 @@ def free_mb():
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1 << 21)
     with open("/proc/meminfo") as f:
         return next(int(l.split()[1]) for l in f if l.startswith("MemAvailable:")) // 1024
+
+
+def x86_level(env):
+    """The x86-64 level to build the game for: "v2" when this CPU is below x86-64-v3 (AVX2, FMA, BMI, ...), as
+    runtime/src/x86_level.h finds it, built and run with the build's compiler: the player's own check. Anything else,
+    that failing included, is "v3", the default: another level compiles everything again."""
+    if MAC:
+        return "v3"
+    d = None
+    try:
+        d = tempfile.mkdtemp()
+        src, exe = os.path.join(d, "level.cpp"), os.path.join(d, "level.exe")
+        with open(src, "w") as f:
+            f.write('#include "x86_level.h"\nint main() { return 40 + nx::x86::host(); }\n')
+        inc = os.path.join(ROOT, "runtime", "src")
+        if WIN:  # looked up in env's PATH, not this process's
+            cmd = [shutil.which("clang-cl", path=env["PATH"]) or "clang-cl", "/nologo", "/EHsc", "/std:c++20", f"/I{inc}",
+                   src, f"/Fo{os.path.join(d, 'level.obj')}", f"/Fe{exe}"]
+        else:
+            cmd = ["clang++", "-std=c++20", "-I" + inc, src, "-o", exe]
+        subprocess.run(cmd, check=True, capture_output=True, env=env, timeout=120)
+        rc = subprocess.run([exe], capture_output=True, timeout=60).returncode
+        if not 40 <= rc <= 44:
+            raise OSError(f"the check ended with code {rc}")
+        return "v2" if rc in (41, 42) else "v3"
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"WARNING: this CPU's level could not be checked ({e}): the game is built for CPUs with AVX2. If this "
+              "one has no AVX2, stop now: the game would not start on it", flush=True)
+        return "v3"
+    finally:
+        if d:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def msvc_env():
@@ -636,7 +669,7 @@ def main():
         say(f"done: the game is ready for tools/android_install.sh (the desktop build was skipped: --no-build)")
         return
     say(f"build (-j{jobs}; the first build compiles ~5 CPU-hours of code, about {300 // jobs + 10} minutes here)")
-    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}"]
+    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}", f"-DNX_X86_LEVEL={x86_level(env)}"]
     if WIN:
         extra.append(f"-DCMAKE_PREFIX_PATH={os.path.join(T, f'SDL3-{SDL3}')};{MOVIE_LIBS}")
     elif MAC:

@@ -46,6 +46,7 @@ struct Options {
     std::string shader_tool;   // spirv_harness, NativeAOT (tools/build_shader_tool.py)
     std::string cache;         // zig's caches; "": <out>/.import/zig-cache, removed as each library is built
     unsigned jobs = 0;         // compile jobs; 0: the cores, as many as the memory holds
+    int x86_level = 0;         // x86-64 platforms: their library's level, 2 or 3; 0: this CPU's (gl::default_x86_level)
     // Tests (or NX_PREPARE_SKIP_RECOMP=1): no recompile; the Compile stage builds <out>/gen as it is when there is one
     // (a stand-in, tools/make_fake_gen.py), else nothing (the folder then has no library). Synthetic modules are no
     // real program.

@@ -820,7 +820,7 @@ private:
     bool chosen_libraries_built() const {
         if (targets_.empty()) return false;
         for (const auto& t : targets_)
-            if (!gl::library_current(str(out_), t, build_id_)) return false;
+            if (!gl::library_current(str(out_), t, build_id_, o_.x86_level)) return false;
         return true;
     }
 
@@ -838,7 +838,7 @@ private:
                 std::lock_guard<std::mutex> l(job().m);
                 job().st.platform = int(k + 1), job().st.platforms = int(n);
             }
-            if (!all && gl::library_current(str(out_), targets_[k], build_id_)) {  // from an earlier preparation
+            if (!all && gl::library_current(str(out_), targets_[k], build_id_, o_.x86_level)) {  // from an earlier preparation
                 log(targets_[k] + ": its library is already built from this game's main, kept");
                 continue;
             }
@@ -847,6 +847,7 @@ private:
             g.gen = str(gen_), g.out = str(out_), g.work = str(out_ / ".import" / ("build-" + targets_[k]));
             g.target = targets_[k];
             g.build_id = build_id_;
+            g.x86_level = o_.x86_level;
             g.jobs = o_.jobs;
             g.cancel = &cancel_;
             g.log = [](const std::string& s) { log(s); };
@@ -908,7 +909,7 @@ private:
                                                             " romfs files" + (in_place_ ? " (in place)" : " (romfs.pak)") + "\n");
         std::string libs;
         for (const auto& t : targets_)
-            if (gl::library_current(str(out_), t, build_id_)) libs += (libs.empty() ? "" : ", ") + t;
+            if (gl::library_current(str(out_), t, build_id_, o_.x86_level)) libs += (libs.empty() ? "" : ", ") + t;
         log("done: " + str(out_) + " (" + (version_.empty() ? build_id_ : version_) + "; " +
             (libs.empty() ? std::string("no library") : "the game's code for " + libs) + ")");
         progress(1);
