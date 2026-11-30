@@ -39,15 +39,15 @@ tar -xzf "$WORK/libvpx.tar.gz" -C "$WORK"
 echo "== building libvpx $VERSION (decoders only)"
 LOG=$PWD/private/third_party/libvpx-android.log
 mkdir "$WORK/build"
-(
-  cd "$WORK/build"
+(  # (chained: bash ignores set -e in a command that || follows)
   # Which NEON code runs (dot product, i8mm) is chosen on the phone (runtime CPU detection, on by default).
   export CC=$TC/aarch64-linux-android29-clang CXX=$TC/aarch64-linux-android29-clang++
   export LD=$CXX AS=$CC AR=$TC/llvm-ar NM=$TC/llvm-nm STRIP=$TC/llvm-strip
+  cd "$WORK/build" &&
   "../libvpx-$VERSION/configure" --target=arm64-android-gcc --prefix="$WORK/out" --enable-pic \
     --enable-static --disable-shared --disable-vp8-encoder --disable-vp9-encoder --disable-examples --disable-tools \
-    --disable-docs --disable-unit-tests --disable-webm-io --disable-libyuv
-  make -j"$(getconf _NPROCESSORS_ONLN)"
+    --disable-docs --disable-unit-tests --disable-webm-io --disable-libyuv &&
+  make -j"$(getconf _NPROCESSORS_ONLN)" &&
   make install
 ) > "$LOG" 2>&1 || { tail -20 "$LOG"; echo "libvpx did not build (log: $LOG)"; exit 1; }
 [ -f "$WORK/out/lib/libvpx.a" ] || { echo "libvpx did not build: no libvpx.a (log: $LOG)"; exit 1; }
