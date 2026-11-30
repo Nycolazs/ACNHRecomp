@@ -1,21 +1,22 @@
-// The frame pacing's decisions: whether vsync holds the game to its frame rate (nvn_vsync_check.h), what
-// goes into the log about slow presents (nvn_slow_presents.h), and the display's vblanks (vblank_rate.h). Standalone:
+// The frame pacing's decisions: the cap over the frame rate vsync gives (nvn_frame_cap.h), what goes into the log
+// about slow presents (nvn_slow_presents.h), and the display's vblanks (vblank_rate.h). Standalone:
 //   c++ -std=c++20 -Iruntime/src -Iruntime/src/nvn tests/pacing_test.cpp
 // or through CMake (-DNX_TESTS=ON, ctest). Exit code 0: every case passed.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
 #include <utility>
 
+#include "nvn_frame_cap.h"
 #include "nvn_slow_presents.h"
-#include "nvn_vsync_check.h"
 #include "vblank_rate.h"
 
 using nx::VblankMeasure;
 using nx::VblankTicks;
 using nx::vblanks_per_tick;
+using nx::nvn::FrameCap;
 using nx::nvn::SlowPresents;
-using nx::nvn::VsyncCheck;
 
 namespace {
 
@@ -27,29 +28,100 @@ void expect(bool ok, const char* what, int line) {
 }
 #define EXPECT(x) expect((x), #x, __LINE__)
 
-// `frames` frames of `took` ns each; the last result other than kSame.
-VsyncCheck::Result run(VsyncCheck& c, int frames, uint64_t took, uint64_t asked, int hz) {
-    VsyncCheck::Result r = VsyncCheck::kSame;
-    for (int k = 0; k < frames; k++) {
-        if (VsyncCheck::Result x = c.frame(took, asked, hz); x != VsyncCheck::kSame) r = x;
+// A game whose frames go through a queue of 6 that the display takes one from every `period` ticks (0: at once).
+struct Game {
+    FrameCap cap;
+    bool capped;
+    double period = 1, interval = 1;  // in ticks, what the display does and what the game asks for
+    uint64_t now = 1'000'000'000, shown = 0;
+    uint64_t taken[6] = {}, last_taken = 0;
+    int n = 0, switches = 0;
+    bool held = false;
+
+    explicit Game(bool capped = true) : capped(capped) {}
+
+    void frame(uint64_t work) {
+        now += work;
+        now = std::max(now, taken[n % 6]);  // until the queue has room
+        last_taken = std::max(now, last_taken + uint64_t(period * kTick));
+        taken[n++ % 6] = last_taken;
+        if (!capped) return;
+        const bool timer = cap.timer();
+        const uint64_t at = cap.frame(now, uint64_t(interval * kTick), shown);
+        held |= at != now;
+        now = std::max(now, at);
+        switches += cap.timer() != timer;
     }
-    return r;
+    double run(double seconds, uint64_t work = 4 * kMs) {  // the speed, 1: the frame rate asked for
+        const uint64_t start = now;
+        int frames = 0;
+        for (; double(now - start) < seconds * 1e9; frames++) frame(work);
+        return frames * interval * kTick / double(now - start);
+    }
+};
+
+// Where vsync works, up to 3% off, the cap changes nothing: each frame comes at the same time as without it.
+void cap_does_nothing() {
+    for (double interval : {1.0, 2.0})
+        for (double off : {0.97, 0.99, 1.0, 1.01, 1.03}) {
+            Game with, without(false);
+            for (Game* g : {&with, &without}) {
+                g->interval = interval, g->period = interval * off;
+                std::mt19937 rng(5);
+                for (int k = 0; k < 100000; k++) {
+                    uint64_t work = rng() % (uint64_t(interval) * 14 * kMs);
+                    if (k % 50 == 0) work = rng() % (200 * kMs);       // a hitch, the queue empties and fills again
+                    if (k % 5000 == 0) work = rng() % (8000 * kMs);    // a stall
+                    if (k % 20000 < 3000) work += uint64_t(interval) * 10 * kMs;  // a heavy area, then a light one
+                    if (k % 1000 == 0) g->shown++;
+                    g->frame(work);
+                }
+            }
+            EXPECT(!with.held && with.now == without.now && with.switches == 0);
+        }
 }
 
-void too_fast() {
-    VsyncCheck c;
-    EXPECT(run(c, 1000, kTick, kTick, 60) == VsyncCheck::kSame && c.trusted(60));
-    for (int k = 0; k < 20; k++) {  // a hitch, then a few queued frames at once
-        EXPECT(run(c, 1, 300 * kMs, kTick, 60) == VsyncCheck::kSame);
-        EXPECT(run(c, 3, kMs, kTick, 60) == VsyncCheck::kSame);
-        EXPECT(run(c, 100, kTick, kTick, 60) == VsyncCheck::kSame);
+void cap_holds() {
+    // FIFO not held to anything, 144 Hz reported as 60, 75 as 60, 144 as 120, 7% too fast.
+    for (double interval : {1.0, 2.0})
+        for (double faster : {0.0, 2.4, 1.25, 1.2, 1.07}) {
+            Game g;
+            g.interval = interval, g.period = faster ? interval / faster : 0;
+            EXPECT(g.run(2) < 1.3);   // the reserve: 12 frames
+            EXPECT(g.run(30) < 1.06);
+            EXPECT(g.cap.timer());
+            EXPECT(g.run(20) < 1.001);
+            EXPECT(g.run(4 * 3600) < 1.002 && g.switches < 30);  // the exact rate, but for a retry now and then
+            double speed = 0;
+            for (int k = 0; k < 600; k++) g.shown++, speed += g.run(1) / 600;  // the focus changes every second
+            EXPECT(speed < 1.07);
+        }
+}
+
+void cap_lets_go() {
+    for (bool event : {true, false}) {
+        Game g;
+        g.run(600);
+        EXPECT(g.switches == 0);
+        g.period = 0;  // covered for an hour, not held to the refresh meanwhile
+        g.run(3600);
+        g.period = 1.002;
+        if (event) g.shown++;
+        g.run(event ? 60 : 33 * 60);
+        EXPECT(!g.cap.timer());  // at once when SDL says that it is seen again, else at the next retry
+        const int switches = g.switches;
+        g.held = false;
+        g.run(4 * 3600);
+        EXPECT(g.switches == switches && !g.held);
     }
-    EXPECT(run(c, 60, kMs, kTick, 60) == VsyncCheck::kSame);  // a burst, as when the window was just shown
-    EXPECT(run(c, 600, kTick, kTick, 60) == VsyncCheck::kSame && c.trusted(60));
-    EXPECT(run(c, 360, kTick, 2 * kTick, 60) == VsyncCheck::kTooFast);  // 60 fps where 30 is asked for
-    EXPECT(!c.trusted(60) && c.trusted(144) && c.trusted(120));
-    EXPECT(run(c, 600, 2 * kTick, 2 * kTick, 60) == VsyncCheck::kSame && !c.trusted(60));  // now the timer
-    EXPECT(run(c, 600, kTick, kTick, 120) == VsyncCheck::kSame && c.trusted(120));         // another display
+    Game g;  // suspended with the timer on
+    g.period = 0;
+    g.run(30);
+    EXPECT(g.cap.timer());
+    g.now += uint64_t(8 * 3600e9);
+    g.period = 1;
+    g.run(60);
+    EXPECT(!g.cap.timer());
 }
 
 // `frames` frames with repeats, like the last one of each part; how many times it logged.
@@ -58,7 +130,8 @@ struct Frames {
     int hz, repeats, logged = 0;
     void run(int frames, double took, double asked, double shortest) {
         for (int k = 0; k < frames; k++)
-            logged += slow.frame(uint64_t(took * kTick), uint64_t(asked * kTick), uint64_t(shortest * kTick), hz, repeats);
+            logged += slow.frame(uint64_t(took * kTick), uint64_t(asked * kTick), uint64_t(shortest * kTick), hz,
+                                 repeats);
     }
 };
 
@@ -74,7 +147,10 @@ void slow_presents() {
         }
         f.run(150, 2 * interval, interval, 2 * refresh);  // a heavy area whose repeats wait for the GPU, a light one
         f.run(1000, interval, interval, refresh);
-        for (int k = 0; k < 20; k++) f.run(100, 2 * interval, interval, 2 * refresh), f.run(20, interval, interval, refresh);
+        for (int k = 0; k < 20; k++) {
+            f.run(100, 2 * interval, interval, 2 * refresh);
+            f.run(20, interval, interval, refresh);
+        }
         EXPECT(f.logged == 0);
         for (int k = 0; k < 20; k++) {  // slow all the time, but with a stall in each 100 frames: says nothing
             f.run(100, 4 * interval, interval, 4 * refresh);
@@ -87,7 +163,8 @@ void slow_presents() {
         f.run(239, 4 * interval, interval, 1);
         EXPECT(f.logged == 0);
         f.run(5000, 4 * interval, interval, 1);
-        EXPECT(f.logged == 1 && std::fabs(f.slow.speed() - 0.25) < 0.01 && std::fabs(f.slow.present_ms() - 16.67) < 0.01);
+        EXPECT(f.logged == 1 && std::fabs(f.slow.speed() - 0.25) < 0.01);
+        EXPECT(std::fabs(f.slow.present_ms() - 16.67) < 0.01);
         f.run(500, interval, interval, 0.25);
         f.run(5000, 4 * interval, interval, 1);
         EXPECT(f.logged == 1);  // once
@@ -205,7 +282,9 @@ void vblanks_measured_again() {
 }  // namespace
 
 int main() {
-    too_fast();
+    cap_does_nothing();
+    cap_holds();
+    cap_lets_go();
     slow_presents();
     vblanks_as_before();
     vblanks_measured_again();

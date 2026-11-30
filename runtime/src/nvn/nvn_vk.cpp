@@ -23,11 +23,11 @@
 #include <tuple>
 #include <vector>
 
+#include "nvn_frame_cap.h"
 #include "nvn_shaders.h"
 #include "nvn_slow_presents.h"
 #include "nvn_ultrawide.h"
 #include "nvn_vk.h"
-#include "nvn_vsync_check.h"
 #include "ui/ui.h"
 #include "platform.h"
 
@@ -1493,26 +1493,27 @@ bool refresh_is_multiple_of_60() {
     return k >= 1 && std::fabs(r - double(k)) <= 0.03 * double(k);
 }
 
-// Minimized, nothing is presented and nothing waits for a refresh: the timer.
-bool vsync_pacing_possible() {
+bool present_vsync_paced() {
     static const bool off = std::getenv("NX_VSYNC_PACING") && std::getenv("NX_VSYNC_PACING")[0] == '0';
-    return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() && !plat::window_minimized() &&
-           refresh_is_multiple_of_60();
+    return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() && refresh_is_multiple_of_60();
 }
 
-VsyncCheck g_vsync_check;
-
-bool present_vsync_paced() { return vsync_pacing_possible() && g_vsync_check.trusted(plat::display_refresh_hz()); }
-
-// FIFO is not always held to the refresh rate SDL gives for the window's display: on X11, on a display that is not the
-// primary one, a player's game lost its 30 or 60 fps cap. Not checked before the first picture: the window may still
-// be hidden until then, and a hidden one may not be held to any refresh.
-void vsync_pacing_check(uint64_t took_ns, uint64_t asked_ns) {
-    if (!g_picture || !vsync_pacing_possible()) return g_vsync_check.reset();
-    const int hz = plat::display_refresh_hz();
-    if (g_vsync_check.frame(took_ns, asked_ns, hz) == VsyncCheck::kTooFast)
-        log("nvn/vk: VSync does not hold the frame rate on this %d Hz display (%.0f%% of it): the timer paces the game",
-            hz, 100 * g_vsync_check.speed());
+// Not before the first picture: the window may still be hidden, and a hidden one's black frames may go by faster.
+uint64_t vsync_frame_cap(uint64_t now, uint64_t asked) {
+    if (!g_picture) return now;
+    static FrameCap cap;
+    const bool timer = cap.timer();
+    const uint64_t at = cap.frame(now, asked, plat::window_shown_count());
+    static int logged = 0;
+    if (cap.timer() != timer && logged < 20) {
+        logged++;
+        if (cap.timer())
+            log("nvn/vk: VSync does not hold the frame rate (%d Hz reported): the timer paces the game, VSync is tried "
+                "again in %llu s", plat::display_refresh_hz(), (unsigned long long)((cap.retry() - at) / 1'000'000'000));
+        else
+            log("nvn/vk: VSync paces the game again, to see whether it holds the frame rate");
+    }
+    return at;
 }
 
 // The log only (nvn_slow_presents.h). `start`: before the frame's repeats, `shortest` UINT64_MAX: none were presented.

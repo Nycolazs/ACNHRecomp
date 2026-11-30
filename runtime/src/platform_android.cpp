@@ -74,6 +74,7 @@ std::string g_root;
 std::atomic<ANativeWindow*> g_window{nullptr};
 std::atomic<uint64_t> g_window_gen{0};  // bumped for every new window
 std::atomic<bool> g_visible{false};
+std::atomic<uint64_t> g_shown_count{0};  // window_shown_count
 
 // This thread's JNIEnv: attached for the scope when it was not already, and detached again at its end. A thread that
 // ends while attached aborts the app (ART: "Native thread exited without calling DetachCurrentThread"), which is what
@@ -697,6 +698,7 @@ uint64_t window_generation() { return g_window_gen; }
 
 ANativeWindow* android_window() { return g_window.load(); }  // platform_android.h
 
+uint64_t window_shown_count() { return g_shown_count; }
 bool window_minimized() { return !g_visible || !g_window; }
 
 void screen_size(uint32_t& w, uint32_t& h) {
@@ -1211,6 +1213,7 @@ void on_cmd(android_app* app, int32_t cmd) {
             g_window = app->window;
             g_window_gen++;
             g_visible = true;
+            g_shown_count++;
             request_immersive();
             break;
         case APP_CMD_TERM_WINDOW:  // the window goes away once this returns
@@ -1219,6 +1222,7 @@ void on_cmd(android_app* app, int32_t cmd) {
             break;
         case APP_CMD_GAINED_FOCUS:
             g_visible = g_window != nullptr;
+            g_shown_count++;
             request_immersive();  // bars shown by a swipe hide again
             break;
         case APP_CMD_LOST_FOCUS:
@@ -1670,6 +1674,7 @@ extern "C" void android_main(android_app* app) {
             if (const int hz = read_refresh_rate(app); hz && hz != nx::plat::g_refresh_hz.load(std::memory_order_relaxed)) {
                 nx::log("display: %d Hz", hz);
                 nx::plat::g_refresh_hz.store(hz, std::memory_order_relaxed);
+                nx::plat::g_shown_count++;
             }
         }
         // Every 2 s: whether a game controller is connected (the touch controls hide while one is).

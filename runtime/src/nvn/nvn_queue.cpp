@@ -585,11 +585,12 @@ void pace_present(int interval) {
     if (off || interval <= 0) return;
     if (g_frame < fast_until) interval = 1;
     set_present_interval(interval);  // also when paced by vsync: vblank_hold (hle_vi.cpp) holds each image this long
-    static uint64_t last = 0;  // the previous frame's time
     uint64_t now = plat::monotonic_ns();
-    if (last) vsync_pacing_check(now - last, uint64_t(interval) * tick_period_ns());
-    last = now;
-    if (present_vsync_paced()) return;
+    if (present_vsync_paced()) {
+        const uint64_t at = vsync_frame_cap(now, uint64_t(interval) * tick_period_ns());
+        if (at > now) plat::sleep_ns(at - now);
+        return;
+    }
     if (next > now) plat::sleep_ns(next - now), now = plat::monotonic_ns();
     static uint64_t presents = 0, at2 = 0;  // how often the game asks for 30 fps (interval 2), per 600 presents
     at2 += interval >= 2;

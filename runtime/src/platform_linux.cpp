@@ -32,6 +32,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -96,6 +97,8 @@ void run_on_main(std::function<void()> fn) {
 
 SDL_Window* g_window = nullptr;
 std::atomic<bool> g_minimized{false};
+std::atomic<uint64_t> g_shown_count{0};  // window_shown_count
+bool g_occluded = false;
 std::atomic<uint32_t> g_pixel_w{0}, g_pixel_h{0};
 
 std::mutex g_pad_lock;
@@ -275,6 +278,7 @@ void picture_shown() {}
 uint64_t wait_vblank() { return 0; }  // no display vblank to wait on here: hle_vi.cpp keeps its timed tick
 uint64_t display_generation() { return 0; }
 uint64_t window_generation() { return 1; }
+uint64_t window_shown_count() { return g_shown_count; }
 bool window_minimized() { return g_minimized; }
 
 void window_size(uint32_t& w, uint32_t& h) {
@@ -527,6 +531,8 @@ void update_refresh_hz() {
     const SDL_DisplayID d = SDL_GetDisplayForWindow(g_window);
     if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d); m && m->refresh_rate > 20) {
         const int hz = int(m->refresh_rate + 0.5f);
+        static SDL_DisplayID last = 0;
+        if (std::exchange(last, d) != d) g_shown_count++;
         if (g_refresh_hz.exchange(hz) != hz || !g_refresh_logged) {
             const char* name = SDL_GetDisplayName(d);
             nx::log("platform: the window is on display %u (%s) at %d Hz", unsigned(d), name ? name : "?", hz);
@@ -899,6 +905,16 @@ int main(int argc, char** argv) {
             case SDL_EVENT_WINDOW_RESTORED:
             case SDL_EVENT_WINDOW_SHOWN:
                 g_minimized = false;
+                g_shown_count++;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                g_shown_count++;
+                break;
+            case SDL_EVENT_WINDOW_OCCLUDED:
+                g_occluded = true;
+                break;
+            case SDL_EVENT_WINDOW_EXPOSED:  // also each time it has to be drawn again
+                if (std::exchange(g_occluded, false)) g_shown_count++;
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 g_pixel_w = uint32_t(e.window.data1), g_pixel_h = uint32_t(e.window.data2);
