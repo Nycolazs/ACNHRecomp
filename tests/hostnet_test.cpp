@@ -20,6 +20,7 @@
 
 static std::string g_log;
 static std::mutex g_log_mu;
+static std::atomic<bool> g_local_play{false};
 
 namespace nx {
 void log(const char* fmt, ...) {
@@ -32,7 +33,7 @@ void log(const char* fmt, ...) {
     g_log += std::string(line) + "\n";
 }
 uint64_t kernel_alloc(uint64_t size, uint64_t) { return uint64_t(std::calloc(1, size)); }
-bool ldn_enabled() { return false; }
+bool ldn_enabled() { return g_local_play; }
 namespace nextendo {
 bool online_services_active() { return true; }
 bool redirect_host(const std::string&, std::string&) { return false; }
@@ -285,6 +286,62 @@ static void shutdown_test() {
     }
 }
 
+static bool port_free(uint16_t port) {  // to a socket that is not the game's, as Local Play's are
+    const sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    const sockaddr_in a = ipv4(INADDR_LOOPBACK, port);
+    const bool ok = bind(s, reinterpret_cast<const sockaddr*>(&a), sizeof a) == 0;
+    sock_close(s);
+    return ok;
+}
+
+// A kept socket's port is free again after 3 s with no other call, and at once when Local Play starts.
+static void release_test() {
+    const auto closed_port = [] {
+        const int fd = guest_socket();
+        CHECK(guest_bind(fd, 0) == 0);
+        const uint16_t port = guest_port(fd);
+        guest(hostnet_Close, fd);
+        return port;
+    };
+    hostnet_release_kept();
+    const uint16_t first = closed_port();
+    std::this_thread::sleep_for(Ms(1500));
+    const uint16_t second = closed_port();  // its 3 s are its own
+    std::this_thread::sleep_for(Ms(1000));
+    CHECK(!port_free(first) && !port_free(second));  // 2.5 s and 1 s
+    std::this_thread::sleep_for(Ms(1000));
+    CHECK(port_free(first) && !port_free(second));  // 3.5 s and 2 s
+    std::this_thread::sleep_for(Ms(1500));
+    CHECK(port_free(second));  // 3.5 s
+    const uint16_t third = closed_port();  // after the expiry went idle
+    CHECK(!port_free(third));
+    hostnet_release_kept();
+    CHECK(port_free(third));
+
+    // Local Play starts with a call still on a closed socket, and another socket is closed after that.
+    const int busy = guest_socket();
+    CHECK(guest_bind(busy, 0) == 0);
+    const uint16_t busy_port = guest_port(busy);
+    const int open = guest_socket();
+    CHECK(guest_bind(open, 0) == 0);
+    const uint16_t open_port = guest_port(open);
+    std::thread t([&] {
+        char b[8];
+        CHECK(guest(hostnet_Recv, busy, b, sizeof b, 0) == -1 && guest_errno() == kEBADF);
+    });
+    std::this_thread::sleep_for(Ms(60));
+    guest(hostnet_Close, busy);
+    g_local_play = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    hostnet_release_kept();
+    CHECK(ms_since(t0) < 400);
+    CHECK(port_free(busy_port));
+    guest(hostnet_Close, open);
+    CHECK(port_free(open_port));
+    g_local_play = false;
+    t.join();
+}
+
 // Calls, closes, binds and reports at once: for ThreadSanitizer and AddressSanitizer.
 static void stress_test() {
     const int fixed = guest_socket();
@@ -436,7 +493,7 @@ int main() {
     guest(hostnet_Close, lone);
     guest(hostnet_Close, any);
     sock_close(peer);
-    std::this_thread::sleep_for(Ms(3100));  // the sockets kept so far have expired: there is room for these
+    release_test();  // none is kept after it: there is room for the next ones
     reuse_test();
     shutdown_test();
     stress_test();

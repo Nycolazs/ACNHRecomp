@@ -35,6 +35,8 @@ void hostnet_Poll(CPU& c);
 
 bool hostnet_is_nonblocking(int guest_fd);
 uint32_t hostnet_local_ip();  // network order; 0 if unknown
+// Local Play starts (once ldn_enabled() is true): no closed socket holds a port any more, nor will until it ends.
+void hostnet_release_kept();
 void hostnet_report();        // this device's kind of address and the open UDP sockets' traffic, into the log
 
 // Native SOCKET for SSL (kBadSock if unknown).

@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <nx/guest.h>
@@ -447,13 +448,43 @@ sockaddr_in local_name(sock_t s) {  // zeros when it has none
     return me;
 }
 
+// Closes the kept sockets on time. It runs while there are any and waits with g_mu released; what it uses is never
+// destroyed, so the process may end under it. A later socket's time is never earlier, so nothing has to wake it.
+bool g_expiring = false;  // under g_mu
+
+void expire_kept() {
+    static std::condition_variable& timer = *new std::condition_variable;  // nobody notifies it
+    std::unique_lock lk(g_mu);
+    for (;;) {
+        sweep_retired();
+        auto next = Clock::time_point::max();
+        for (const Retired& r : g_retired)
+            if (r.keep) next = std::min(next, std::max(r.until, Clock::now() + std::chrono::milliseconds(kSliceMs)));
+        if (next == Clock::time_point::max()) break;
+        timer.wait_until(lk, next);
+    }
+    g_expiring = false;
+}
+
+bool start_expiring() {  // g_mu held; false: nothing would close them
+    if (g_expiring) return true;
+    try {
+        std::thread(expire_kept).detach();
+    } catch (const std::system_error&) {
+        return false;
+    }
+    return g_expiring = true;
+}
+
 void retire(const std::shared_ptr<Host>& h, const sockaddr_in& me) {  // g_mu held
     sockaddr_in peer{};
     socklen_t l = sizeof peer;
     const uint16_t port = ntohs(me.sin_port);
     const bool connected = getpeername(h->s, reinterpret_cast<sockaddr*>(&peer), &l) == 0;  // a real teardown
-    const bool keep = port && !connected && !h->no_keep &&
-                      std::ranges::count_if(g_retired, [](const Retired& r) { return r.keep; }) < kMaxKept;
+    // Not in a Local Play session, whose sockets may need the port: hostnet_release_kept takes g_mu after it began.
+    const bool keep = port && !connected && !h->no_keep && !ldn_enabled() &&
+                      std::ranges::count_if(g_retired, [](const Retired& r) { return r.keep; }) < kMaxKept &&
+                      start_expiring();
     for (Retired& r : g_retired)
         if (keep && r.port == port) r.keep = false;  // the last one closed is the one to keep
     g_retired.push_back({h, port, keep, Clock::now() + kKeepFor});
@@ -565,6 +596,13 @@ void report_udp(UdpStats& u, const sockaddr_in& me, const char* when) {
 }
 
 }  // namespace
+
+void hostnet_release_kept() {
+    std::unique_lock lk(g_mu);
+    for (Retired& r : g_retired) r.keep = false;
+    sweep_retired();
+    g_idle.wait_for(lk, std::chrono::milliseconds(500), [] { return g_retired.empty(); });  // calls ending: a slice
+}
 
 void hostnet_report() {
     log("online: this device's address: %s", masked_address(ntohl(hostnet_local_ip())).c_str());
