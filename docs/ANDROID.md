@@ -1,6 +1,6 @@
 # Android
 
-ACNHRecomp runs on Android phones with a Snapdragon (Adreno 6xx or newer), through Turnip (Mesa's Vulkan driver
+Project Dodo runs on Android phones with a Snapdragon (Adreno 6xx or newer), through Turnip (Mesa's Vulkan driver
 for Adreno, carried inside the app). It was brought up and tuned on a Galaxy S20 FE (Snapdragon 865, Adreno 650):
 on the island the game holds a steady 30 frames a second at 900 rendered rows, upscaled with AMD FSR 1 to the
 2400x1080 screen (the full 20:9 screen, under the camera cutout), with the battery under ~41 °C after 20 minutes.
@@ -21,7 +21,7 @@ XCI are ever used.
    way, as `aoc/1/` beside them or picked on the phone.
 2. Copy that folder to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
 3. Install `ACNHRecomp-<version>-android.apk` from the
-   [releases](https://github.com/Nycolazs/ACNHRecomp/releases), open **ACNH Recomp**, choose *Choose the game folder*
+   [releases](https://github.com/Nycolazs/ACNHRecomp/releases), open **Project Dodo**, choose *Choose the game folder*
    and pick that folder (the app asks once for access to all files).
 4. The app sees the extracted files and opens *Prepare the game*: their check (version 3.0.3, the RomFS whole, what
    is wrong said there), the game folder it writes (`ACNH Recomp Game` beside the extracted one, another one chosen,
@@ -35,7 +35,7 @@ XCI are ever used.
    into the game. The extracted ExeFS and RomFS are not needed any more (except the `romfs` the game folder itself
    holds, when it is the extracted folder).
 
-**A computer does it much faster**: ACNHRecomp's launcher, or `acnh_prepare GAME --out DIR --platforms
+**A computer does it much faster**: Project Dodo's launcher, or `acnh_prepare GAME --out DIR --platforms
 android-arm64` (prepare/README.md), prepares a folder for Android; copy it to the phone and choose it in step 3.
 Folders ACNHRecomp-Importer prepared for Android (`game/android-arm64/`) are taken as they are.
 
@@ -87,7 +87,7 @@ script stops and says so when it is missing (or put a `spirv_harness` built else
 
 ### Opening the app
 
-The first time, **ACNH Recomp** shows its home screen:
+The first time, **Project Dodo** shows its home screen:
 
 - *Use the game found*: the folder `android_install.sh` copied into the app's own folder.
 - *Choose the game folder*: any other folder with the prepared game (e.g. one copied by USB to `ACNH` on the memory
@@ -118,7 +118,7 @@ Saves are written to `user/device_save` on the phone; copy it back the same way 
 
 ## Playing
 
-Open **ACNH Recomp** on the phone. The first start takes a minute or two: shaders are prepared once, then kept.
+Open **Project Dodo** on the phone. The first start takes a minute or two: shaders are prepared once, then kept.
 
 - **Touch controls**: the left half of the screen is the stick; A, B, X, Y at the bottom right; L/ZL, R/ZR in the
   top corners; - and + at the top centre with the settings gear between them; a small d-pad bottom left. Slid past

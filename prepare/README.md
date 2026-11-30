@@ -1,6 +1,6 @@
 # prepare/
 
-The game folder's preparation, inside ACNHRecomp: from the player's extracted ExeFS and RomFS, ACNHRecomp recompiles
+The game folder's preparation, inside Project Dodo: from the player's extracted ExeFS and RomFS, Project Dodo recompiles
 the modules, converts the shaders, compiles the game's library with a bundled zig and writes the game folder, with no
 ACNHRecomp-Importer and never keys, NSP or XCI (nothing here decrypts; a package lying beside the extracted files is
 said and left alone).

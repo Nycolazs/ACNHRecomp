@@ -1,6 +1,6 @@
 # Nextendo Online
 
-ACNHRecomp can use [Nextendo Network](https://nextendo.network) for Animal Crossing’s online features. Nintendo’s servers are never contacted. The recompiled game still speaks NEX, Pia and its own HTTPS services itself; the runtime supplies what a Switch on Nextendo would: sockets, DNS redirects, TLS, the account token and friends.
+Project Dodo can use [Nextendo Network](https://nextendo.network) for Animal Crossing’s online features. Nintendo’s servers are never contacted. The recompiled game still speaks NEX, Pia and its own HTTPS services itself; the runtime supplies what a Switch on Nextendo would: sockets, DNS redirects, TLS, the account token and friends.
 
 ## What works, and how
 
@@ -36,7 +36,7 @@ Local Play peer visits ([LOCAL_PLAY.md](LOCAL_PLAY.md)) are separate and work in
 
 ## Setup
 
-1. ACNHRecomp ships with a registered public OAuth (PKCE) application (`nxc_t63scKVq2hF1`). To use your own, register one at [nextendo.network/developers](https://nextendo.network/developers) (public, redirect `http://127.0.0.1/callback`) and set:
+1. Project Dodo ships with a registered public OAuth (PKCE) application (`nxc_t63scKVq2hF1`). To use your own, register one at [nextendo.network/developers](https://nextendo.network/developers) (public, redirect `http://127.0.0.1/callback`) and set:
 
 ```ini
 [online]
@@ -46,7 +46,7 @@ nextendo.client_id = nxc_your_client_id
 
    Or set `NEXTENDO_CLIENT_ID` in the environment.
 
-2. In the launcher or the in-game Online settings, choose **Nextendo Online** and **Sign in**. A browser opens on nextendo.network; approve the permissions (`identity friends presence game.matchmaking`). The password never reaches ACNHRecomp.
+2. In the launcher or the in-game Online settings, choose **Nextendo Online** and **Sign in**. A browser opens on nextendo.network; approve the permissions (`identity friends presence game.matchmaking`). The password never reaches Project Dodo.
 3. Launch **3.0.3** and play online as on a Switch linked to Nextendo.
 
 Tokens are stored in `<data root>/nextendo_account.json`. Do not share that file. The pid and the baasUserID are never shown in the UI or logs.

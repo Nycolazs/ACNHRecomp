@@ -1,6 +1,6 @@
 # UI design: the island notice board
 
-Every menu ACNHRecomp draws follows one design: the launcher's main menu and setup pages, the in-game settings screen
+Every menu Project Dodo draws follows one design: the launcher's main menu and setup pages, the in-game settings screen
 (F1), their popups and overlays. A new menu, page, popup or control uses the parts below as they are, with the values
 given here, so it looks and behaves like the screens already there. When something new is truly needed, it is built
 from these parts and added to this document.
@@ -63,9 +63,9 @@ Discord `rgb(110, 122, 240)`, about `rgb(176, 140, 100)`; the others use the tok
 | Text, buttons, fields | Nunito Bold (700) | 20 |
 | Descriptions, hints, chips | Nunito Bold (700) | 20 × 0.82 to 0.87 |
 
-Both fonts are compiled in (`assets/fonts/`, SIL OFL). The system's fonts are merged under them for Cyrillic and CJK;
-a player's own `fonts/ui.ttf` replaces the text font in the game. Text is left-aligned in rows and centred in buttons,
-chips and the hero panel. Every string is an i18n key (`runtime/src/ui/i18n*.inc`), never literal text, except
+Both fonts are compiled in (`assets/fonts/`, SIL OFL). Nunito draws what Fredoka lacks (Cyrillic), and the system's
+fonts are merged under both for what is left and for CJK; a player's own `fonts/ui.ttf` replaces the text font in the
+game. Text is left-aligned in rows and centred in buttons, chips and the hero panel. Every string is an i18n key (`runtime/src/ui/i18n*.inc`), never literal text, except
 proper names.
 
 ## Icons
@@ -99,8 +99,8 @@ still and scrolls its content in an inner area that ends inside the stitch (a ch
 **Divider.** A row of dashes 7 px long, 7 px apart, 2.5 px tall, `kThemeSandDeep` (`theme_dashes`): under the header,
 between the rows of a list or a settings page, under a section heading. Never a solid line.
 
-**Header.** About 56 to 64 px: the leaf (42 to 46 px, turned −0.5 rad) at the left, the title in Fredoka bark beside
-it, a soft-bark tagline under the title when it fits; actions (language, Back to the game, a notice) at the right; a
+**Header.** About 56 to 64 px: the Project Dodo emblem (`theme_logo`, 42 to 48 px) at the left, the title in
+Fredoka bark beside it, a soft-bark tagline under the title when it fits; actions (language, Back to the game, a notice) at the right; a
 divider under it.
 
 ## Controls
@@ -226,6 +226,7 @@ While anything eases, the screen keeps drawing at full rate (the launcher's `pag
 | `theme_apply_style` | ImGui's colours and roundings for this design |
 | `theme_build_fonts`, `theme_set_embedded_fonts`, `theme_set_embedded_icons` | The fonts and the icon font |
 | `kTheme*`, `theme_shade`, `theme_mix`, `theme_ink_on` | Colours |
+| `theme_logo`, `theme_emblem` | The Project Dodo emblem (`theme_emblem`: the leaf when the atlas has none) |
 | `theme_leaf`, `theme_stitch`, `theme_dashes`, `theme_lip` | Drawing the surfaces |
 | `theme_button`, `theme_hover`, `theme_nav_focused` | Buttons and states |
 | `theme_icon` | Icons |

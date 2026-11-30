@@ -1,6 +1,6 @@
 # Game versions
 
-ACNHRecomp builds **any version** of Animal Crossing: New Horizons: the base game alone (1.0.0) or the base game with
+Project Dodo builds **any version** of Animal Crossing: New Horizons: the base game alone (1.0.0) or the base game with
 any update, from a game folder holding that version (README, "Your game folder"). The recompiler and the runtime do
 not depend on the version; only a few fixes that patch the game at fixed addresses do.
 

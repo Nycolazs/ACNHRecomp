@@ -1,6 +1,11 @@
 <div align="center">
 
-![Project Logo](./artwork/projectLogo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./artwork/fullProjectLogo.png">
+  <img src="./artwork/iconRounded.png" alt="The Project Dodo logo" height="200">
+</picture>
+
+# Project Dodo — New Horizons Recomp
 
 **A native PC port of Animal Crossing: New Horizons, made by static recompilation.**
 
@@ -21,9 +26,9 @@
   </a>
 </p>
 
-ACNHRecomp turns the Switch code of *Animal Crossing: New Horizons* (title ID `01006F8002326000`; version 3.0.3
-recommended, which Nextendo Online needs; 3.0.2, 2.0.7 and 1.0.0 supported) into native code for your computer. It is not an emulator: the game's AArch64 machine code is
-translated ahead of time into C++ and compiled for the host, the system services the game calls are reimplemented
+**Project Dodo** (formerly ACNHRecomp) turns the Switch code of *Animal Crossing: New Horizons* (title ID
+`01006F8002326000`; version 3.0.3 recommended, which Nextendo Online needs; 3.0.2, 2.0.7 and 1.0.0 supported) into
+native code for your computer. It is not an emulator: the game's AArch64 machine code is translated ahead of time into C++ and compiled for the host, the system services the game calls are reimplemented
 natively, and the game's NVN graphics calls are translated to **Vulkan**. It is built on the framework of
 [SuperMarioWonderRecomp](https://github.com/BelmanteGu/SuperMarioWonderRecomp).
 
@@ -54,7 +59,7 @@ Whether you're playing, helping test builds across different hardware, or follow
 
 ## Support the project
 
-ACNHRecomp and ACNHRecomp-Importer are free and open source, and they will stay that way. They are made in our free
+Project Dodo and ACNHRecomp-Importer are free and open source, and they will stay that way. They are made in our free
 time, and every release, fix and answer on Discord takes many hours. If you enjoy the project and want to help it
 keep going, you can support it:
 
@@ -107,7 +112,7 @@ starring the repository help just as much. Thank you! 💚
   choices take a click; a click while a message waits advances it), and the PC keyboard types names and messages
   wherever the game's text entry is open.
 - **Save management:** import from Switch backups (JKSV, Checkpoint), from emulators (yuzu and its forks,
-  Ryujinx/Ryubing) or from another ACNHRecomp; export in a format JKSV and Checkpoint can restore on a console;
+  Ryujinx/Ryubing) or from another Project Dodo; export in a format JKSV and Checkpoint can restore on a console;
   automatic backups.
 - **Mod management (launcher):** import RomFS LayeredFS mod folders or zips and NookKit JSON patch mods, toggle them
   on or off, reorder priority, rename, open a mod's folder, or delete it (ExeFS / Skyline plugins are not loaded).
@@ -161,7 +166,7 @@ GPU; see [docs/STATUS.md](docs/STATUS.md) for the full, regularly updated log.
 
 ## Disclaimer
 
-ACNHRecomp is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Nintendo.
+Project Dodo is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Nintendo.
 *Animal Crossing* is a trademark of Nintendo. The project does not provide, and will not help you obtain, game
 files, keys or firmware, and contains no tool to decrypt or unpack them. It only works with a copy of the game you
 prepared yourself from hardware and software you own.
@@ -177,7 +182,7 @@ via Claude Code), directed and tested by a person. Its base, SuperMarioWonderRec
 
 ### Your game folder
 
-A game folder **prepared by ACNHRecomp** from your own copy of the game, with update 3.0.3.
+A game folder **prepared by Project Dodo** from your own copy of the game, with update 3.0.3.
 
 > **You prepare it in the launcher.** Extract the ExeFS and the RomFS of your own copy with your emulator's Extract
 > feature (update 3.0.3 installed first): in Ryujinx, right-click the game > *Extract Data* > *ExeFS*, and again >
@@ -185,7 +190,7 @@ A game folder **prepared by ACNHRecomp** from your own copy of the game, with up
 > Then open the launcher, choose **Prepare the game from your extracted files**, pick what you extracted (one folder
 > holding `exefs/` and `romfs/`, or the two folders), and it writes the game folder: it recompiles the game's code,
 > converts the shaders and compiles the game for this computer (and, if you tick them, for other platforms, the
-> Android app included). It takes a while, once. ACNHRecomp never reads NSP, XCI or NCA files and never uses keys,
+> Android app included). It takes a while, once. Project Dodo never reads NSP, XCI or NCA files and never uses keys,
 > and it provides no game files: it only reads what you extracted from your own copy. `acnh_prepare` (beside the
 > launcher in a release) does the same from the command line ([prepare/README.md](prepare/README.md)).
 >
@@ -198,7 +203,7 @@ The folder's layout:
 | `exefs/` | `main`, `sdk`, `subsdk0` (the game's executables, NSO) and `main.npdm` | Yes |
 | `romfs.pak` or `romfs/` | The game's files, with the update applied (about 10.5 GB): packed into `romfs.pak`, or left where they are (`romfs/`, `extract/romfs/`) when prepared in place | Yes |
 | `aoc/<index>/` | Add-on content (DLC), one folder per add-on | Optional |
-| `game.ini`, `.import/` | What was prepared (title, update version, main's build id) and the record of a finished preparation: how the launcher and the setup recognise a prepared folder (ACNHRecomp's or ACNHRecomp-Importer's) | Yes |
+| `game.ini`, `.import/` | What was prepared (title, update version, main's build id) and the record of a finished preparation: how the launcher and the setup recognise a prepared folder (Project Dodo's or ACNHRecomp-Importer's) | Yes |
 | `game/<platform>/`, `analysis/`, `spirv.pak` | The game's code compiled for each platform chosen, the executables as the loader maps them, the converted shaders | Yes (a release's player) |
 | `gen/` | The game's code recompiled to C++ (ACNHRecomp-Importer's folders; the launcher removes it once compiled). When it was made by the same recompiler as this repository's `recomp/`, the setup uses it instead of recompiling | Optional |
 
@@ -249,8 +254,9 @@ game, and none needs a compiler. You need two things:
 
 1. **The ExeFS and RomFS of your own copy** (update 3.0.3), extracted with your emulator's Extract feature
    ([how](#your-game-folder)). The launcher prepares the game folder from them, once (a folder prepared before, by
-   ACNHRecomp or ACNHRecomp-Importer, works as it is).
-2. **The package for your system** from the [latest release](https://github.com/Nycolazs/ACNHRecomp/releases/latest):
+   Project Dodo or ACNHRecomp-Importer, works as it is).
+2. **The package for your system** from the [latest release](https://github.com/Nycolazs/ACNHRecomp/releases/latest)
+   (the files keep the project's former name, so older launchers find them to update):
 
 | File | System |
 |---|---|
@@ -267,8 +273,8 @@ game, and none needs a compiler. You need two things:
 2. Double-click **`ACNHRecomp Launcher.exe`** (or `Start ACNHRecomp.bat`). If SmartScreen warns about an unknown
    app: *More info* > *Run anyway*.
 3. **Prepare the game from your extracted files** (or choose a game folder prepared before). The game starts.
-4. On the launcher's home page, **Add to desktop** puts a shortcut with the ACNHRecomp icon on the desktop and in the
-   Start menu (search for "ACNHRecomp"). Keep the unzipped folder where it is: the shortcut points into it.
+4. On the launcher's home page, **Add to desktop** puts a shortcut named Project Dodo on the desktop and in the
+   Start menu (search for "Project Dodo"). Keep the unzipped folder where it is: the shortcut points into it.
 
 #### macOS
 
@@ -278,8 +284,9 @@ game, and none needs a compiler. You need two things:
    `ACNHRecomp.app` > *Open* > *Open*, or *System Settings* > *Privacy & Security* > *Open Anyway*.
 3. **Prepare the game from your extracted files** (or choose a game folder prepared before). The game starts.
 4. On the launcher's home page, **Install in Applications** copies `ACNHRecomp.app` into Applications (or
-   `~/Applications` without administrator rights) and puts it on the desktop. From then on open it from Launchpad,
-   Spotlight or the Dock like any app; the downloaded folder can be deleted.
+   `~/Applications` without administrator rights) and puts it on the desktop (as Project Dodo). From then
+   on open it from Launchpad, Spotlight or the Dock like any app (its file name is still `ACNHRecomp.app`); the
+   downloaded folder can be deleted.
 
 #### Linux
 
@@ -287,7 +294,7 @@ game, and none needs a compiler. You need two things:
 2. Run **`./Start ACNHRecomp.sh`** in the `ACNHRecomp` folder (or double-click it in your file manager). You need a
    Vulkan driver: `sudo apt install mesa-vulkan-drivers` (or your distribution's, or NVIDIA's).
 3. **Prepare the game from your extracted files** (or choose a game folder prepared before). The game starts.
-4. On the launcher's home page, **Add to desktop** adds ACNHRecomp, with its icon, to the applications menu and to
+4. On the launcher's home page, **Add to desktop** adds Project Dodo, with its icon, to the applications menu and to
    the desktop (`~/.local/share/applications/io.github.acnhrecomp.desktop`). Keep the extracted folder where it is.
 
 #### The first start, updates and versions
@@ -304,14 +311,14 @@ game, and none needs a compiler. You need two things:
   update, download the new package and replace the old folder (or app): your game folder, saves and settings are
   not in it, so nothing is lost.
 - **The version in use** is at the bottom of the launcher's *Settings*, and in the game's settings (F1) > *About*.
-- **The icon:** the launcher, the game's window, the taskbar / Dock and the shortcuts all show the ACNHRecomp icon.
+- **The icon:** the launcher, the game's window, the taskbar / Dock and the shortcuts all show the Project Dodo icon.
 
 The launcher prepares the game folder from what you extracted (or takes one prepared before) and starts the game;
 the player beside it (`acnh`) loads the game's code from that folder (`game/<platform>/`, see
 [Building from source](#building-from-source)). The preparation's tools come in the package: `tools/zig/` (the zig
 compiler, trimmed, that builds the game's code) and `tools/shaders/` (the shader converter), beside the launcher
 (inside `ACNHRecomp.app/Contents/Resources/` on macOS), with `acnh_prepare`, its command line. A new version of
-ACNHRecomp whose runtime changed asks to **Prepare again** on the home page: only the game's code is built again.
+Project Dodo whose runtime changed asks to **Prepare again** on the home page: only the game's code is built again.
 Each package carries what it needs (SDL3, and on macOS the Vulkan loader and MoltenVK); a GPU with a Vulkan 1.3
 driver is the one requirement. The packages are made by the repository's **Build** workflow (`.github/workflows/build.yml`,
 `tools/package_release_*.sh`; the icons are in `assets/`).
@@ -561,7 +568,7 @@ From the **Saves** page you can import a save from:
 | **JKSV** or **Checkpoint** backups | A folder or `.zip`, including straight from a mounted SD card (the newest backup is detected) |
 | **yuzu** and forks: **suyu**, **sudachi**, **citron**, **eden**, **torzu** | Detected automatically, including Flatpak installs |
 | **Ryujinx** / **Ryubing** | Detected automatically, including Flatpak installs |
-| Another **ACNHRecomp** folder | |
+| Another **Project Dodo** folder | |
 
 - **Before every import or restore, the current save is backed up** to `user/backups/<island> <id>/`, a folder per
   island (two islands with the same name share one). Per island, the 10 newest backups are kept, and "Back up now"
@@ -606,7 +613,7 @@ rename it.
 replacing whole files. The launcher imports them in any of these layouts: an Atmosphere pack
 (`atmosphere/contents/01006F8002326000/romfs/NookKit/...`, NookKit's own Skyline runtime is not needed and is left
 out), a bare `NookKit/` folder, a folder or zip of loose `.json` patches, or a single `.json` file. They are stored
-in `mods/<name>/romfs/NookKit/{Message,Bcsv,Pack}/`. When the game mounts its RomFS, ACNHRecomp reads the patches of
+in `mods/<name>/romfs/NookKit/{Message,Bcsv,Pack}/`. When the game mounts its RomFS, Project Dodo reads the patches of
 the enabled mods and applies them in memory (MSBT text, BCSV rows, BYML files in SARC packs, recompressing with
 zstd and raising the ResourceSizeTable as needed); the game files on disk are never modified. Patches from a mod
 higher in the list win over a lower one.
@@ -682,7 +689,7 @@ computer cannot hold 60.
 The game folder has not been linked yet: pass `--game <your game folder>` on the first run.
 
 **The launcher or the setup says the folder is not prepared yet.**
-ACNHRecomp plays prepared game folders. Choose **Prepare the game from your extracted files** on the launcher's first
+Project Dodo plays prepared game folders. Choose **Prepare the game from your extracted files** on the launcher's first
 page (a folder of extracted files chosen as the game folder is offered the same), pick the ExeFS and RomFS you
 extracted from your own copy with update 3.0.3 ([how](#your-game-folder)), and let it finish. A preparation stopped
 half way is not taken as finished: Prepare again continues where it stopped. Folders from ACNHRecomp-Importer are
@@ -690,7 +697,7 @@ accepted as they are.
 
 **The launcher says the preparation's tools are missing.**
 `tools/zig/` and `tools/shaders/` beside the launcher are part of the package: unpack it again, whole. An antivirus
-may have removed some of zig's files; allow the ACNHRecomp folder.
+may have removed some of zig's files; allow the folder you unpacked.
 
 **The setup says the game folder has no exefs/ and romfs/, or that romfs/ has no Shader/ folder.**
 Choose the folder that holds both `exefs/` and `romfs/` (see [Requirements](#your-game-folder)), with the update
@@ -832,7 +839,7 @@ More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader 
   machine. Its patches of main for 3.0.2 and 3.0.3 are in `prepare/recomp/acnh/`, unchanged, under that license
   (`prepare/recomp/acnh/SPEEDFIX.md`).
 - [NookKit](https://github.com/acnhmodding/nookkit) by acnhmodding: the JSON patch mod format (Message, Bcsv, Pack)
-  that ACNHRecomp applies in memory (`runtime/src/nookkit.cpp`, reimplemented in C++).
+  that Project Dodo applies in memory (`runtime/src/nookkit.cpp`, reimplemented in C++).
 - [zstd](https://github.com/facebook/zstd) (BSD): decompressing and recompressing the game's `.zs` files for NookKit
   patches.
 - [SDL3](https://github.com/libsdl-org/SDL), [Capstone](https://www.capstone-engine.org/),
@@ -850,7 +857,7 @@ More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader 
 
 ## License
 
-ACNHRecomp is released under the [MIT License](LICENSE). Code inherited from SuperMarioWonderRecomp keeps its
+Project Dodo is released under the [MIT License](LICENSE). Code inherited from SuperMarioWonderRecomp keeps its
 original copyright notice. Third-party code and data in the repository keep their own licenses: Capstone
 (`third_party/capstone/`) is BSD-3-Clause (`LICENSE.TXT`; its LLVM-derived tables: `LICENSE_LLVM.TXT`), and tmouh's
 SpeedFix (`prepare/recomp/acnh/speedfix-*.pchtxt`) is CC BY-NC 4.0 (`prepare/recomp/acnh/SPEEDFIX.md`). The

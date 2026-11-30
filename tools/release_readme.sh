@@ -27,7 +27,7 @@ case $OS in
            LIBS='SDL3 (zlib licence), the Vulkan loader and MoltenVK (Apache 2.0), libvpx, libvorbis and libogg (BSD).'
            EOL=$'\n' ;;
   linux)   START='run "./Start ACNHRecomp.sh" (or open it from your file manager).'
-           KEEP='"Add to desktop" on the launcher'"'"'s home page adds ACNHRecomp, with its icon, to the applications
+           KEEP='"Add to desktop" on the launcher'"'"'s home page adds Project Dodo, with its icon, to the applications
    menu and to the desktop (keep this folder where it is: the shortcut points into it).'
            NEEDS='a 64-bit x86 PC (a CPU with AVX2: Intel Haswell / AMD Zen or newer), glibc 2.35 or newer (Ubuntu 22.04,
    Fedora 36, Debian 12 and newer) and a Vulkan 1.3 driver (Mesa, or NVIDIA'"'"'s): sudo apt install mesa-vulkan-drivers'
@@ -39,11 +39,12 @@ VERSION=${3:-$(git describe --tags --always 2>/dev/null || echo dev)}
 
 text() {
 cat <<EOF
-ACNHRecomp $VERSION
-$(printf '%*s' $((11 + ${#VERSION})) '' | tr ' ' '=')
+Project Dodo $VERSION - New Horizons Recomp
+$(printf '%*s' $((35 + ${#VERSION})) '' | tr ' ' '=')
 
-A native PC port of Animal Crossing: New Horizons made by static recompilation. This package contains NO part of
-the game: you need your own copy, with update 3.0.3, whose ExeFS and RomFS you extract yourself with your emulator.
+A native PC port of Animal Crossing: New Horizons made by static recompilation (formerly
+ACNHRecomp: its files keep that name). This package contains NO part of the game: you need your own copy, with
+update 3.0.3, whose ExeFS and RomFS you extract yourself with your emulator.
 
 This is a work in progress made by fans. Expect bugs: graphical glitches, crashes, sound or input issues. Back up
 your saves (the "user" folder inside your game folder) before playing.
@@ -51,10 +52,10 @@ your saves (the "user" folder inside your game folder) before playing.
 1. Extract your game files
    Install update 3.0.3 in your emulator, then extract the ExeFS and the RomFS of your own copy: Ryujinx,
    right-click the game > Extract Data > ExeFS, and again > RomFS; yuzu or Eden, right-click > Dump RomFS (Full),
-   with Dump ExeFS turned on in the debugging settings. ACNHRecomp never reads NSP, XCI or NCA files and never uses
-   keys.
+   with Dump ExeFS turned on in the debugging settings. Project Dodo never reads NSP, XCI or NCA files and never
+   uses keys.
 
-2. Start ACNHRecomp
+2. Start Project Dodo
    Extract this package anywhere, whole (its tools prepare the game), then
    $START
 
@@ -62,7 +63,7 @@ your saves (the "user" folder inside your game folder) before playing.
    In the launcher, choose "Prepare the game from your extracted files", pick what you extracted and where the
    game folder goes (about 11 GB), and wait: it recompiles the game's code and compiles it for this computer, once.
    Then Play. Next time, the launcher remembers the folder (its home page: Play, Settings). A folder prepared
-   before, by ACNHRecomp or by ACNHRecomp-Importer, can be chosen as it is.
+   before, by Project Dodo or by ACNHRecomp-Importer, can be chosen as it is.
 
 4. Keep it handy
    $KEEP
@@ -97,7 +98,7 @@ if [ -n "$4" ]; then
   cp "$4/_deps/mbedtls-src/LICENSE" "$DIR/LICENSE-mbedtls.txt"
 fi
 {
-  echo "ACNHRecomp release packages carry these libraries, unmodified, under their own licences:"
+  echo "Project Dodo release packages carry these libraries, unmodified, under their own licences:"
   echo
   echo "$LIBS"
   echo

@@ -1,7 +1,7 @@
 # Local play over the local network
 
 Goal: the airport's **local play** (visiting another island, receiving visitors, up to 8 players) between computers
-running ACNHRecomp, and with a Switch running [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) (spacemeowx2, GPLv2) on
+running Project Dodo, and with a Switch running [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) (spacemeowx2, GPLv2) on
 the same network. The runtime speaks ldn_mitm's LAN protocol, reimplemented from its description (no code taken).
 Nintendo's online servers are never contacted.
 
@@ -30,7 +30,7 @@ changed while the game runs: it is read when you next talk to Orville, and held 
 
 UDP and TCP port 11452 and the game's UDP port must be allowed by the firewall (Windows asks the first time, for one kind
 of network: a virtual LAN's adapter may be a Public network, `Get-NetConnectionProfile` in PowerShell, which then needs
-ACNHRecomp allowed on public networks too, in Windows Security > Firewall > Allow an app). Only
+Project Dodo (`acnh.exe`) allowed on public networks too, in Windows Security > Firewall > Allow an app). Only
 private, link-local, CGNAT (Tailscale) and loopback addresses get an answer to a search, and the game's sockets only take
 datagrams from the nodes of the network it is in, so an open port on a public network does not let strangers in.
 
