@@ -275,7 +275,19 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
             d.SizePixels = px;
             f = io.Fonts->AddFontDefault(&d);
         }
-        // Under an embedded font the system's covers what it lacks (Fredoka has no Cyrillic).
+        // Fredoka (the embedded title font) has no Cyrillic and little of Latin Extended: the embedded Nunito draws
+        // those, so a Russian title or button no longer depends on the system having one of the fonts above (Bazzite
+        // has none of those paths, and the launcher's titles were "???"). Merged glyphs only fill codepoints the
+        // font lacks, so the atlas grows by those alone.
+        if (f && own.data && g_embedded_body.data && own.data != g_embedded_body.data) {
+            ImFontConfig m;
+            m.MergeMode = true;
+            m.OversampleH = 2;
+            m.FontDataOwnedByAtlas = false;
+            io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(g_embedded_body.data), g_embedded_body.size, px, &m,
+                                           ranges.Data);
+        }
+        // Under an embedded font the system's covers what it still lacks.
         std::string under = own.data && !latin.empty() ? latin : cover;
         if (f && (own.data || !latin.empty()) && !under.empty()) {
             ImFontConfig m;
