@@ -341,12 +341,12 @@ int main() {
     CHECK(guest(hostnet_Send, s, "x", 1, 0) == -1);
 #ifdef __linux__  // elsewhere: ENOTCONN
     CHECK(guest_errno() == kEDESTADDRREQ);
-    SockAddrIn all = {sizeof all, kAfInet, htons(9), 0xFFFFFFFFu, {}};
+    SockAddrIn all = {sizeof all, kAfInet, htons(9), htonl(0x7FFFFFFF), {}};  // loopback's: needs no network
     CHECK(guest(hostnet_SendTo, s, "x", 1, 0, &all, sizeof all) == -1);
     CHECK(guest_errno() == kEACCES);  // no SO_BROADCAST: refused here, nothing is sent
     g_log.clear();
     hostnet_report();
-    CHECK(has(g_log, "first error 13 sending to 255.255.x.x"));
+    CHECK(has(g_log, "first error 13 sending to 127.255.x.x (loopback)"));
 #else
     CHECK(guest_errno() == kENOTCONN || guest_errno() == kEDESTADDRREQ);
 #endif
