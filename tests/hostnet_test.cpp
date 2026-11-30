@@ -120,6 +120,19 @@ int main() {
     sendto(peer, "hello", 5, 0, reinterpret_cast<const sockaddr*>(&here), sizeof here);
     CHECK(guest(hostnet_Recv, session, buf, sizeof buf, 0) == 5);
 
+    // The same port at another address: a new socket there, not the kept one.
+    const int one = guest_socket();
+    CHECK(guest_bind(one, 0) == 0);
+    const uint16_t moved = guest_port(one);
+    guest(hostnet_Close, one);
+    const int any = guest_socket();
+    SockAddrIn at_any = {sizeof at_any, kAfInet, htons(moved), 0, {}};
+    CHECK(guest(hostnet_Bind, any, &at_any, sizeof at_any) == 0);
+    SockAddrIn got{};
+    uint32_t got_len = sizeof got;
+    guest(hostnet_GetSockName, any, &got, &got_len);
+    CHECK(got.address == 0 && ntohs(got.port) == moved);
+
     // Nobody at the port: a UDP socket that is not connected does not report it (Windows would, without
     // SIO_UDP_CONNRESET), and it goes on receiving.
     const int lone = guest_socket();
@@ -138,6 +151,7 @@ int main() {
 
     guest(hostnet_Close, session);
     guest(hostnet_Close, lone);
+    guest(hostnet_Close, any);
     sock_close(peer);
     if (!g_failed) std::printf("hostnet_test: all passed\n");
     return g_failed ? 1 : 0;

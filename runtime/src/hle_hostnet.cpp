@@ -357,7 +357,14 @@ void hostnet_Bind(CPU& c) {
         std::lock_guard lk(g_mu);
         const int i = int(c.x[0]) - kFdBase;
         if (in.sin_port && g_socks[i].type == kSockDgram) {
-            const sock_t kept = unpark(ntohs(in.sin_port));
+            sock_t kept = unpark(ntohs(in.sin_port));
+            sockaddr_in at{};
+            socklen_t al = sizeof at;
+            if (kept != kBadSock && (getsockname(kept, reinterpret_cast<sockaddr*>(&at), &al) != 0 ||
+                                     at.sin_addr.s_addr != in.sin_addr.s_addr)) {  // bound elsewhere: not this one
+                sock_close(kept);
+                kept = kBadSock;
+            }
             if (kept != kBadSock) {  // same socket, same router mapping; the fresh one goes
                 renew_parked(kept, g_socks[i].s);
                 sock_close(g_socks[i].s);
