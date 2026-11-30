@@ -726,9 +726,34 @@ void window_size(uint32_t& w, uint32_t& h) {
     h = uint32_t(float(sh) * scale + 0.5f) & ~1u;
 }
 
-// A GPU tier from the Vulkan device name (queried once, before the game starts its renderer): current Adreno 7xx
-// and 8xx, Mali-G7xx and newer, Immortalis, Xclipse render at 1; Adreno 6xx at 900 rows; anything older at 2/3
-// (about 720p, the Switch's handheld resolution).
+// The default render scale for a Vulkan device name: 1 (1080 rows) for current fast GPUs (Adreno 725 and newer 7xx, 8xx
+// from the 820 on, Mali-G7xx, Immortalis, Xclipse), 900 rows for what is about an Adreno 650 or a little below it, else
+// 2/3 (720 rows, the Switch's handheld resolution). A model's number alone is not its speed: the Adreno 702-722 and 810
+// and the Mali-G310 and G510 are small GPUs with a high number, and got what the fast ones do.
+float scale_for_gpu(const std::string& name) {
+    int adreno = 0, mali = 0, cores = 0;
+    // "Adreno (TM) 740" (the phone's driver), "Turnip Adreno (TM) 740" or "Adreno 7c+ Gen 3" (Turnip's names)
+    if (size_t a = name.find("Adreno"); a != std::string::npos) {
+        const char* c = name.c_str() + a + 6;
+        while (*c == ' ') c++;
+        if (std::strncmp(c, "(TM)", 4) == 0) c += 4;
+        std::sscanf(c, "%d", &adreno);
+    }
+    if (auto m = name.find("Mali-G"); m != std::string::npos) std::sscanf(name.c_str() + m, "Mali-G%d MC%d", &mali, &cores);
+    // Names that aren't a three-digit model: Adreno "7c+ Gen 3" / "8cx" (the compute parts, about a 6xx),
+    // read as 7 or 8; Arm's 2025 Mali-G1 (-Ultra: high end, -Premium / -Pro: mid), read as 1.
+    const bool g1 = name.find("Mali-G1-") != std::string::npos || name.find("Mali-G1 ") != std::string::npos;
+    if (name.find("Immortalis") != std::string::npos || name.find("Xclipse") != std::string::npos) return 1.0f;
+    if (g1) return name.find("Ultra") != std::string::npos ? 1.0f : 900.0f / 1080;
+    constexpr float k900 = 900.0f / 1080;  // Adreno 650 at 900 rows: 27 ms of GPU a frame, 66 C; 1080 rows needed 35 ms
+    if (adreno >= 820 || (adreno >= 725 && adreno < 800)) return 1.0f;
+    if (adreno >= 710 || (adreno >= 630 && adreno < 700) || (adreno > 0 && adreno < 100)) return k900;
+    if (mali >= 710) return 1.0f;
+    if (mali == 310 || mali == 510 || (mali >= 600 && cores > 0 && cores <= 2)) return 2.0f / 3;
+    return mali >= 76 ? k900 : 2.0f / 3;
+}
+
+// scale_for_gpu of this phone's GPU (queried once, before the game starts its renderer).
 float default_render_scale() {
     static float scale = [] {
         auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(vulkan_get_instance_proc_addr());
@@ -749,25 +774,7 @@ float default_render_scale() {
         if (enumerate(inst, &n, &pd) >= 0 && n && pd) {
             VkPhysicalDeviceProperties p{};
             props(pd, &p);
-            std::string name = p.deviceName;
-            int adreno = 0, mali = 0;
-            // "Adreno (TM) 740" (the phone's driver), "Turnip Adreno (TM) 740" or "Adreno 7c+ Gen 3" (Turnip's names)
-            if (size_t a = name.find("Adreno"); a != std::string::npos) {
-                const char* c = name.c_str() + a + 6;
-                while (*c == ' ') c++;
-                if (std::strncmp(c, "(TM)", 4) == 0) c += 4;
-                std::sscanf(c, "%d", &adreno);
-            }
-            if (auto m = name.find("Mali-G"); m != std::string::npos) std::sscanf(name.c_str() + m, "Mali-G%d", &mali);
-            // Names that aren't a three-digit model: Adreno "7c+ Gen 3" / "8cx" (the compute parts, about a 6xx),
-            // read as 7 or 8; Arm's 2025 Mali-G1 (-Ultra: high end, -Premium / -Pro: mid), read as 1.
-            const bool g1 = name.find("Mali-G1-") != std::string::npos || name.find("Mali-G1 ") != std::string::npos;
-            const bool adreno_compute = adreno > 0 && adreno < 100;
-            if (adreno >= 700 || (mali >= 710 && !g1) || (g1 && name.find("Ultra") != std::string::npos) ||
-                name.find("Immortalis") != std::string::npos || name.find("Xclipse") != std::string::npos)
-                s = 1.0f;
-            else if (adreno >= 610 || adreno_compute || mali >= 76 || g1)
-                s = 900.0f / 1080;  // Adreno 650 at 900 rows: 27 ms of GPU a frame, 66 C; 1080 rows needed 35 ms
+            s = scale_for_gpu(p.deviceName);
             nx::log("gpu: %s -> default render scale %.2f", p.deviceName, s);
         }
         destroy(inst, nullptr);
