@@ -1220,15 +1220,15 @@ void on_cmd(android_app* app, int32_t cmd) {
         case APP_CMD_GAINED_FOCUS:
             g_visible = g_window != nullptr;
             request_immersive();  // bars shown by a swipe hide again
-            rumble_active(true);
+            rumble_focused(true);
             break;
         case APP_CMD_LOST_FOCUS:
-            rumble_active(false);
+            rumble_focused(false);
             input_lost();
             break;
         case APP_CMD_PAUSE:  // home, app switcher, screen off: the game holds (no window), so does its sound
             audio_pause(true);
-            rumble_active(false);
+            rumble_resumed(false);
             input_lost();
             thermal_pause(true);  // and the phone gets the system's clock caps back
             nx::game_clock_save();  // a faster clock's gained time: Android may end the app from the background
@@ -1236,6 +1236,7 @@ void on_cmd(android_app* app, int32_t cmd) {
         case APP_CMD_RESUME:
             keep_signal_handlers();  // back from Nextendo's sign-in screen, whose WebView may have set its own
             audio_pause(false);
+            rumble_resumed(true);
             thermal_pause(false);
             break;
     }

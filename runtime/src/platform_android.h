@@ -11,9 +11,11 @@ namespace nx::plat {
 ANativeWindow* android_window();                   // platform_android.cpp: the current window, or null
 JavaVM* java_vm();                                 // platform_android.cpp; null before android_main
 // platform_android_rumble.cpp: the controller (its device id) the player used last, whose motors plat::rumble drives
-// (-1: the touch screen; nothing vibrates), and whether the app is in front (no vibration otherwise).
+// (-1: the touch screen; nothing vibrates), and whether the app has the focus and is resumed: nothing vibrates unless
+// both are (a pause may keep the focus).
 void rumble_device(int32_t device);
-void rumble_active(bool active);
+void rumble_focused(bool focused);
+void rumble_resumed(bool resumed);
 int32_t on_input(android_app*, AInputEvent* e);    // platform_android_input.cpp: the glue's input callback
 // platform_android_input.cpp: the app lost the focus or was paused: no touch, button or stick is held any more.
 void input_lost();

@@ -49,11 +49,13 @@ struct State {
     Clock::time_point until, burst;
     int32_t device = -1;  // the last one used; -1: touch, or none
     int32_t mute = -1;    // the one found to have no motor
-    bool active = true;   // the app is in front
+    // The app is in front when both are. They start true: android_main may have let the first RESUME and
+    // GAINED_FOCUS pass before it handles commands.
+    bool focused = true, resumed = true;
     bool started = false;
 
     Level wanted(Clock::time_point now) const {
-        return active && device >= 0 && device != mute && now < until ? level : Level{};
+        return focused && resumed && device >= 0 && device != mute && now < until ? level : Level{};
     }
 };
 
@@ -325,7 +327,7 @@ void rumble(float low_freq, float high_freq, uint32_t duration_ms) {
     Level l{level(low_freq), level(high_freq)};
     State& s = state();
     std::lock_guard lk(s.lock);
-    if (!s.active || s.device < 0 || s.device == s.mute) {
+    if (!s.focused || !s.resumed || s.device < 0 || s.device == s.mute) {
         s.level = {};
         return;
     }
@@ -354,13 +356,18 @@ void rumble_device(int32_t device) {
     s.wake.notify_one();
 }
 
-void rumble_active(bool active) {
+namespace {
+void set_front(bool State::*part, bool on) {
     State& s = state();
     std::lock_guard lk(s.lock);
-    s.active = active;
-    if (active) return;
+    s.*part = on;
+    if (on) return;
     s.level = {};
     s.wake.notify_one();
 }
+}  // namespace
+
+void rumble_focused(bool focused) { set_front(&State::focused, focused); }
+void rumble_resumed(bool resumed) { set_front(&State::resumed, resumed); }
 
 }  // namespace nx::plat
