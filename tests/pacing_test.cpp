@@ -2,13 +2,17 @@
 // rate from its vblanks (vblank_rate.h). Standalone:
 //   c++ -std=c++20 -Iruntime/src -Iruntime/src/nvn tests/pacing_test.cpp
 // or through CMake (-DNX_TESTS=ON, ctest). Exit code 0: every case passed.
+#include <cmath>
 #include <cstdio>
 #include <random>
+#include <utility>
 
 #include "nvn_vsync_check.h"
 #include "vblank_rate.h"
 
-using nx::VblankRate;
+using nx::VblankMeasure;
+using nx::VblankTicks;
+using nx::vblanks_per_tick;
 using nx::nvn::VsyncCheck;
 
 namespace {
@@ -62,64 +66,108 @@ void too_slow() {
     EXPECT(run(d, 1200, 4 * kTick, kTick, 120, 2 * kTick) == VsyncCheck::kSame && d.trusted(120));  // not tried again
 }
 
+// The wake-ups of a thread that waits for each vblank: `late` ms after it on average (exponential), and none for those
+// that passed meanwhile, as with WaitForVBlank.
 struct Display {
-    VblankRate rate;
-    uint64_t now = 1'000'000'000;
-    int changes = 0, counted = 0;
-    std::mt19937 rng{1};
-
-    // `n` vblanks at `hz`; a thread woken up to `late` of a period after each; every `miss`th one is missed.
-    void run(int n, double hz, double late = 0, int miss = 0) {
+    double at = 1e9, hz;
+    std::mt19937 rng;
+    Display(double hz, unsigned seed = 1) : hz(hz), rng(seed) {}
+    uint64_t wait(double late = 0) {
         const double p = 1e9 / hz;
-        counted = 0;
-        for (int k = 1; k <= n; k++) {
-            if (miss && k % miss == 0) continue;
-            const double at = double(now) + k * p + std::uniform_real_distribution<>(0, late)(rng) * p;
-            changes += rate.vblank(uint64_t(at));
-            counted += rate.count();
-        }
-        now += uint64_t(n * p);
+        const double wake = at + p + (late > 0 ? std::exponential_distribution<>(1 / late)(rng) * 1e6 : 0);
+        at += p * std::floor((wake - at) / p);  // the last vblank before it
+        return uint64_t(wake);
     }
 };
 
-void vblanks() {
-    for (double hz : {59.94, 60.0, 119.88, 144.0, 165.0, 179.95, 239.73, 240.0}) {
-        Display d;
-        d.run(31, hz, 0.1);
-        const double k = hz / 60;
-        const int want = hz == 144 || hz == 165 ? 0 : int(k + 0.5);
-        EXPECT(d.changes == 1 && d.rate.per_tick() == want);
-        d.run(20000, hz, 0.2);
-        EXPECT(d.changes == 1);
-        EXPECT(d.counted >= 19999 && d.counted <= 20001);  // each vblank once, whatever the jitter
+// The loop of real_vsync before these changes (hle_vi.cpp), word for word.
+struct Reference {
+    double p, period;
+    int k;
+    uint64_t prev, n = 0;
+    bool vblank(uint64_t now) {
+        double d = double(now - prev);
+        prev = now;
+        if (d > 0.5 * p && d < 1.5 * p) period = period * 0.99 + d * 0.01;
+        return ++n % uint64_t(k) == 0;
     }
-    {  // every 4th vblank missed at the start (240 Hz looked like 180 Hz: three vblanks a tick, 80 fps)
-        Display d;
-        d.run(48, 240, 0.05, 4);
-        EXPECT(d.rate.per_tick() == 4);
-        d.run(4000, 240, 0.05, 4);
-        EXPECT(d.changes == 1 && d.counted >= 3990 && d.counted <= 4001);  // the missed ones counted too
+};
+
+// While the display stays the same, the start and each tick are exactly the ones from before, however late the thread.
+void vblanks_as_before() {
+    for (double hz : {59.94, 60.0, 75.0, 119.88, 120.0, 143.9, 144.0, 164.8, 165.0, 179.95, 239.76, 240.0})
+        for (double late : {0.0, 0.2, 0.5, 1.0, 2.0}) {
+            Display d(hz, 7);
+            const uint64_t t0 = d.wait(late);
+            uint64_t t = t0;
+            for (int i = 0; i < 30; i++) t = d.wait(late);
+            const double p = double(t - t0) / 30.0, r = 16'666'667.0 / p;
+            int k = int(std::lround(r));
+            if (k < 1 || k > 4 || std::fabs(r - k) > 0.03 * k) k = 0;
+            EXPECT(vblanks_per_tick(p) == k);
+            if (!k) continue;
+            Reference before{p, p, k, t};
+            VblankTicks now(p, k, t);
+            bool same = true;
+            for (int i = 0; i < 20000; i++) {
+                t = i == 10000 ? (d.at += 3600e9, d.wait(late)) : d.wait(late);  // asleep for an hour
+                same &= before.vblank(t) == now.vblank(t) && uint64_t(before.period * k) == now.tick_period();
+            }
+            EXPECT(same);
+        }
+}
+
+// The display changed. The vblanks until its rate is taken, 0: not in 10 s; `period` as measured then.
+int measured(Display& d, int reported, double before, double late, double& period) {
+    VblankMeasure m(reported, before);
+    const double until = d.at + 10e9;
+    for (int n = 1; d.at < until; n++)
+        if (m.vblank(d.wait(late))) {
+            period = m.period();
+            return n;
+        }
+    return 0;
+}
+
+void vblanks_measured_again() {
+    double period = 0;
+    // A busy CPU: 200 runs each, all of them right, the slowest within 6 s.
+    for (auto [hz, late] : {std::pair{60.0, 2.0}, {60.0, 4.0}, {120.0, 0.5}, {120.0, 1.0}, {120.0, 2.0}, {240.0, 0.3},
+                            {240.0, 0.5}, {240.0, 1.0}})
+        for (unsigned seed = 1; seed <= 200; seed++) {
+            Display d(hz, seed);
+            const int n = measured(d, int(hz), 1e9 / 144, late, period);
+            EXPECT(n > 0 && n <= int(6 * hz) && vblanks_per_tick(period) == int(hz / 60));
+        }
+    {  // the window moves from a 240 Hz display to a 60 Hz one (4 vblanks a tick there: a quarter of the frame rate)
+        Display d(60);
+        EXPECT(measured(d, 60, 1e9 / 240, 0.5, period) == 31 && vblanks_per_tick(period) == 1);
+        Display e(144);
+        EXPECT(measured(e, 144, period, 0.2, period) == 31 && vblanks_per_tick(period) == 0);
+        Display f(239.76);
+        EXPECT(measured(f, 240, period, 0.2, period) == 31 && vblanks_per_tick(period) == 4);
     }
-    {  // the window moves from a 240 Hz display to a 60 Hz one (a quarter of the frame rate), to 144 Hz and back
-        Display d;
-        d.run(200, 240, 0.1);
-        EXPECT(d.changes == 1 && d.rate.per_tick() == 4);
-        d.run(20, 60, 0.02);
-        EXPECT(d.counted >= 79 && d.counted <= 81);  // not measured yet, the time already counts: 4 for each vblank
-        d.run(80, 60, 0.02);
-        EXPECT(d.changes == 2 && d.rate.per_tick() == 1);
-        d.run(100, 144, 0.1);
-        EXPECT(d.changes == 3 && d.rate.per_tick() == 0);
-        d.run(100, 240, 0.1);
-        EXPECT(d.changes == 4 && d.rate.per_tick() == 4);
+    {  // asleep in the middle of the measurement
+        Display d(120);
+        VblankMeasure m(120, 0);
+        bool known = false;
+        for (int n = 0; n < 31; n++) {
+            if (n == 12) d.at += 60e9;
+            known |= m.vblank(d.wait(0.2));
+        }
+        EXPECT(known && vblanks_per_tick(m.period()) == 2);
     }
-    {  // a second asleep, and 30 vblanks at another rate: the same display
-        Display d;
-        d.run(300, 120, 0.1);
-        d.now += 1'000'000'000;
-        d.run(30, 60);
-        d.run(300, 120, 0.1);
-        EXPECT(d.changes == 1 && d.rate.per_tick() == 2);
+    {  // reported at 240 Hz but 60 a second, as with a variable refresh rate: not taken, unless it was so before
+        Display d(60);
+        EXPECT(measured(d, 240, 1e9 / 240, 0.2, period) == 0);
+        EXPECT(measured(d, 240, 1e9 / 60, 0.2, period) == 121 && vblanks_per_tick(period) == 1);
+        VblankMeasure m(144, 1e9 / 144);
+        std::mt19937 rng(3);
+        double at = 1e9;
+        bool known = false;
+        std::uniform_real_distribution<> fps(48, 100);
+        for (int n = 0; n < 3000; n++) known |= m.vblank(uint64_t(at += 1e9 / fps(rng)));
+        EXPECT(!known);
     }
 }
 
@@ -128,7 +176,8 @@ void vblanks() {
 int main() {
     too_fast();
     too_slow();
-    vblanks();
+    vblanks_as_before();
+    vblanks_measured_again();
     if (!g_failed) std::printf("pacing_test: ok\n");
     return g_failed != 0;
 }

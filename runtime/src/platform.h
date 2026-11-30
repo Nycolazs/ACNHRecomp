@@ -85,6 +85,9 @@ void* create_window();       // native window handle for the Vulkan surface (HWN
 // Blocks until the next vertical blank of the display that shows the window (Windows: DXGI), and returns its time
 // (monotonic_ns); 0 when there is none to wait on, at once.
 uint64_t wait_vblank();
+// Changes when the window is on another display, or its display's mode or refresh rate is another (where wait_vblank
+// has vblanks to wait on; else always the same).
+uint64_t display_generation();
 void release_window(void* w);  // done with a handle from create_window
 // The game's first frame with something on it was presented. A window held back until then (made hidden when the
 // launcher passes NX_WINDOW_RECT, so the boot's black frames never replace the launcher's screen) is shown.

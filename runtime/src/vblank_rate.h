@@ -1,5 +1,4 @@
-// The display's refresh rate from the times of its vblanks (real_vsync, hle_vi.cpp). No OS calls here:
-// tests/pacing_test.cpp.
+// The display's vblanks as ticks of 60 Hz (hle_vi.cpp). No OS calls here: tests/pacing_test.cpp.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -7,68 +6,68 @@
 
 namespace nx {
 
-// Fed each vblank's time. The rate is the usual time between two of them, 30 at a time (a thread woken late, at the
-// start of the game above all, makes a few of those times longer: their plain average gave a lower rate), and is
-// measured all the while: the window may move to another display, or its display change mode or follow the game
-// (FreeSync, G-Sync). A new rate is taken once 60 vblanks in a row have it.
-class VblankRate {
+// How many vblanks, `period` ns apart, make a 60 Hz tick: 1 to 4, or 0 when the display's rate is no multiple of 60 Hz.
+inline int vblanks_per_tick(double period) {
+    const double r = 16'666'667.0 / period;
+    const long k = std::lround(r);
+    return k < 1 || k > 4 || std::fabs(r - double(k)) > 0.03 * double(k) ? 0 : int(k);
+}
+
+// The ticks while the display stays the same: one every per_tick vblanks, and their period, averaged.
+class VblankTicks {
 public:
-    // true: the rate is known for the first time, or changed.
-    bool vblank(uint64_t now) {
-        count_ = 0;
+    VblankTicks(double period, int per_tick, uint64_t last)
+        : measured_(period), period_(period), per_tick_(per_tick), prev_(last) {}
+
+    bool vblank(uint64_t now) {  // true: a tick
         const double d = double(now - prev_);
-        const bool first = !prev_;
         prev_ = now;
-        if (first) return false;
-        if (period_ > 0) {
-            // Missed ones count too. What is left over is carried to the next (a late wake-up, then a short wait), and
-            // fades, as it also holds the error of the period.
-            const double n = std::min(d / period_, 1000.0) + carry_;
-            count_ = std::max(int(std::lround(n)), 0);
-            carry_ = (n - count_) * 0.9;
-            if (std::fabs(d / measured_ - 1) < 0.5)
-                period_ = std::clamp(period_ * 0.99 + d * 0.01, measured_ * 0.98, measured_ * 1.02);
-        }
-        times_[n_++] = d;
+        if (d > 0.5 * measured_ && d < 1.5 * measured_) period_ = period_ * 0.99 + d * 0.01;
+        return ++n_ % uint64_t(per_tick_) == 0;
+    }
+    uint64_t tick_period() const { return uint64_t(period_ * per_tick_); }
+
+private:
+    double measured_, period_;
+    int per_tick_;
+    uint64_t prev_, n_ = 0;
+};
+
+// The vblanks' rate after the display changed. A waiting thread wakes up late, or misses some when the CPU is busy:
+// over 30 waits the time is divided by the vblanks it holds (each wait by the median one, rounded), where only the
+// first and the last wake-up count. Taken only if it is the display's reported rate, or four times in a row the one
+// from before (the display did not really change): with FreeSync or G-Sync the vblanks follow the game's presents.
+class VblankMeasure {
+public:
+    VblankMeasure(int reported_hz, double period_before)
+        : reported_(reported_hz > 0 ? 1e9 / reported_hz : 0), before_(period_before) {}
+
+    bool vblank(uint64_t now) {  // true: the rate is known
+        if (prev_) times_[n_++] = double(now - prev_);
+        prev_ = now;
         if (n_ < kTimes) return false;
         n_ = 0;
-        const double p = usual();
-        if (p <= 0) return false;
-        const bool again = candidate_ > 0 && std::fabs(p / candidate_ - 1) < kSame;
-        candidate_ = p;
-        if (measured_ > 0 && (std::fabs(p / measured_ - 1) < kSame || !again)) return false;
-        period_ = measured_ = p;
-        carry_ = 0;
-        const double ticks = kTick / p;
-        const int k = int(std::lround(ticks));
-        per_tick_ = k >= 1 && k <= 4 && std::fabs(ticks - k) <= 0.03 * k ? k : 0;
-        return true;
+        double sorted[kTimes], sum = 0;
+        std::copy(times_, times_ + kTimes, sorted);
+        std::nth_element(sorted, sorted + kTimes / 2, sorted + kTimes);
+        const double median = sorted[kTimes / 2];
+        if (median <= 0) return false;
+        long vblanks = 0;
+        for (double t : times_) sum += t, vblanks += std::lround(std::min(t / median, 1e6));
+        period_ = sum / double(std::max(vblanks, 1L));
+        as_before_ = same(before_) ? as_before_ + 1 : 0;
+        return same(reported_) || as_before_ == 4;
     }
-
-    int per_tick() const { return per_tick_; }    // vblanks per 60 Hz tick; 0: not a multiple of 60 Hz, or not known
-    double period() const { return period_; }     // ns, averaged over ~100 vblanks; 0: not known
-    double measured() const { return measured_; }  // ns, when the rate was taken
-    int count() const { return count_; }          // the vblanks since the last call (1, or more with missed ones)
+    double period() const { return period_; }  // of the last 30 waits, ns; 0: not yet
 
 private:
     static constexpr int kTimes = 30;
-    static constexpr double kTick = 16'666'667.0, kSame = 0.05;
+    bool same(double period) const { return period > 0 && std::fabs(period_ / period - 1) <= 0.025; }
 
-    // The average of the times close to their median; 0 when most are not (no steady rate).
-    double usual() {
-        std::nth_element(times_, times_ + kTimes / 2, times_ + kTimes);
-        const double median = times_[kTimes / 2];
-        double sum = 0;
-        int n = 0;
-        for (double t : times_)
-            if (std::fabs(t - median) < 0.25 * median) sum += t, n++;
-        return n > kTimes / 2 ? sum / n : 0;
-    }
-
+    double reported_, before_, period_ = 0;
     double times_[kTimes] = {};
-    int n_ = 0, count_ = 0, per_tick_ = 0;
     uint64_t prev_ = 0;
-    double period_ = 0, measured_ = 0, candidate_ = 0, carry_ = 0;
+    int n_ = 0, as_before_ = 0;
 };
 
 }  // namespace nx

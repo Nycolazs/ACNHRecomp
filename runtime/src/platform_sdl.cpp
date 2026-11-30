@@ -398,18 +398,30 @@ static void sample_input() {
 // on SDL's display change event) and when its display's mode changes (nvn_vk.cpp presents each game frame for that
 // many vsyncs).
 std::atomic<int> g_refresh_hz{60};
-bool g_refresh_logged = false;
+std::atomic<uint64_t> g_display_generation{0};
+void display_changed() { g_display_generation++; }
+uint64_t display_generation() { return g_display_generation; }
+
 void update_refresh_hz() {
     if (!g_window) return;
+    struct Mode {
+        SDL_DisplayID display = 0;
+        int w = 0, h = 0;
+        float hz = 0;
+        bool operator==(const Mode&) const = default;
+    };
+    static Mode last;
     const SDL_DisplayID d = SDL_GetDisplayForWindow(g_window);
-    if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d); m && m->refresh_rate > 20) {
-        const int hz = int(m->refresh_rate + 0.5f);
-        if (g_refresh_hz.exchange(hz) != hz || !g_refresh_logged) {
-            const char* name = SDL_GetDisplayName(d);
-            nx::log("platform: the window is on display %u (%s) at %d Hz", unsigned(d), name ? name : "?", hz);
-            g_refresh_logged = true;
-        }
-    }
+    const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d);
+    if (!m || m->refresh_rate <= 20) return;
+    const Mode mode{d, m->w, m->h, m->refresh_rate};
+    if (mode == last) return;
+    g_refresh_hz = int(m->refresh_rate + 0.5f);
+    const char* name = SDL_GetDisplayName(d);
+    nx::log("platform: the window is on display %u (%s), %dx%d at %.2f Hz", unsigned(d), name ? name : "?", m->w, m->h,
+            m->refresh_rate);
+    if (last.display) display_changed();
+    last = mode;
 }
 int display_refresh_hz() { return g_refresh_hz.load(); }
 

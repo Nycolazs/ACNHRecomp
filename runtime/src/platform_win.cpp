@@ -106,15 +106,16 @@ int64_t current_thread_id() { return int64_t(GetCurrentThreadId()); }
 bool profile(const int64_t*, const uint64_t* const*, size_t, int, const std::string&) { return false; }
 
 // The display's vblank through DXGI: the output of the monitor that shows the window, looked up again every 2 s (the
-// window may move to another monitor; on a laptop with two GPUs the output belongs to whichever drives the panel).
+// window may move to another monitor; on a laptop with two GPUs the output belongs to whichever drives the panel) and
+// when SDL says that the window's display changed.
 uint64_t wait_vblank() {
     static IDXGIFactory1* factory = nullptr;
     static IDXGIOutput* output = nullptr;
     static HMONITOR monitor = nullptr;
-    static uint64_t checked = 0;
+    static uint64_t checked = 0, generation = 0;
     const uint64_t now = monotonic_ns();
-    if (!output || now - checked > 2000000000ull) {
-        checked = now;
+    if (!output || now - checked > 2000000000ull || generation != display_generation()) {
+        checked = now, generation = display_generation();
         if (factory && !factory->IsCurrent()) {  // monitors changed: this one still lists the earlier ones
             factory->Release();
             factory = nullptr;
@@ -139,7 +140,11 @@ uint64_t wait_vblank() {
                 adapter->Release();
             }
             if (found) {
-                if (output) output->Release();
+                if (output) {
+                    output->Release();
+                    display_changed();  // seen here first: what was measured is another monitor's (hle_vi.cpp)
+                    generation = display_generation();
+                }
                 output = found, monitor = m;
             }
         }
