@@ -785,6 +785,28 @@ void ui_event(const SDL_Event& e) {
 void ui_event(const SDL_Event&) {}
 #endif
 
+bool ui_acts_on_key(int scancode) {
+#if !defined(__ANDROID__)
+    switch (imgui_key(SDL_Scancode(scancode))) {
+        case ImGuiKey_Space:
+        case ImGuiKey_Enter:
+        case ImGuiKey_KeypadEnter:
+        case ImGuiKey_Escape:
+        case ImGuiKey_Tab:
+        case ImGuiKey_PageUp:
+        case ImGuiKey_PageDown:
+        case ImGuiKey_Home:
+        case ImGuiKey_End:
+        case ImGuiKey_Backspace:
+        case ImGuiKey_Delete: return true;
+        default: return false;
+    }
+#else
+    (void)scancode;
+    return false;
+#endif
+}
+
 bool ui_touch(float x, float y, bool down) {
     static bool held = false;
     if (!g_visible && !held) return false;
@@ -817,7 +839,7 @@ void ui_text_key(TextKey key) {
     push({Input::Key, k, false});
 }
 
-bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly) {
+bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly, uint64_t own_keys) {
     // NpadButton bits (platform.h): A 0, B 1, X 2, Y 3, L 6, R 7, ZL 8, ZR 9, Plus 10, Minus 11, D-pad 12..15.
     static uint64_t prev = 0;
     uint64_t pressed = buttons & ~prev, released = prev & ~buttons;
@@ -830,6 +852,7 @@ bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly) {
     auto axis = [](int32_t value, int state) {
         return value > 16000 ? 1 : value < -16000 ? -1 : std::abs(value) < 9000 ? 0 : state;
     };
+    buttons &= ~own_keys;
     sx = g_visible ? axis(lx, sx) : 0;
     sy = g_visible ? axis(ly, sy) : 0;
     if (sx < 0) buttons |= 1ull << 12;

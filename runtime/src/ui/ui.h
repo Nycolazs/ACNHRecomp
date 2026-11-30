@@ -28,7 +28,12 @@ void ui_shutdown();
 void ui_event(const SDL_Event& e);               // every SDL event (keys, mouse, text, gamepad)
 // The pad as the game would see it this tick (NpadButton bits, sticks): the menu's toggle combo and navigation.
 // Returns true when the menu has the input: the game must then see a neutral pad.
-bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly);
+// own_keys: the buttons only held with keys it acts on by itself (ui_acts_on_key). They count for the toggle combo
+// but not for the navigation: one tap of Space activated an item as a key and, later, again as A.
+bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly, uint64_t own_keys = 0);
+// A key (SDL_Scancode) ImGui activates, cancels or moves the focus with, the arrows left out: the screen's own
+// navigation goes by their D-pad buttons.
+bool ui_acts_on_key(int scancode);
 // Hold Plus/Minus briefly so the settings shortcut can consume them before the game sees them.
 uint64_t ui_filter_game_buttons(uint64_t buttons, bool captured);
 bool ui_visible();

@@ -475,6 +475,9 @@ static void sample_input() {
     const bool typing = nx::plat::keyboard_typing();
     g_keys.update(focused ? SDL_GetKeyboardState(nullptr) : nullptr, SDL_GetTicks(),
                   {nx::g_frame, nx::plat::keyboard_state_known(), typing});
+    // The buttons of keys the settings screen acts on by itself are kept apart: it must not get both (ui_pad).
+    uint64_t ui_keys = 0;
+    auto press = [&](int key, uint64_t bits) { (nx::ui::ui_acts_on_key(key) ? ui_keys : p.buttons) |= bits; };
     // The settings screen's text fields: SDL only sends typed characters while text input is on.
     static bool text_on = false;
     if (g_window && nx::ui::ui_text_field() != text_on) {
@@ -489,7 +492,7 @@ static void sample_input() {
             {SDL_SCANCODE_BACKSPACE, kB},
         };
         for (auto [key, bits] : keys)
-            if (g_keys.button(key)) p.buttons |= bits;
+            if (g_keys.button(key)) press(key, bits);
     } else if (focused && !nx::ui::ui_text_field()) {
         auto stick = [&](int i) { return g_keys.held(opt.keys[i]) || g_keys.held(opt.keys2[i]); };
         if (stick(2)) p.lx = -kStickMax;
@@ -503,8 +506,9 @@ static void sample_input() {
         static const uint64_t bits[14] = {kA, kB, kX, kY, kL, kR, kZL, kZR, kPlus, kMinus, kUp, kDown, kLeft, kRight};
         for (int i = 0; i < 14; i++)
             for (int key : {int(opt.keys[8 + i]), int(opt.keys2[8 + i])})
-                if (g_keys.button(key)) p.buttons |= bits[i];
-        if (g_keys.button(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE) p.buttons |= kMinus;
+                if (g_keys.button(key)) press(key, bits[i]);
+        if (g_keys.button(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE)
+            press(SDL_SCANCODE_BACKSPACE, kMinus);
     }
     if (focused) {
         for (int u = 4; u < 232; u++) {
@@ -523,7 +527,9 @@ static void sample_input() {
     if (focused && nx::ui::ui_visible()) nx::ui::amiibo_importer_poll();
     nx::nfp_host::poll();
     // The settings screen takes the input while it is open (and watches for its Minus + Plus combo).
-    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly);
+    ui_keys &= ~p.buttons;
+    p.buttons |= ui_keys;
+    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
     p.buttons = nx::ui::ui_filter_game_buttons(p.buttons, ui);
     if (ui) {
         for (PadState& q : players) q = PadState{};
