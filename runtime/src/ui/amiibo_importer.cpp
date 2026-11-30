@@ -18,7 +18,7 @@ namespace nx::ui {
 
 namespace {
 
-// The page is drawn on the render thread, the answer read on the host's input thread.
+// The page is drawn on the render thread, the answer read on the host's main thread (amiibo_importer_poll).
 std::atomic<bool> g_tag_pick_pending{false};
 std::mutex g_status_lock;
 std::string g_status;

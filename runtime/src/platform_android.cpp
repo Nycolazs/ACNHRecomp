@@ -50,9 +50,11 @@
 
 #include "game_clock.h"
 #include "kernel.h"
+#include "nfp_host.h"
 #include "platform.h"
 #include "config.h"
 #include "platform_android.h"
+#include "ui/amiibo_importer.h"
 #include "ui/ui.h"
 
 #ifndef MAP_FIXED_NOREPLACE
@@ -1073,7 +1075,7 @@ void wifi_multicast(bool on) {
 
 // A file (the Amiibo .bin): the picker activity copies it into the game folder's amiibo/ (or the app's own files/amiibo)
 // and answers its path, "error:<why>" or "" (cancelled). It answered "" at once before, without a dialog, and nothing
-// read that answer on this platform (read_pad now does): "Choose .bin" did nothing (Discord, 0.11.0).
+// read that answer on this platform (android_main's loop now does): "Choose .bin" did nothing (Discord, 0.11.0).
 void pick_file(const std::string&, const char* extension) {
     std::remove(pick_answer_file().c_str());
     g_picking = start_picker("file", g_root + "/amiibo", "out", pick_answer_file());
@@ -1687,6 +1689,18 @@ extern "C" void android_main(android_app* app) {
                     ui_thread_request(kUiKeyboardShow);
                 }
             }
+        }
+        // The Amiibo tab's file pick (pick_file), whether or not the settings screen is open or the game reads the
+        // controller when it answers, and a tag loaded while the game scans. Here and not in read_pad, which runs on a
+        // game thread with the HID's lock held: an answer reads and writes files. Only a pending pick costs anything,
+        // and it looks for its answer 10 times a second.
+        if (started) {
+            static uint64_t next_pick_poll = 0;
+            if (const uint64_t now = monotonic_ns(); now >= next_pick_poll) {
+                next_pick_poll = now + 100'000'000;
+                nx::ui::amiibo_importer_poll();
+            }
+            nx::nfp_host::poll();
         }
         // Every second: the panel's refresh rate (display_refresh_hz: the frames' pacing).
         static uint64_t next_refresh_poll = 0;

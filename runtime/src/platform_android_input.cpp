@@ -45,9 +45,7 @@
 #include "platform.h"
 #include "platform_android.h"
 #include "config.h"
-#include "nfp_host.h"
 #include "touch_layout.h"
-#include "ui/amiibo_importer.h"
 #include "ui/ui.h"
 
 // Android input: game controllers and touch (split from platform_android.cpp).
@@ -258,10 +256,6 @@ bool headless() {  // NX_HEADLESS (platform.h)
 bool read_player_pad(int, PadState&) { return false; }  // player 1 only on this host
 
 void read_pad(PadState& p) {
-    // The Amiibo tab's file pick (pick_file), whether or not the settings screen is still open when it answers, and a
-    // tag loaded while the game scans: as the desktop hosts' input loops.
-    nx::ui::amiibo_importer_poll();
-    nx::nfp_host::poll();
     std::lock_guard lk(g_in);
     p.buttons |= g_pad_buttons.buttons;
     if (g_pad_buttons.lx || g_pad_buttons.ly) {
