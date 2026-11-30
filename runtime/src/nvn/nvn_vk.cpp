@@ -26,6 +26,7 @@
 #include "nvn_shaders.h"
 #include "nvn_ultrawide.h"
 #include "nvn_vk.h"
+#include "nvn_vsync_check.h"
 #include "ui/ui.h"
 #include "platform.h"
 
@@ -73,6 +74,7 @@ bool g_dynamic_rendering = true;  // vkCmdBeginRendering usable (core 1.3 or VK_
 // its dynamic rendering (vk_intel_windows_legacy, nvn_renderpass.cpp).
 bool g_intel_windows_legacy = false;
 std::atomic<bool> g_fifo{false};    // the swapchain presents in FIFO (VSync): present_vsync_paced
+std::atomic<bool> g_picture{false};  // a frame with something on it was presented (present_image)
 bool g_display_timing = false;      // VK_GOOGLE_display_timing enabled
 bool g_integrated = false;
 bool g_nvidia = false;  // the device's vendor is NVIDIA (the settings screen offers DLSS)
@@ -1349,9 +1351,8 @@ void present_image(const int32_t* crop, Record&& record) {
     const bool due = real && frame_dump_due(presents);
     // The game's boot shows black frames for a while: every other one is read back until one has something on it. A
     // window held back for that (plat::picture_shown) appears then, and the startup hint follows (ui.cpp).
-    static bool picture = false;
     static uint64_t first_ns = 0;
-    const bool probe = real && !picture && src && presents % 2 == 0;
+    const bool probe = real && !g_picture && src && presents % 2 == 0;
     bool dump = src && (due || probe);
     if (dump) transition(g_cb, *src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);  // the present pass left it sampled
     dump = dump && frame_dump_record(g_cb, *src);
@@ -1385,11 +1386,11 @@ void present_image(const int32_t* crop, Record&& record) {
     if (dump && due) frame_dump_write(*src, presents);
     if (due) debug_dump_textures(presents);
     bool shown_now = false;
-    if (real && !picture) {
+    if (real && !g_picture) {
         if (!first_ns) first_ns = plat::monotonic_ns();
         // Not every format can be read back; after a minute the window shows whatever it holds.
-        picture = (dump && probe && frame_readback_lit(*src)) || plat::monotonic_ns() - first_ns > 60'000'000'000ull;
-        shown_now = picture;
+        g_picture = (dump && probe && frame_readback_lit(*src)) || plat::monotonic_ns() - first_ns > 60'000'000'000ull;
+        shown_now = g_picture;
     }
     VkPresentTimeGOOGLE when{uint32_t(display_timing_next(real)), 0};
     // On the display's vblank its interval asks for (hle_vi.cpp). Not with AMD frame generation: its swapchain paces
@@ -1490,9 +1491,26 @@ bool refresh_is_multiple_of_60() {
     return k >= 1 && std::fabs(r - double(k)) <= 0.03 * double(k);
 }
 
-bool present_vsync_paced() {
+// Minimized, nothing is presented and nothing waits for a refresh: the timer.
+bool vsync_pacing_possible() {
     static const bool off = std::getenv("NX_VSYNC_PACING") && std::getenv("NX_VSYNC_PACING")[0] == '0';
-    return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() && refresh_is_multiple_of_60();
+    return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() && !plat::window_minimized() &&
+           refresh_is_multiple_of_60();
+}
+
+VsyncCheck g_vsync_check;
+
+bool present_vsync_paced() { return vsync_pacing_possible() && g_vsync_check.trusted(plat::display_refresh_hz()); }
+
+// FIFO is not always held to the refresh rate SDL gives for the window's display: on X11, on a display that is not the
+// primary one, a player's game lost its 30 or 60 fps cap. Not checked before the first picture: the window may still
+// be hidden until then, and a hidden one may not be held to any refresh.
+void vsync_pacing_check(uint64_t took_ns, uint64_t asked_ns) {
+    if (!g_picture || !vsync_pacing_possible()) return g_vsync_check.reset();
+    const int hz = plat::display_refresh_hz();
+    if (g_vsync_check.frame(took_ns, asked_ns, hz) == VsyncCheck::kTooFast)
+        log("nvn/vk: VSync does not hold the frame rate on this %d Hz display (%.0f%% of it): the timer paces the game",
+            hz, 100 * g_vsync_check.speed());
 }
 
 void gpu_present(uint64_t texture, const int32_t* crop, int interval) {

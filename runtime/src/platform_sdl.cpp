@@ -355,13 +355,22 @@ static void sample_input() {
 
 // ---- settings screen hooks (platform.h) --------------------------------------------------------------------------
 
-// The refresh rate of the window's display, read on the main thread when the window is made and when it moves to
-// another display (nvn_vk.cpp presents each game frame for that many vsyncs).
+// The refresh rate of the window's display, read on the main thread when the window is made, when it moves (not only
+// on SDL's display change event) and when its display's mode changes (nvn_vk.cpp presents each game frame for that
+// many vsyncs).
 std::atomic<int> g_refresh_hz{60};
+bool g_refresh_logged = false;
 void update_refresh_hz() {
     if (!g_window) return;
-    if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window)); m && m->refresh_rate > 20)
-        g_refresh_hz = int(m->refresh_rate + 0.5f);
+    const SDL_DisplayID d = SDL_GetDisplayForWindow(g_window);
+    if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d); m && m->refresh_rate > 20) {
+        const int hz = int(m->refresh_rate + 0.5f);
+        if (g_refresh_hz.exchange(hz) != hz || !g_refresh_logged) {
+            const char* name = SDL_GetDisplayName(d);
+            nx::log("platform: the window is on display %u (%s) at %d Hz", unsigned(d), name ? name : "?", hz);
+            g_refresh_logged = true;
+        }
+    }
 }
 int display_refresh_hz() { return g_refresh_hz.load(); }
 
@@ -648,6 +657,7 @@ void sdl_main_loop() {
                 g_pixel_w = uint32_t(e.window.data1), g_pixel_h = uint32_t(e.window.data2);
                 break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_WINDOW_MOVED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
             case SDL_EVENT_WINDOW_RESIZED:
