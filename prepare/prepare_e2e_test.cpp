@@ -550,7 +550,7 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     const fs::path dir = out / "game" / t->name, lib = dir / t->lib_name;
     CHECK(fs::is_regular_file(lib) && fs::file_size(lib) > 1000);
     CHECK(first_line(dir / "abi.txt") == NX_GAME_ABI && std::string(gl::abi()) == NX_GAME_ABI);
-    CHECK(first_line(dir / "build.txt") == kId303 && first_line(dir / "rev.txt") == "4");
+    CHECK(first_line(dir / "build.txt") == kId303 && first_line(dir / "rev.txt") == "5");
     CHECK(gl::library_current(s(out), target, kId303) && !gl::library_current(s(out), target, kId207));
     CHECK(!fs::exists(out / "gen") && !fs::exists(out / ".import" / ("build-" + target)));
     CHECK(!fs::exists(out / "game" / "windows-x64"));
@@ -655,6 +655,31 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     { std::ofstream(dir / "abi.txt") << "000000000000\n"; }
     CHECK(!gl::library_current(s(out), target, kId303));
     { std::ofstream(dir / "abi.txt") << NX_GAME_ABI << "\n"; }  // as built, for prepare_launcher_test
+
+    std::puts("a library older than the recompiler's fixes: the C++ is generated again, from the game folder alone");
+    const fs::path again = work / "out_again";
+    fs::remove_all(again);
+    fs::copy(out, again, fs::copy_options::recursive);
+    const fs::path again_dir = again / "game" / target;
+    prep::Options own = base_options(again, {}, tool);  // its own exefs/ and romfs.pak, and nothing else
+    own.out.clear(), own.in_place = true, own.skip_recompile = false;
+    own.platforms = o.platforms, own.zig = o.zig, own.cache = o.cache;
+    r = run_prep(own);
+    CHECK(r.last.rc == 0 && !r.stages.count(prep::Stage::Recompile));  // built by this one: kept
+    const std::string now_rev = first_line(again_dir / "rev.txt");
+    for (const char* abi : {NX_GAME_ABI, "7f5dbf0339d8"}) {  // of this runtime, and ACNHRecomp 0.11.0's
+        write_text(again_dir / "rev.txt", "4\n");
+        write_text(again_dir / "abi.txt", std::string(abi) + "\n");
+        CHECK(!gl::library_current(s(again), target, kId303));
+        r = run_prep(own);  // the synthetic main is no program: recompiling it is tried, and fails
+        CHECK(r.stages.count(prep::Stage::Recompile) && !r.stages.count(prep::Stage::Compile));
+        CHECK(r.last.rc == 1 && r.last.error.find("recompile: ") != std::string::npos);
+        CHECK(fs::is_regular_file(again_dir / t->lib_name));
+    }
+    write_text(again_dir / "rev.txt", now_rev + "\n");
+    write_text(again_dir / "abi.txt", std::string(NX_GAME_ABI) + "\n");
+    CHECK(gl::library_current(s(again), target, kId303));
+    fs::remove_all(again);
     return 0;
 }
 
