@@ -536,7 +536,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(install(2) && level() == 2 && text(lvl) == "new2" && first_line(lvd / "rev.txt") == "5 x86-64-v2");
     int rev = 0;
     std::ifstream(lvd / "rev.txt") >> rev;  // as ACNHRecomp 0.11 reads it
-    CHECK(rev == 4 && gl::library_current(s(lv), "linux-x64", kId303, 2));
+    CHECK(rev == 5 && gl::library_current(s(lv), "linux-x64", kId303, 2));
     write_text(lvd / "rev.txt", "4\n");  // its own v3 library, built over this one: cpu.txt stays
     CHECK(level() == 3);
     CHECK(install(2) && level() == 2);
