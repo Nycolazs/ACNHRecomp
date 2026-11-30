@@ -16,6 +16,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -33,6 +34,7 @@
 #include <nx/runtime.h>
 
 #include "config.h"
+#include "pad_choice.h"
 #include "pad_keys.h"
 #include "platform.h"
 #include "platform_sdl.h"
@@ -258,58 +260,78 @@ static void read_gamepad(SDL_Gamepad* pad, const InputOptions& opt, PadState& p)
     p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
 }
 
-// Every controller is open, and the one whose button was pressed last drives player 1 (the first one until then). With
-// only the first of SDL's list open, one that gives no input (a receiver, another program's virtual controller, a
-// second interface of the same controller) kept the others out.
+// Every controller is open, and one of them drives player 1 (pad_choice.h): the first of SDL's list, unless it does not
+// react and another one's button is pressed.
 static void sample_gamepads(const InputOptions& opt, PadState& p) {
-    struct Open {
-        SDL_Gamepad* pad;
-        uint64_t buttons;  // at the last sample
+    static std::vector<SDL_Gamepad*> open;  // in SDL's order
+    struct Refused {
+        uint64_t next = 0, wait = 250'000'000;  // when it is tried again, and the time after that
     };
-    static std::vector<Open> open;
-    static std::set<SDL_JoystickID> refused;  // logged once each
+    static std::map<SDL_JoystickID, Refused> refused;
+    static std::set<SDL_JoystickID> unknown;  // logged
+    static PadChoice choice;
     auto name = [](const char* n) { return n ? n : "?"; };
-    std::erase_if(open, [&](const Open& o) {
-        if (SDL_GamepadConnected(o.pad)) return false;
-        nx::log("input: controller %s disconnected", name(SDL_GetGamepadName(o.pad)));
-        if (o.pad == g_gamepad) g_gamepad = nullptr;
-        SDL_CloseGamepad(o.pad);
+    std::erase_if(open, [&](SDL_Gamepad* pad) {
+        if (SDL_GamepadConnected(pad)) return false;
+        nx::log("input: controller %s disconnected", name(SDL_GetGamepadName(pad)));
+        if (pad == g_gamepad) g_gamepad = nullptr;
+        SDL_CloseGamepad(pad);
         return true;
     });
     static uint64_t next_scan = 0;  // new controllers: looked for 4 times a second, not on every loop
-    if (monotonic_ns() >= next_scan) {
-        next_scan = monotonic_ns() + 250'000'000;
+    if (const uint64_t now = monotonic_ns(); now >= next_scan) {
+        next_scan = now + 250'000'000;
         int n = 0;
         SDL_JoystickID* ids = SDL_GetJoysticks(&n);
+        std::vector<SDL_Gamepad*> found;
         for (int i = 0; ids && i < n; i++) {
             const SDL_JoystickID id = ids[i];
-            if (std::any_of(open.begin(), open.end(), [&](const Open& o) { return SDL_GetGamepadID(o.pad) == id; })) continue;
-            const unsigned vendor = SDL_GetJoystickVendorForID(id), product = SDL_GetJoystickProductForID(id);
-            const bool known = SDL_IsGamepad(id);
-            if (SDL_Gamepad* pad = known ? SDL_OpenGamepad(id) : nullptr) {
-                nx::log("input: controller %s (%04x:%04x)", name(SDL_GetGamepadName(pad)), vendor, product);
-                open.push_back({pad, 0});
-            } else if (refused.insert(id).second) {
-                nx::log("input: %s (%04x:%04x) not used: %s", name(SDL_GetJoystickNameForID(id)), vendor, product,
-                        known ? SDL_GetError() : "SDL knows no controller layout for it");
+            const auto known = std::find_if(open.begin(), open.end(), [&](SDL_Gamepad* g) { return SDL_GetGamepadID(g) == id; });
+            if (known != open.end()) {
+                found.push_back(*known);
+                continue;
             }
+            const unsigned vendor = SDL_GetJoystickVendorForID(id), product = SDL_GetJoystickProductForID(id);
+            if (!SDL_IsGamepad(id)) {
+                if (unknown.insert(id).second)
+                    nx::log("input: %s (%04x:%04x) is no controller SDL has a layout for", name(SDL_GetJoystickNameForID(id)),
+                            vendor, product);
+                continue;
+            }
+            Refused& r = refused[id];
+            if (now < r.next) continue;
+            if (SDL_Gamepad* pad = SDL_OpenGamepad(id)) {
+                refused.erase(id);
+                nx::log("input: controller %s (%04x:%04x)", name(SDL_GetGamepadName(pad)), vendor, product);
+                found.push_back(pad);
+                continue;
+            }
+            if (!r.next)
+                nx::log("input: %s (%04x:%04x) cannot be opened: %s", name(SDL_GetJoystickNameForID(id)), vendor, product,
+                        SDL_GetError());
+            r.wait = std::min<uint64_t>(r.wait * 2, 30'000'000'000);  // 0.5 s, 1 s, ... 30 s
+            r.next = now + r.wait;
         }
+        std::erase_if(refused, [&](const auto& r) { return !ids || std::find(ids, ids + n, r.first) == ids + n; });
+        for (SDL_Gamepad* pad : open)  // not in the list any more, not yet closed above
+            if (std::find(found.begin(), found.end(), pad) == found.end()) found.push_back(pad);
+        open = std::move(found);
         SDL_free(ids);
     }
-    if (!g_gamepad && !open.empty()) g_gamepad = open.front().pad;
-    SDL_Gamepad* pressed = nullptr;
-    PadState other;
-    for (Open& o : open) {
-        PadState q;
-        read_gamepad(o.pad, opt, q);
-        if (o.pad == g_gamepad) p = q;
-        else if (q.buttons & ~o.buttons) pressed = o.pad, other = q;
-        o.buttons = q.buttons;
+    std::vector<PadChoice::Pad> pads;
+    std::vector<PadState> states(open.size());
+    for (size_t i = 0; i < open.size(); i++) {
+        read_gamepad(open[i], opt, states[i]);
+        pads.push_back({SDL_GetGamepadID(open[i]), states[i].buttons & ~uint64_t(kZL | kZR),
+                        SDL_GetGamepadAxis(open[i], SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
+                        SDL_GetGamepadAxis(open[i], SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)});
     }
-    if (pressed && !p.buttons) {
-        nx::log("input: player 1: %s", name(SDL_GetGamepadName(pressed)));
-        g_gamepad = pressed, p = other;
-    }
+    const uint32_t used = choice.choose(pads, SDL_GetTicks());
+    SDL_Gamepad* pad = nullptr;
+    for (size_t i = 0; i < open.size(); i++)
+        if (pads[i].id == used) pad = open[i], p = states[i];
+    if (pad && pad != g_gamepad && open.size() > 1) nx::log("input: player 1: %s", name(SDL_GetGamepadName(pad)));
+    g_gamepad = pad;  // rumble and the button icons go by it too
 }
 
 PadKeys g_keys;
