@@ -495,6 +495,12 @@ void touch_layout_editor() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), rgb(58, 92, 70), 10.0f * g_scale);
     dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), rgb(107, 79, 54), 10.0f * g_scale, 0, 2.0f * g_scale);
+    // Where the stick starts (touch_zone), shaded.
+    const float zone = plat::touch_stick_zone(aspect);
+    const bool mirrored = plat::touch_mirrored();
+    dl->AddRectFilled(ImVec2(p0.x + (mirrored ? 1.0f - zone : 0.0f) * w, p0.y),
+                      ImVec2(p0.x + (mirrored ? 1.0f : zone) * w, p0.y + h), rgb(255, 255, 255, 22), 10.0f * g_scale,
+                      mirrored ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersLeft);
     float sx, sy, sr;
     plat::touch_stick_rest(aspect, plat::touch_mirrored(), sx, sy, sr);
     dl->AddCircle(ImVec2(p0.x + sx * w, p0.y + sy * h), sr * h, rgb(255, 255, 255, 110), 0, 2.0f * g_scale);
@@ -502,6 +508,12 @@ void touch_layout_editor() {
     for (size_t k = 0; k < n; k++) {
         const ImVec2 c(p0.x + b[k].x * w, p0.y + b[k].y * h);
         const bool hot = held && std::strcmp(held, plat::touch_group(k)) == 0;
+        if (b[k].button == plat::kTouchRightStick) {  // a ring with its knob, as it is drawn
+            const ImU32 col = hot ? rgb(246, 170, 40, 230) : rgb(255, 255, 255, 150);
+            dl->AddCircle(c, b[k].r * h, col, 0, 2.0f * g_scale);
+            dl->AddCircleFilled(c, b[k].r * 0.45f * h, col);
+            continue;
+        }
         dl->AddCircleFilled(c, b[k].r * h, hot ? rgb(246, 170, 40, 230) : rgb(255, 255, 255, 150));
         const char* label = plat::touch_label(k);
         if (*label) {
@@ -511,7 +523,7 @@ void touch_layout_editor() {
     }
     ImGui::Dummy(ImVec2(0, 4.0f * g_scale));
     if (button(tr("controls.touch_layout.reset"))) {
-        config_set("input.touch_layout", "");
+        plat::touch_layout_reset();
         save_settings();
     }
     ImGui::SameLine();
@@ -1328,7 +1340,17 @@ void page_controls() {
     row("controls.touch_opacity", nullptr, [&](float w) { slider("input.touch_opacity", 10, 100, 60, "%d%%", w); });
     row("controls.touch_size", nullptr, [&](float w) { slider("input.touch_size", 50, 150, 100, "%d%%", w); });
     row("controls.touch_run", "controls.touch_run.desc", [&](float w) { toggle("input.touch_run", true, w); });
+    row("controls.touch_stick_hide", "controls.touch_stick_hide.desc",
+        [&](float w) { toggle("input.touch_stick_hide", false, w); });
     if (plat::touch_group(0)) {
+        row("controls.touch_rstick", "controls.touch_rstick.desc", [&](float w) {
+            const ImVec2 d = ImGui::GetIO().DisplaySize;
+            toggle("input.touch_rstick", plat::touch_right_stick_default(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
+        });
+        row("controls.touch_screen", "controls.touch_screen.desc", [&](float w) { toggle("input.touch_screen", true, w); });
+        if (plat::touch_screen_enabled())
+            row("controls.touch_stick_small", "controls.touch_stick_small.desc",
+                [&](float w) { toggle("input.touch_stick_small", false, w); });
         row("controls.touch_layout", "controls.touch_layout.desc", [&](float w) {
             if (button(tr(g_touch_edit ? "controls.touch_layout.done" : "controls.touch_layout.edit"), w))
                 g_touch_edit = !g_touch_edit;

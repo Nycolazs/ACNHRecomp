@@ -856,7 +856,8 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     float tw = float(sideways ? g.extent.height : g.extent.width), th = float(sideways ? g.extent.width : g.extent.height);
     float scale = std::min(tw / cw, th / ch), bw = cw * scale / tw, bh = ch * scale / th;
     p.box[0] = (1 - bw) / 2, p.box[1] = (1 - bh) / 2, p.box[2] = bw, p.box[3] = bh;
-    if (r == 0) plat::set_picture_box(p.box[0], p.box[1], p.box[2], p.box[3]);  // for mouse clicks (hle_hid.cpp)
+    // For mouse clicks and touches (hle_hid.cpp): upright, as they are, whatever the turn (phones scan out portrait).
+    plat::set_picture_box(p.box[0], p.box[1], p.box[2], p.box[3]);
     // The on-screen touch controls (touch_layout.cpp, Android), in upright uv; none on PC.
     plat::OverlayShape shapes[kOverlayMax];
     size_t count = plat::touch_overlay(shapes, kOverlayMax);

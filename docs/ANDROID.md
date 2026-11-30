@@ -123,10 +123,18 @@ Open **Project Dodo** on the phone. The first start takes a minute or two: shade
 - **Touch controls**: the left half of the screen is the stick; A, B, X, Y at the bottom right; L/ZL, R/ZR in the
   top corners; - and + at the top centre with the settings gear between them; a small d-pad bottom left. Slid past
   its ring for a moment, the stick also holds B (run; the ring lights up): *Run with the stick* in Settings >
-  Controls turns that off.
+  Controls turns that off. *Hide the stick at rest* draws it only while a thumb is on it.
+  The *Right stick* (the camera: up looks at the sky) is down and left of the face buttons. It is on by default only
+  where it covers no button and none of the left half; *Edit layout* moves it, and a button it overlaps comes first.
+- **The game's touch screen**: a touch on none of the controls, nor just beside a button, reaches the game as the
+  mouse does on PC: tap the keys of its keyboard, menu items and answers. The left half still starts the stick, so
+  there only a quick tap that does not move reaches the game. *Smaller stick area* (off by default) leaves the stick
+  a smaller part of that half, shaded in *Edit layout*, and lets drags on the rest reach the game. *Touch the game's
+  screen* off: touches away from the controls do nothing.
 - **A controller** (Bluetooth or USB) hides the touch controls by itself while it is connected. The settings can
   also hide them for good. *Confirm / cancel buttons* (Settings > Controls) puts the game's A on its bottom button
-  (Xbox layout), and on the touch controls too.
+  (Xbox layout), and on the touch controls too. The controller vibrates (*Vibration* in Settings > Controls), where
+  Android can drive its motors; the phone itself does not.
 - **Text fields** of the settings (the Online page's address and friend code) bring up the phone's keyboard; what
   is typed also shows at the top of the screen, above it.
 - **Settings**: the gear at the top centre (or Minus + Plus on a controller); drag a finger over a page to scroll
@@ -172,6 +180,11 @@ how warm the phone may get (runtime/src/thermal.cpp):
 
 Every cap written is put back when the game goes to the background and when it ends (the root shell restores them
 when the app's end of its socket closes: also after a crash or a kill).
+
+### Known limitations
+
+- Very quick taps on lists and confirmations: the game gets an A press for each, one at a time, so some may be merged
+  or come a little late. Tap again once the screen has answered.
 
 ## Measured (Galaxy S20 FE, island)
 

@@ -135,6 +135,12 @@ if(NX_TESTS AND NOT ANDROID)
         target_link_libraries(ldn_net_test PRIVATE ws2_32)
     endif()
     add_test(NAME ldn_net COMMAND ldn_net_test)
+    add_executable(touch_layout_test tests/touch_layout_test.cpp runtime/src/touch_layout.cpp)
+    target_include_directories(touch_layout_test PRIVATE runtime/src runtime/include)
+    add_test(NAME touch_layout COMMAND touch_layout_test)
+    add_executable(finger_queue_test tests/finger_queue_test.cpp)
+    target_include_directories(finger_queue_test PRIVATE runtime/src)
+    add_test(NAME finger_queue COMMAND finger_queue_test)
     if(WIN32)
         add_executable(memguard_test tests/memguard_test.cpp)
         target_link_libraries(memguard_test PRIVATE psapi)
@@ -420,6 +426,7 @@ if(ANDROID)
     set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
     add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp
         runtime/src/platform_android_input.cpp runtime/src/platform_android_audio.cpp runtime/src/memguard_android.cpp
+        runtime/src/platform_android_rumble.cpp
         "${GLUE}/android_native_app_glue.c")
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_SDK}/include" "${GLUE}")
     # Our ANativeActivity_onCreate (platform_android.cpp) runs first, on the UI thread, then calls the glue's.

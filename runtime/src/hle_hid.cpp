@@ -17,6 +17,7 @@
 #include <nx/runtime.h>
 
 #include "config.h"
+#include "finger_queue.h"
 #include "platform.h"
 #include "types/hid.h"
 
@@ -398,6 +399,7 @@ struct Hover {
     uint64_t moves = 0;
 };
 Hover g_hover;
+FingerQueue g_fingers{plat::monotonic_ns};  // Android's touches (plat::finger_down ...), in order
 
 Touch current_touch() {
     {
@@ -435,13 +437,30 @@ TouchSample touch_sample() {
     static std::mutex lock;
     static uint64_t frame = ~0ull;
     static TouchSample cur;
+    static bool finger = false;  // the touch listed is a finger's (g_fingers), not the mouse's or the script's
     std::lock_guard lk(lock);
     if (g_frame == frame) return cur;
     frame = g_frame;
     Touch t = current_touch();
     bool was_down = cur.listed && !(cur.attributes & 2);
     cur.sampling++;
-    if (t.down)
+    FingerQueue::Sample f;
+    {  // Each source's touch ends before the other's begins; a host has one or the other.
+        std::lock_guard fk(g_touch_lock);
+        const bool fingers = g_fingers.poll();
+        if (!was_down) finger = !t.down && fingers;
+        if (finger) f = g_fingers.sample();
+    }
+    if (finger) {
+        using State = FingerQueue::State;
+        cur.listed = f.state != State::None;
+        cur.attributes = f.state == State::Start ? 1 : f.state == State::End ? 2 : 0;
+        if (cur.listed) cur.x = f.x, cur.y = f.y;
+        if (f.state == State::End && f.click) {
+            std::lock_guard tk(g_tap_lock);
+            g_tap = {true, cur.x, cur.y, frame};
+        }
+    } else if (t.down)
         cur.listed = true, cur.attributes = was_down ? 0 : 1, cur.x = t.x, cur.y = t.y;
     else if (was_down) {
         cur.attributes = 2;  // lifted: listed once more, where it was
@@ -673,12 +692,20 @@ static_assert(to_touch(0.5f, 1280, 1.5f) == 640);
 static_assert(to_touch(0.75f, 1280, 1.5f) == 1120);
 static_assert(to_touch(0, 1280, 1.5f) == -320);
 
+namespace {
+// (u, v) across the window as a point of the touch screen; false beside the picture. Under g_touch_lock.
+bool touch_point(float u, float v, int32_t& px, int32_t& py) {
+    float x = (u - g_box[0]) / g_box[2], y = (v - g_box[1]) / g_box[3];
+    const float k = nvn::uw_factor();
+    px = to_touch(x, 1280, std::max(1.0f, k)), py = to_touch(y, 720, std::max(1.0f, 1 / k));
+    return x >= 0 && x < 1 && y >= 0 && y < 1;
+}
+}  // namespace
+
 void set_mouse_touch(bool down, float u, float v) {
     std::lock_guard lk(g_touch_lock);
-    float x = (u - g_box[0]) / g_box[2], y = (v - g_box[1]) / g_box[3];
-    bool inside = x >= 0 && x < 1 && y >= 0 && y < 1;
-    const float k = nvn::uw_factor();
-    int32_t px = to_touch(x, 1280, std::max(1.0f, k)), py = to_touch(y, 720, std::max(1.0f, 1 / k));
+    int32_t px, py;
+    const bool inside = touch_point(u, v, px, py);
     if (down && inside) {
         if (!g_mouse.down) g_mouse_tap = true;
         g_mouse = {true, px, py};
@@ -688,6 +715,43 @@ void set_mouse_touch(bool down, float u, float v) {
         int dx = px - g_hover.x, dy = py - g_hover.y;
         if (inside && dx * dx + dy * dy >= 4) g_hover = {px, py, g_hover.moves + 1};
     }
+}
+
+bool finger_down(float u, float v) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    if (!touch_point(u, v, px, py)) return false;
+    g_fingers.begin(px, py);
+    return true;
+}
+
+void finger_move(float u, float v, bool drag) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    touch_point(std::clamp(u, g_box[0], g_box[0] + g_box[2] * 0.9999f),
+                std::clamp(v, g_box[1], g_box[1] + g_box[3] * 0.9999f), px, py);
+    g_fingers.move(px, py, drag);
+}
+
+void finger_up() {
+    std::lock_guard lk(g_touch_lock);
+    g_fingers.end();
+}
+
+void finger_cancel() {
+    std::lock_guard lk(g_touch_lock);
+    g_fingers.cancel();
+}
+
+void finger_tap(float u, float v) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    if (touch_point(u, v, px, py)) g_fingers.tap(px, py);
+}
+
+void fingers_clear() {
+    std::lock_guard lk(g_touch_lock);
+    g_fingers.clear();
 }
 
 void set_picture_box(float x, float y, float w, float h) {
