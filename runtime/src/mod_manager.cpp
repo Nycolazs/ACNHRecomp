@@ -195,7 +195,7 @@ bool write_game_mods_key(const std::string& data_root, const std::string& value,
     fs::path tmp = u8_path(path_utf8(path) + ".tmp");
     std::ofstream o(tmp, std::ios::trunc);
     if (!o) return set_err(error, "cannot write config.ini"), false;
-    o << "# ACNHRecomp settings\n";
+    o << "# Project Dodo settings\n";
     for (const std::string& s : sections) {
         o << "\n[" << s << "]\n";
         for (const auto& [k, v] : entries)
@@ -747,7 +747,7 @@ bool import_mod(const std::string& data_root, const std::string& source_path, st
     if (!ok) return false;
     if (had_exefs && *had_exefs)
         std::ofstream(mods_root(data_root) / u8_path(id) / kExefsMark)
-            << "The pack this mod came from had ExeFS or Skyline code, which ACNHRecomp does not run: only its RomFS "
+            << "The pack this mod came from had ExeFS or Skyline code, which Project Dodo does not run: only its RomFS "
                "was imported.\n";
     if (!set_enabled(data_root, id, true, error)) return false;
     if (out_id) *out_id = id;

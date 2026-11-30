@@ -236,7 +236,7 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     std::string what;
     for (const std::string& i : a.inputs) what += " \"" + i + "\"";
     for (const std::string& d : a.dlc) what += " --dlc \"" + d + "\"";
-    add_line("ACNHRecomp " NX_VERSION_STRING ": preparing" + what +
+    add_line("Project Dodo " NX_VERSION_STRING ": preparing" + what +
              (a.in_place ? std::string(" --in-place") : " --out \"" + a.out + "\"") +
              (a.variant_60fps ? "" : " --no-60fps"));
     return true;

@@ -30,6 +30,7 @@
 #include <nx/game.h>
 #include <nx/runtime.h>
 
+#include "brand.h"
 #include "config.h"
 #include "platform.h"
 #include "platform_sdl.h"
@@ -90,7 +91,7 @@ void update_refresh_hz();  // below, with display_refresh_hz
 bool sdl_start() {
     g_main_thread = std::this_thread::get_id();
     // One app id with the launcher: Wayland and the taskbars find the icon in io.github.acnhrecomp.desktop.
-    SDL_SetAppMetadata("ACNHRecomp", NX_VERSION_STRING, "io.github.acnhrecomp");
+    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return false;
@@ -129,7 +130,8 @@ void* create_window() {
             g_held_x = rx, g_held_y = ry;
         }
         SDL_PropertiesID props = SDL_CreateProperties();
-        SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, nx::game::kInfo.title);
+        const std::string title = nx_game_window_title(nx::game::kInfo.title);
+        SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title.c_str());
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, x);
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y);
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
@@ -367,7 +369,7 @@ int display_refresh_hz() { return g_refresh_hz.load(); }
 
 void show_fatal(const char* text) {
     if (headless()) return;
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ACNHRecomp", text, nullptr);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, NX_PRODUCT_NAME, text, nullptr);
 }
 
 

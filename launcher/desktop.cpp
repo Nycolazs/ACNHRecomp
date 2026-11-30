@@ -1,9 +1,11 @@
 // The launcher on this computer's desktop, and new releases (launcher.h, "desktop.cpp").
 //
 // add_to_desktop(): a shortcut to the launcher, with the app's icon, where a player starts programs:
-//  - Windows: ACNHRecomp.lnk on the desktop and in the Start menu (the icon is the executable's, assets/acnhrecomp.rc);
+//  - Windows: "Project Dodo.lnk" on the desktop and in the Start menu (the icon is the executable's,
+//    assets/acnhrecomp.rc), in place of the ACNHRecomp.lnk of 0.11.0 and before;
 //  - macOS: ACNHRecomp.app copied into Applications (/Applications, else ~/Applications), freed of the download
-//    quarantine, and an alias of it on the desktop;
+//    quarantine, and an alias of it on the desktop ("Project Dodo"; the bundle keeps its file name, which
+//    installed copies and the release packages share; Info.plist names it Project Dodo);
 //  - Linux: io.github.acnhrecomp.desktop in the applications menu and on the desktop, its icon in the user's theme
 //    (acnhrecomp.png from the package). The game and the launcher take that app id, so Wayland finds the icon.
 // Update check: GitHub's latest release of the project, asked once per start (launcher.update_check = 0: never),
@@ -39,6 +41,7 @@
 extern char** environ;
 #endif
 
+#include "brand.h"
 #include "launcher.h"
 #include "sha256.h"
 
@@ -128,7 +131,7 @@ bool make_link(const fs::path& lnk, const fs::path& target) {
     link->SetPath(target.c_str());
     link->SetWorkingDirectory(target.parent_path().c_str());
     link->SetIconLocation(target.c_str(), 0);
-    link->SetDescription(L"ACNHRecomp");
+    link->SetDescription(L"" NX_PRODUCT_NAME);
     IPersistFile* file = nullptr;
     bool ok = SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))) && SUCCEEDED(file->Save(lnk.c_str(), TRUE));
     if (file) file->Release();
@@ -164,8 +167,12 @@ DesktopResult add_to_desktop() {
     if (!GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)))) return {false, ""};
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const fs::path desktop = known_folder(FOLDERID_Desktop), programs = known_folder(FOLDERID_Programs);
-    bool ok = !desktop.empty() && make_link(desktop / L"ACNHRecomp.lnk", exe);
-    if (!programs.empty()) make_link(programs / L"ACNHRecomp.lnk", exe);
+    bool ok = !desktop.empty() && make_link(desktop / L"" NX_PRODUCT_NAME ".lnk", exe);
+    if (!programs.empty()) make_link(programs / L"" NX_PRODUCT_NAME ".lnk", exe);
+    if (ok) {  // the shortcuts of 0.11.0 and before, under the old name: replaced, not doubled
+        if (!desktop.empty()) fs::remove(desktop / L"ACNHRecomp.lnk", ec);
+        if (!programs.empty()) fs::remove(programs / L"ACNHRecomp.lnk", ec);
+    }
     if (SUCCEEDED(init)) CoUninitialize();
     return {ok, s8(desktop)};
 #elif defined(__APPLE__)
@@ -182,9 +189,10 @@ DesktopResult add_to_desktop() {
     }
     run_ok({"/usr/bin/xattr", "-dr", "com.apple.quarantine", s8(installed)});
     if (const char* h = std::getenv("HOME")) {
-        const fs::path alias = fs::path(h) / "Desktop" / "ACNHRecomp";
-        fs::remove(alias, ec);
+        const fs::path alias = fs::path(h) / "Desktop" / NX_PRODUCT_NAME, old = fs::path(h) / "Desktop" / "ACNHRecomp";
+        if (fs::is_symlink(alias, ec)) fs::remove(alias, ec);
         fs::create_symlink(installed, alias, ec);
+        if (!ec && fs::is_symlink(old, ec)) fs::remove(old, ec);  // 0.11.0's alias, under the old name
     }
     return {true, s8(installed)};
 #else
@@ -194,7 +202,8 @@ DesktopResult add_to_desktop() {
     const fs::path icon_dir = share / "icons" / "hicolor" / "512x512" / "apps", apps = share / "applications";
     fs::create_directories(icon_dir, ec), fs::create_directories(apps, ec);
     if (fs::is_regular_file(png, ec)) fs::copy_file(png, icon_dir / "io.github.acnhrecomp.png", fs::copy_options::overwrite_existing, ec);
-    std::string entry = "[Desktop Entry]\nType=Application\nName=ACNHRecomp\nComment=Animal Crossing: New Horizons, recompiled\n"
+    std::string entry = "[Desktop Entry]\nType=Application\nName=" NX_PRODUCT_NAME
+                        "\nComment=Animal Crossing: New Horizons, recompiled\n"
                         "Exec=\"" + s8(launcher) + "\"\nPath=" + s8(dir) + "\nIcon=io.github.acnhrecomp\nTerminal=false\n"
                         "Categories=Game;\nStartupWMClass=io.github.acnhrecomp\n";
     auto write = [&](const fs::path& p) {

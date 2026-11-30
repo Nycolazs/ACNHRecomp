@@ -101,7 +101,7 @@ public class Home extends Activity {
     // ---- the screen -------------------------------------------------------------------------------------------
 
     private void show(String note) {
-        box = Screen.page(this, "ACNH Recomp");
+        box = Screen.page(this, "Project Dodo");
         box.addView(Screen.text(this, t("Choose the game folder: one prepared before (on this phone or on a computer), "
                         + "or the folder holding the exefs and romfs you extracted from your own copy of the game with "
                         + "your emulator, which the app then prepares here.",
@@ -138,13 +138,13 @@ public class Home extends Activity {
                             + "3.0.3 (Ryujinx: right-click the game, Extract Data; yuzu or Eden: Dump RomFS, and Dump "
                             + "ExeFS in the debug settings), into one folder as exefs and romfs, copy that folder to "
                             + "the phone and choose it here: the app prepares the game from it. A computer does that "
-                            + "faster: ACNHRecomp's launcher there prepares a folder for Android too.",
+                            + "faster: Project Dodo's launcher there prepares a folder for Android too.",
                     "Esta pasta não tem nem o jogo preparado (" + GAME_LIB + ") nem os arquivos extraídos do jogo. "
                             + "Com o seu emulador, extraia o ExeFS e o RomFS da sua cópia do jogo, com a atualização "
                             + "3.0.3 (Ryujinx: botão direito no jogo, Extract Data; yuzu ou Eden: Dump RomFS, e Dump "
                             + "ExeFS nas configurações de depuração), numa pasta como exefs e romfs, copie essa pasta "
                             + "para o celular e escolha-a aqui: o app prepara o jogo a partir dela. Um computador faz "
-                            + "isso mais rápido: o launcher do ACNHRecomp nele também prepara uma pasta para Android.");
+                            + "isso mais rápido: o launcher do Project Dodo nele também prepara uma pasta para Android.");
         if (why.contains("cannot locate symbol"))  // a library from ACNHRecomp-Importer before 1.0.4 (no DT_NEEDED)
             return t("The app can't load the game in this folder. Usually it was prepared by an older "
                             + "ACNHRecomp-Importer (before 1.0.4): prepare it again (on this phone, below, or on a "
@@ -257,8 +257,8 @@ public class Home extends Activity {
         if (!canRead(path)) {
             // Reading the game's files from a folder of the phone's storage needs the all-files permission.
             waitingForAccess = path;
-            say(t("Allow access to all files for ACNH Recomp, then come back.",
-                    "Permita o acesso a todos os arquivos para o ACNH Recomp e volte."), false);
+            say(t("Allow access to all files for Project Dodo, then come back.",
+                    "Permita o acesso a todos os arquivos para o Project Dodo e volte."), false);
             Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                     Uri.parse("package:" + getPackageName()));
             startActivity(i);

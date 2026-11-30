@@ -4,7 +4,7 @@
 # it finds the repository from the path below, written by tools/install_mac_shortcut.sh.
 REPO="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$REPO/tools/acnh_mac.sh" ] || REPO="$(cat "$HOME/.acnhrecomp_repo" 2>/dev/null)"
-cd "$REPO" || { echo "ACNH Recomp folder not found ($REPO)"; read -r -p "Press Enter to close"; exit 1; }
+cd "$REPO" || { echo "Project Dodo folder not found ($REPO)"; read -r -p "Press Enter to close"; exit 1; }
 BUILD=private/acnh/build
 
 # Not set up yet: the launcher (built here the first time, a minute) asks for the game folder, recompiles the game

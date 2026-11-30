@@ -51,6 +51,7 @@
 
 #include "kernel.h"
 #include "config.h"
+#include "brand.h"
 #include "nfp_host.h"
 #include "ui/amiibo_importer.h"
 #include "ui/ui.h"
@@ -274,7 +275,7 @@ void* create_window() {
         int w = 1280, h = 720;
         std::string r = setting("resolution");
         if (!r.empty()) std::sscanf(r.c_str(), "%dx%d", &w, &h);
-        g_window = SDL_CreateWindow(nx::game::kInfo.title, w, h,
+        g_window = SDL_CreateWindow(nx_game_window_title(nx::game::kInfo.title).c_str(), w, h,
                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_METAL |
                                         (headless() ? SDL_WINDOW_HIDDEN : 0));
         if (!g_window) {
@@ -563,7 +564,7 @@ int display_refresh_hz() { return g_refresh_hz.load(); }
 
 void show_fatal(const char* text) {
     if (headless()) return;
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ACNHRecomp", text, nullptr);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, NX_PRODUCT_NAME, text, nullptr);
 }
 
 
@@ -936,7 +937,7 @@ int main(int argc, char** argv) {
         }
     }
     // One app id with the launcher: Wayland and the taskbars find the icon in io.github.acnhrecomp.desktop.
-    SDL_SetAppMetadata("ACNHRecomp", NX_VERSION_STRING, "io.github.acnhrecomp");
+    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;

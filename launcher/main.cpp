@@ -26,6 +26,7 @@
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
 
+#include "brand.h"
 #include "launcher.h"
 #include "prepare_job.h"
 #include "ui/i18n.h"
@@ -40,7 +41,7 @@ using namespace launcher;
 int main(int argc, char** argv) {
     launcher::update_cleanup();  // the files the last update renamed aside, now that they no longer run
     (void)argc, (void)argv;
-    SDL_SetAppMetadata("ACNHRecomp", NX_VERSION_STRING, "io.github.acnhrecomp");
+    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
@@ -63,7 +64,7 @@ int main(int argc, char** argv) {
         w = int(w * fit), h = int(h * fit);
     }
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (shot ? SDL_WINDOW_HIDDEN : 0);
-    SDL_Window* window = SDL_CreateWindow("ACNHRecomp", w, h, flags);
+    SDL_Window* window = SDL_CreateWindow(NX_PRODUCT_NAME, w, h, flags);
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         return 1;

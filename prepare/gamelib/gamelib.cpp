@@ -481,7 +481,7 @@ std::string check_toolchain(const std::string& zig, const std::string& zig_lib) 
     return "the toolchain (" + u8s(lib.parent_path()) + ") is damaged: " + std::to_string(bad) +
            (listed ? " of its " + std::to_string(listed) + " files" : " files") + " missing or changed (" + first +
            "). An antivirus or a cleaner may have removed or emptied them: add an exclusion for that folder and put "
-           "the toolchain back (tools/fetch_zig.py, or ACNHRecomp's package again)";
+           "the toolchain back (tools/fetch_zig.py, or Project Dodo's package again)";
 }
 
 // A step that failed only because a toolchain file could not be opened is run again, a little later, a few times.
@@ -663,8 +663,8 @@ int build(const Options& o, std::string& error) {
         // kToolchainFault is matched: prepare.cpp (no second cycle without the 60 FPS variant)
         return std::string(kToolchainFault) + " (" + lib_dir + ") are damaged or blocked: an antivirus or a cleaner " +
                "is probably removing or changing them. Add an exclusion for that folder, put the toolchain back " +
-               "(tools/fetch_zig.py, or ACNHRecomp's package again), then prepare the game again with the same files " +
-               "and folder.\n" + what;
+               "(tools/fetch_zig.py, or Project Dodo's package again), then prepare the game again with the same " +
+               "files and folder.\n" + what;
     };
 
     std::vector<std::string> base = {o.zig, "c++", "-target", t->triple, "-std=c++20", "-g0", "-w",

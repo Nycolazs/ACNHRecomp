@@ -73,4 +73,4 @@ if [ $SAVE = 1 ]; then
   [ -f private/acnh/users.txt ] && adb push private/acnh/users.txt "$D/" | tail -1
 fi
 
-say "done: open ACNH Recomp on the phone"
+say "done: open Project Dodo on the phone"

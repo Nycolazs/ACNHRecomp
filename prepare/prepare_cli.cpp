@@ -47,7 +47,7 @@ const char* kUsage =
     "usage: acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [options]\n"
     "       acnh_prepare GAME [--out DIR] [options]\n"
     "\n"
-    "Prepares the game folder ACNHRecomp plays, from the ExeFS and RomFS you extracted from your own copy of Animal\n"
+    "Prepares the game folder Project Dodo plays, from the ExeFS and RomFS you extracted from your own copy of Animal\n"
     "Crossing: New Horizons with update 3.0.3 (Ryujinx: right-click the game, Extract Data; yuzu or Eden: Dump RomFS,\n"
     "and Dump ExeFS in the debug settings). No keys, and no NSP, XCI or NCA file is ever read.\n"
     "\n"

@@ -19,6 +19,7 @@
 
 #include <nx/runtime.h>
 
+#include "brand.h"
 #include "platform.h"
 
 namespace nx {
@@ -74,7 +75,7 @@ std::string sysctl_string(const char* name) {
 
 std::string system_lines() {
     std::ostringstream s;
-    s << "ACNH Recomp " << NX_VERSION_STRING << "\n";
+    s << NX_PRODUCT_NAME " " << NX_VERSION_STRING << "\n";
 #if defined(__APPLE__)
     uint64_t mem = 0;
     size_t n = sizeof mem;

@@ -50,11 +50,11 @@ const Text kTexts[] = {
     {"prepare.input.missing", Severity::Error, "{} does not exist"},
     {"prepare.input.not_folder", Severity::Error, "{} is a file: pick the folder your emulator extracted into"},
     {"prepare.input.container", Severity::Error,
-     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA). ACNHRecomp does not read those: extract the ExeFS and RomFS "
+     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA). Project Dodo does not read those: extract the ExeFS and RomFS "
      "with your emulator (Ryujinx: right-click the game, Extract Data; yuzu or Eden: Dump RomFS, and Dump ExeFS in "
      "the debug settings), then pick the folders it wrote"},
     {"prepare.input.container_ignored", Severity::Warning,
-     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA): ACNHRecomp never reads those and leaves it where it is. The "
+     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA): Project Dodo never reads those and leaves it where it is. The "
      "game is prepared from the extracted ExeFS and RomFS only (to extract them: Ryujinx, right-click the game, "
      "Extract Data; yuzu or Eden, Dump RomFS, and Dump ExeFS in the debug settings)"},
     {"prepare.input.layout", Severity::Error,
@@ -82,14 +82,14 @@ const Text kTexts[] = {
      "This ExeFS is of another program ({}), not Animal Crossing: New Horizons (01006F8002326000)"},
     {"prepare.exefs.version", Severity::Info, "Animal Crossing: New Horizons {}"},
     {"prepare.exefs.version_302", Severity::Warning,
-     "Version 3.0.2: still accepted for the game folders made from it, but ACNHRecomp is made for update 3.0.3. "
+     "Version 3.0.2: still accepted for the game folders made from it, but Project Dodo is made for update 3.0.3. "
      "Install update 3.0.3 in your emulator and extract the ExeFS and RomFS again"},
     {"prepare.exefs.needs_303", Severity::Error,
-     "This ExeFS is version {}: ACNHRecomp needs update 3.0.3. Install update 3.0.3 in your emulator, then extract the "
-     "ExeFS and RomFS again (with the update applied)"},
+     "This ExeFS is version {}: Project Dodo needs update 3.0.3. Install update 3.0.3 in your emulator, then extract "
+     "the ExeFS and RomFS again (with the update applied)"},
     {"prepare.exefs.unknown_build", Severity::Error,
-     "This ExeFS's main (build id {}) is no version of Animal Crossing: New Horizons ACNHRecomp knows: it needs update "
-     "3.0.3. Install it in your emulator, then extract the ExeFS and RomFS again"},
+     "This ExeFS's main (build id {}) is no version of Animal Crossing: New Horizons Project Dodo knows: it needs "
+     "update 3.0.3. Install it in your emulator, then extract the ExeFS and RomFS again"},
     {"prepare.romfs.missing", Severity::Error, "The RomFS folder {} does not exist"},
     {"prepare.romfs.unreadable", Severity::Error, "The RomFS cannot be read: {}"},
     {"prepare.romfs.empty", Severity::Error, "The RomFS folder {} is empty"},

@@ -15,6 +15,7 @@
 
 #include <nx/runtime.h>
 
+#include "brand.h"
 #include "game_clock.h"
 #include "ini_key.h"
 #include "platform.h"
@@ -280,7 +281,7 @@ void log_environment() {
             if (v.size() > 120) v = v.substr(0, 117) + "...";
             list += (list.empty() ? "" : " ") + v;
         }
-    log("ACNHRecomp %s", NX_VERSION_STRING);  // the first line: which release a log a player sends came from
+    log(NX_PRODUCT_NAME " %s", NX_VERSION_STRING);  // the first line: which release a log a player sends came from
     log("config: environment: %s", list.empty() ? "no NX_* variables" : list.c_str());
 }
 
@@ -367,7 +368,7 @@ bool config_save() {
         if (logged != errno) logged = errno, log("config: cannot write %s (%s): settings are not saved", tmp.c_str(), std::strerror(errno));
         return false;
     }
-    std::fprintf(f, "# ACNHRecomp settings (edited by the settings screen; F1 or Minus+Plus in game)\n");
+    std::fprintf(f, "# Project Dodo settings (edited by the settings screen; F1 or Minus+Plus in game)\n");
     for (const auto& s : sections) {
         std::fprintf(f, "\n[%s]\n", s.c_str());
         for (const auto& e : g_entries)
