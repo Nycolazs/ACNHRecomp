@@ -458,10 +458,15 @@ int main() {
     CHECK(got.address == 0 && ntohs(got.port) == moved);
 
     // Errors keep their own numbers.
-    const int s = guest_socket();
+    int s = guest_socket();
     CHECK(guest(hostnet_Send, s, "x", 1, 0) == -1);
 #ifdef __linux__  // elsewhere: ENOTCONN
     CHECK(guest_errno() == kEDESTADDRREQ);
+    g_log.clear();
+    hostnet_report();
+    CHECK(has(g_log, "first error 89 sending, with no address"));
+    guest(hostnet_Close, s);
+    s = guest_socket();
     SockAddrIn all = {sizeof all, kAfInet, htons(9), htonl(0x7FFFFFFF), {}};  // loopback's: needs no network
     CHECK(guest(hostnet_SendTo, s, "x", 1, 0, &all, sizeof all) == -1);
     CHECK(guest_errno() == kEACCES);  // no SO_BROADCAST: refused here, nothing is sent
@@ -472,6 +477,18 @@ int main() {
     CHECK(guest_errno() == kENOTCONN || guest_errno() == kEDESTADDRREQ);
 #endif
     guest(hostnet_Close, s);
+
+    // A connected socket's sends count for the address it is connected to.
+    const int linked = guest_socket();
+    CHECK(guest(hostnet_Connect, linked, &to_peer, sizeof to_peer) == 0);
+    CHECK(guest(hostnet_Send, linked, "a", 1, 0) == 1 && guest(hostnet_Send, linked, "b", 1, 0) == 1);
+    const sockaddr_in linked_at = ipv4(INADDR_LOOPBACK, guest_port(linked));
+    sendto(peer, "c", 1, 0, reinterpret_cast<const sockaddr*>(&linked_at), sizeof linked_at);
+    guest_timeout(linked, 1, 0);
+    CHECK(guest(hostnet_Recv, linked, buf, sizeof buf, 0) == 1);
+    g_log.clear();
+    guest(hostnet_Close, linked);
+    CHECK(has(g_log, "127.0.x.x (loopback) 2 sent, 1 received"));
 
     // Nobody at the port: a UDP socket that is not connected does not report it (Windows would, without
     // SIO_UDP_CONNRESET), and it goes on receiving.

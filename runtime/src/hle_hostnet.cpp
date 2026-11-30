@@ -131,6 +131,7 @@ struct Host {
     std::atomic<bool> nonblock{false};  // as the game asked
     std::atomic<bool> no_keep{false};  // a new socket could not stand on it after the Close
     std::atomic<int64_t> rcv_us{0}, snd_us{0};  // a datagram socket's timeouts; 0: none
+    std::atomic<uint32_t> peer{0};  // a connected datagram socket's peer (host byte order), for its sends' count
     std::shared_ptr<UdpStats> udp;  // datagram sockets
 };
 
@@ -582,7 +583,8 @@ void report_udp(UdpStats& u, const sockaddr_in& me, const char* when) {
     std::string error;
     if (u.first_error) {
         error = "; first error " + std::to_string(u.first_error);
-        if (u.error_sending) error += " sending to " + masked_address(u.error_ip);
+        if (u.error_sending && !u.error_ip) error += " sending, with no address";
+        else if (u.error_sending) error += " sending to " + masked_address(u.error_ip);
         else error += " receiving";
     }
     const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - u.since);
@@ -661,7 +663,10 @@ void hostnet_Connect(CPU& c) {
     if (!h) return ret(c, fail(kEBADF));
     sockaddr_in in;
     if (!read_sockaddr(c.x[1], c.x[2], in)) return ret(c, fail(kEINVAL));
-    if (connect(h->s, reinterpret_cast<sockaddr*>(&in), sizeof in) == 0) return ret(c, 0);
+    if (connect(h->s, reinterpret_cast<sockaddr*>(&in), sizeof in) == 0) {
+        h->peer = ntohl(in.sin_addr.s_addr);
+        return ret(c, 0);
+    }
     int e = host_errno();
     if (h->closed) return ret(c, fail(kEBADF));
     if (e == kEAGAIN) e = kEINPROGRESS;  // Windows: a non-blocking connect reports WSAEWOULDBLOCK
@@ -704,7 +709,8 @@ int64_t do_send(int fd, uint64_t buf, uint64_t n, int flags, uint64_t to, uint64
             if (!wait_datagram(*h, flags, true, start)) return -1;
             continue;
         }
-        if (h->udp && has_to) h->udp->sent(ntohl(in.sin_addr.s_addr), reinterpret_cast<const void*>(buf), res);
+        if (h->udp)
+            h->udp->sent(has_to ? ntohl(in.sin_addr.s_addr) : h->peer.load(), reinterpret_cast<const void*>(buf), res);
         return res;
     }
 }
