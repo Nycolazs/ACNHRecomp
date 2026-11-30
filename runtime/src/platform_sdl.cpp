@@ -16,6 +16,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -464,8 +465,11 @@ uint32_t pick_file(const std::string& title, const char* extension) {
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, g_window);
         SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str());
-        SDL_DialogFileFilter filter = {extension, extension};
-        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, &filter);
+        // SDL reads the filter until its callback, after this returns: one for each extension, kept (main thread only).
+        static std::map<std::string, SDL_DialogFileFilter> filters;
+        auto [filter, added] = filters.try_emplace(extension);
+        if (added) filter->second = {filter->first.c_str(), filter->first.c_str()};
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, &filter->second);
         SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
         SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, picked, reinterpret_cast<void*>(uintptr_t(id)), props);
         SDL_DestroyProperties(props);
