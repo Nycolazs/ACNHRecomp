@@ -41,13 +41,15 @@ const char* const kNames[] = {"A", "B", "Y", "X", "ZR", "R", "L", "PLUS", "MINUS
 // pick, B run and cancel, X pockets, Y pick up), L/R (tool ring, camera) and ZL/ZR (NookPhone, reactions) along the
 // top corners, + and - at the top centre with the settings gear between them, and a small d-pad (tools, camera
 // zoom) at the bottom left, under where the stick usually lands. The rest of the left half is the stick.
+// Last, the right stick (the camera: up looks at the sky, for shooting stars), down and left of the face buttons as on
+// a Switch Lite, clear of Y and B (touch_right_stick_fits; touch_buttons leaves it out when it is off).
 const TouchButton kAcnh[] = {
     {0.915f, 0.700f, 0.080f, kA},     {0.835f, 0.845f, 0.080f, kB},     {0.835f, 0.555f, 0.080f, kX},
     {0.755f, 0.700f, 0.080f, kY},     {0.955f, 0.090f, 0.050f, kR},     {0.880f, 0.090f, 0.050f, kZR},
     {0.045f, 0.090f, 0.050f, kL},     {0.120f, 0.090f, 0.050f, kZL},    {0.560f, 0.070f, 0.040f, kPlus},
     {0.440f, 0.070f, 0.040f, kMinus}, {0.500f, 0.070f, 0.036f, kSettingsButton},
     {0.075f, 0.700f, 0.040f, kUp},    {0.075f, 0.900f, 0.040f, kDown},  {0.030f, 0.800f, 0.040f, kLeft},
-    {0.120f, 0.800f, 0.040f, kRight},
+    {0.120f, 0.800f, 0.040f, kRight}, {0.6935f, 0.865f, 0.095f, kTouchRightStick},
 };
 
 // kAcnh is drawn for 16:9. On another shape each button keeps its distance from its side of the screen (in screen
@@ -56,6 +58,10 @@ const TouchButton kAcnh[] = {
 // size (input.touch_size, or NX_TOUCH_SIZE: 50..150 %) scales every button and its distance from its corner (#42).
 constexpr float kAcnhAspect = 16.0f / 9.0f;
 constexpr size_t kAcnhCount = sizeof kAcnh / sizeof kAcnh[0];
+constexpr size_t kAcnhDpadRight = 14, kAcnhRightStick = kAcnhCount - 1;
+static_assert(kAcnhRightStick == 15);
+// How far from its centre a button, and the right stick, answers (radii): a little past the drawn edge.
+constexpr float kButtonReach = 1.35f, kStickReach = 1.2f;
 
 int env_int(const char* name, int fallback);
 
@@ -71,7 +77,7 @@ TouchButton fit_acnh(const TouchButton& b, float aspect, float s) {
     if (b.x < 0.3f) {
         dx = b.x * kAcnhAspect * s;
         o.x = dx / aspect;
-    } else if (b.x > 0.7f) {
+    } else if (b.x > 0.65f) {  // the right stick too: it stays beside the face buttons
         dx = (1.0f - b.x) * kAcnhAspect * s;
         o.x = 1.0f - dx / aspect;
     } else {
@@ -86,10 +92,10 @@ TouchButton fit_acnh(const TouchButton& b, float aspect, float s) {
 // The layout editor (Settings > Controls > Edit layout, #42) moves groups of buttons: the face buttons and the d-pad
 // as a whole, the others one by one. input.touch_layout = "FACE:dx,dy;DPAD:dx,dy;..." holds each moved group's offset
 // from its place above, in screen heights (so it means the same on any screen shape); empty: the default layout.
-const char* const kAcnhGroups[kAcnhCount] = {"FACE", "FACE", "FACE", "FACE", "R",    "ZR",   "L",    "ZL",
-                                             "PLUS", "MINUS", "GEAR", "DPAD", "DPAD", "DPAD", "DPAD"};
+const char* const kAcnhGroups[kAcnhCount] = {"FACE", "FACE", "FACE",  "FACE", "R",    "ZR",   "L",    "ZL",
+                                             "PLUS", "MINUS", "GEAR", "DPAD", "DPAD", "DPAD", "DPAD", "RSTICK"};
 
-const char* const kAcnhLabels[kAcnhCount] = {"A", "B", "X", "Y", "R", "ZR", "L", "ZL", "+", "-", "", "", "", "", ""};
+const char* const kAcnhLabels[kAcnhCount] = {"A", "B", "X", "Y", "R", "ZR", "L", "ZL", "+", "-", "", "", "", "", "", ""};
 
 struct Offset {
     std::string group;
@@ -130,6 +136,7 @@ void clamp_offset(const char* group, float aspect, float s, float& dx, float& dy
 // the bottom of the diamond and B (cancel, run) on the right, as the controller's buttons do (platform_android_input.cpp).
 // Their letters go with them (touch_label).
 std::atomic<bool> g_face_swapped{false};
+std::atomic<bool> g_right_stick_fits{false};  // in the layout made last
 
 // Two buffers: a new shape, size or layout is written into the one not handed out last (the input and present threads
 // read the layout without a lock; it changes only when a setting does).
@@ -162,6 +169,14 @@ const TouchButton* acnh_buttons(float aspect) {
         if (swap && (b.button == kA || b.button == kB)) b.button = b.button == kA ? kB : kA;
         buf[next][k] = b;
     }
+    const TouchButton& rs = buf[next][kAcnhRightStick];
+    const float inner = rs.r * kStickReach / aspect;
+    bool fits = touch_mirrored() ? rs.x + inner <= 0.5f : rs.x - inner >= 0.5f;
+    for (size_t k = 0; k < kAcnhRightStick; k++) {
+        const TouchButton& b = buf[next][k];
+        fits = fits && std::hypot((b.x - rs.x) * aspect, b.y - rs.y) >= b.r + rs.r;
+    }
+    g_right_stick_fits.store(fits, std::memory_order_relaxed);
     made_aspect = aspect, made_scale = s, made_layout = layout, made_swap = swap;
     g_face_swapped.store(swap, std::memory_order_relaxed);
     cur.store(next, std::memory_order_release);
@@ -224,6 +239,11 @@ bool touch_mirrored() {
 
 bool touch_stick_hidden() { return config_get_bool("input.touch_stick_hide", false); }
 
+bool touch_right_stick_fits(float aspect) {
+    acnh_buttons(aspect);
+    return g_right_stick_fits.load(std::memory_order_relaxed);
+}
+
 // NX_TOUCH_OPACITY (10..100, default 85): the drawn buttons' brightness relative to the original look.
 float touch_opacity_scale() {
     static const int env = env_int("NX_TOUCH_OPACITY", 0);
@@ -235,8 +255,10 @@ const TouchButton* touch_buttons(size_t& count, float aspect) {
     static const bool wonder = std::strcmp(game::kInfo.id, "wonder") == 0;
     static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
     if (acnh) {
-        count = kAcnhCount;
-        return acnh_buttons(aspect);
+        const TouchButton* b = acnh_buttons(aspect);
+        const bool fits = g_right_stick_fits.load(std::memory_order_relaxed);
+        count = config_get_bool("input.touch_rstick", fits) ? kAcnhCount : kAcnhRightStick;  // it is the last one
+        return b;
     }
     count = wonder ? wonder_buttons().size() : 0;
     return wonder ? wonder_buttons().data() : nullptr;
@@ -249,7 +271,7 @@ void touch_stick_rest(float aspect, bool mirrored, float& x, float& y, float& r)
     float dx = 0.15f * kAcnhAspect, cy = 0.72f;  // in heights from the side edge
     if (acnh) {
         // Beside the d-pad, not over it: its right arrow's outer edge, then the stick's radius and a gap.
-        const TouchButton right = acnh_buttons(aspect)[kAcnhCount - 1];
+        const TouchButton right = acnh_buttons(aspect)[kAcnhDpadRight];
         dx = right.x * aspect + right.r + r + 0.04f;
         cy = std::clamp(right.y - 0.14f, r, 1.0f - r);
     }
@@ -271,6 +293,10 @@ const char* touch_label(size_t index) {
 
 void touch_layout_move(const char* group, float dx, float dy, float aspect) {
     if (!(aspect > 0.5f && aspect < 5.0f)) aspect = kAcnhAspect;
+    // A right stick shown by default stays while a group moves over it (touch_right_stick_fits).
+    size_t n = 0;
+    touch_buttons(n, aspect);
+    if (n == kAcnhCount) config_set("input.touch_rstick", "1");
     std::vector<Offset> offsets = parse_layout(config_get("input.touch_layout", ""));
     bool found = false;
     for (Offset& o : offsets)
@@ -293,11 +319,13 @@ uint64_t touch_hit(float x, float y, float aspect) {
     const TouchButton* b = touch_buttons(n, aspect);
     uint64_t best = 0;
     float best_d = 1e9f;
+    bool right_stick = false;  // only where no button is: those answer as without it, wherever the player put them
     for (size_t k = 0; k < n; k++) {
         float d = std::hypot((x - b[k].x) * aspect, y - b[k].y) / b[k].r;
-        if (d < 1.35f && d < best_d) best = b[k].button, best_d = d;  // a little past the drawn edge still counts
+        if (b[k].button == kTouchRightStick) right_stick = d < kStickReach;
+        else if (d < kButtonReach && d < best_d) best = b[k].button, best_d = d;
     }
-    return best;
+    return best ? best : right_stick ? kTouchRightStick : 0;
 }
 
 #if !defined(__ANDROID__)

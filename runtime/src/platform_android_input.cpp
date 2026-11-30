@@ -61,10 +61,11 @@ PadState g_pad_buttons;  // controller state
 struct Touch {
     int32_t id;
     float x0, y0, x, y;
-    bool left;
-    uint64_t button;
+    bool left;        // the stick
+    uint64_t button;  // a drawn button, kTouchRightStick: the right stick
     bool run = false;      // the stick: holding the run button (read_pad)
     uint64_t past_ns = 0;  // the stick: when it went past the run distance, 0 while inside it
+    float reach = 1;       // the right stick: a full push (pixels)
 };
 std::vector<Touch> g_touches;
 float g_w = 1, g_h = 1;
@@ -198,11 +199,12 @@ int32_t on_input(android_app*, AInputEvent* e) {
         // controls turned off meanwhile) would otherwise keep its button held, or share the new finger's id.
         if (kind == AMOTION_EVENT_ACTION_DOWN) g_touches.clear();
         size_t drawn = 0;
-        touch_buttons(drawn, g_w / g_h);
+        const TouchButton* layout = touch_buttons(drawn, g_w / g_h);
         if (drawn) {  // a drawn layout (touch_layout.cpp): its buttons first, the rest of the left half is the stick
             uint64_t b = touch_hit(x / g_w, y / g_h, g_w / g_h);
             bool left = !b && (touch_mirrored() ? x > g_w * 0.5f : x < g_w * 0.5f);
             if (b || left) g_touches.push_back({AMotionEvent_getPointerId(e, index), x, y, x, y, left, b});
+            if (b == kTouchRightStick) g_touches.back().reach = std::max(1.0f, layout[drawn - 1].r * g_h);  // the last one
         } else {
             bool left = x < g_w * 0.5f;
             g_touches.push_back({AMotionEvent_getPointerId(e, index), x, y, x, y, left, left ? 0 : touch_button(x, y)});
@@ -276,6 +278,9 @@ void read_pad(PadState& p) {
                 t.run = now - t.past_ns >= kRunDelayNs;
             }
             if (t.run) p.buttons |= run;
+        } else if (t.button == kTouchRightStick) {  // from where it went down, as the stick
+            p.rx = int32_t(std::clamp((t.x - t.x0) / t.reach, -1.f, 1.f) * kStickMax);
+            p.ry = int32_t(std::clamp((t.y0 - t.y) / t.reach, -1.f, 1.f) * kStickMax);
         } else {
             p.buttons |= t.button;
         }
@@ -317,9 +322,11 @@ size_t touch_overlay(OverlayShape* out, size_t max) {
     if (g_gamepad || !touch_enabled()) return 0;
     const float shade = touch_opacity_scale();
     const Touch* stick = nullptr;
+    const Touch* rstick = nullptr;
     uint64_t held = 0;
     for (const auto& t : g_touches) {
         if (t.left) stick = &t;
+        if (t.button == kTouchRightStick) rstick = &t;
         held |= t.button | (t.run ? run_button() : 0);
     }
     // A button's letters ("A", "ZR", "+") in the glyphs present.frag draws: "ABXYRLZ+-"; nothing for the d-pad and gear.
@@ -333,14 +340,29 @@ size_t touch_overlay(OverlayShape* out, size_t max) {
         }
         return code;
     };
-    for (size_t i = 0; i < n && k < max; i++)
-        out[k++] = {b[i].x, b[i].y, b[i].r, std::min(1.0f, (held & b[i].button ? 0.5f : 0.2f) * shade), label_code(touch_label(i))};
-    if (stick && k + 2 <= max) {
-        float r = 0.12f, dx = (stick->x - stick->x0) / g_h, dy = (stick->y - stick->y0) / g_h;
+    // A stick under the thumb: its ring (radius r, screen heights) where the thumb went down, the knob where it is.
+    auto held_stick = [&](const Touch& t, float r, float knob, float ring_alpha) {
+        float dx = (t.x - t.x0) / g_h, dy = (t.y - t.y0) / g_h;
         float len = std::hypot(dx, dy), s = len > r ? r / len : 1.f;
+        out[k++] = {t.x0 / g_w, t.y0 / g_h, r, std::min(1.0f, ring_alpha * shade)};
+        out[k++] = {(t.x0 / g_h + dx * s) * g_h / g_w, t.y0 / g_h + dy * s, knob, std::min(1.0f, 0.45f * shade)};
+    };
+    for (size_t i = 0; i < n && k < max; i++) {
+        if (b[i].button == kTouchRightStick) {  // a ring with its knob, not a button
+            if (k + 2 > max) continue;
+            if (rstick) {
+                held_stick(*rstick, b[i].r, b[i].r * 0.45f, 0.14f);
+            } else {
+                out[k++] = {b[i].x, b[i].y, b[i].r, std::min(1.0f, 0.1f * shade)};
+                out[k++] = {b[i].x, b[i].y, b[i].r * 0.45f, std::min(1.0f, 0.2f * shade)};
+            }
+            continue;
+        }
+        out[k++] = {b[i].x, b[i].y, b[i].r, std::min(1.0f, (held & b[i].button ? 0.5f : 0.2f) * shade), label_code(touch_label(i))};
+    }
+    if (stick && k + 2 <= max) {
         // The ring lights up while the stick holds the run button (read_pad), as that button does.
-        out[k++] = {stick->x0 / g_w, stick->y0 / g_h, r, std::min(1.0f, (stick->run ? 0.3f : 0.14f) * shade)};
-        out[k++] = {(stick->x0 / g_h + dx * s) * g_h / g_w, stick->y0 / g_h + dy * s, 0.055f, std::min(1.0f, 0.45f * shade)};
+        held_stick(*stick, 0.12f, 0.055f, stick->run ? 0.3f : 0.14f);
     } else if (!stick && k < max && !touch_stick_hidden()) {  // Settings > Controls > Hide the stick at rest
         float sx, sy, sr;
         touch_stick_rest(g_w / g_h, touch_mirrored(), sx, sy, sr);

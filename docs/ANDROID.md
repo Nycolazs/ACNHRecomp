@@ -124,6 +124,8 @@ Open **ACNH Recomp** on the phone. The first start takes a minute or two: shader
   top corners; - and + at the top centre with the settings gear between them; a small d-pad bottom left. Slid past
   its ring for a moment, the stick also holds B (run; the ring lights up): *Run with the stick* in Settings >
   Controls turns that off. *Hide the stick at rest* draws it only while a thumb is on it.
+  The *Right stick* (the camera: up looks at the sky) is down and left of the face buttons. It is on by default only
+  where it covers no button and none of the left half; *Edit layout* moves it, and a button it overlaps comes first.
 - **A controller** (Bluetooth or USB) hides the touch controls by itself while it is connected. The settings can
   also hide them for good. *Confirm / cancel buttons* (Settings > Controls) puts the game's A on its bottom button
   (Xbox layout), and on the touch controls too. The controller vibrates (*Vibration* in Settings > Controls), where

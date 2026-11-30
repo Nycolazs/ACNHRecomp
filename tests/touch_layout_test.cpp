@@ -1,0 +1,163 @@
+// ACNH's drawn touch controls (runtime/src/touch_layout.cpp): the right stick on by default only where it is clear of
+// the buttons and of the stick's half, buttons and saved layouts as without it. Exit 0 when all pass.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include <nx/game.h>
+
+#include "config.h"
+#include "touch_layout.h"
+
+// What touch_layout.cpp reads: the game's id and the settings (config.cpp's, without the file).
+namespace nx {
+namespace game {
+const Info kInfo = {"acnh", "Animal Crossing: New Horizons", 0, "", ""};
+}
+
+static std::map<std::string, std::string> g_config;
+std::string config_get(const std::string& key, const std::string& fallback) {
+    auto it = g_config.find(key);
+    return it == g_config.end() ? fallback : it->second;
+}
+int config_get_int(const std::string& key, int fallback) {
+    auto it = g_config.find(key);
+    return it == g_config.end() ? fallback : std::atoi(it->second.c_str());
+}
+bool config_get_bool(const std::string& key, bool fallback) {
+    auto it = g_config.find(key);
+    return it == g_config.end() ? fallback : it->second == "1" || it->second == "true";
+}
+void config_set(const std::string& key, const std::string& value) { g_config[key] = value; }
+}  // namespace nx
+
+using namespace nx::plat;
+
+static int g_failed = 0;
+#define CHECK(c)                                                     \
+    do {                                                             \
+        if (!(c)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            g_failed++;                                              \
+        }                                                            \
+    } while (0)
+
+static const TouchButton* right_stick(const TouchButton* b, size_t n) {
+    for (size_t k = 0; k < n; k++)
+        if (b[k].button == kTouchRightStick) return &b[k];
+    return nullptr;
+}
+
+static void set(const char* key, const char* value) { nx::config_set(key, value); }
+static void unset(const char* key) { nx::g_config.erase(key); }
+
+// What the buttons alone answer at (x, y): touch_hit as it was before the right stick.
+static uint64_t button_hit(float x, float y, float aspect) {
+    size_t n = 0;
+    const TouchButton* b = touch_buttons(n, aspect);
+    uint64_t best = 0;
+    float best_d = 1e9f;
+    for (size_t k = 0; k < std::min<size_t>(n, 15); k++) {
+        const float d = std::hypot((x - b[k].x) * aspect, y - b[k].y) / b[k].r;
+        if (d < 1.35f && d < best_d) best = b[k].button, best_d = d;
+    }
+    return best;
+}
+
+// Every point that hit a button, or (the left half) the stick, still does; the right stick takes only the rest.
+static void check_hits(float aspect, bool left_half) {
+    int stolen = 0, half = 0;
+    for (float y = 0.005f; y < 1; y += 0.01f)
+        for (float x = 0.0025f; x < 1; x += 0.005f) {
+            const uint64_t was = button_hit(x, y, aspect), is = touch_hit(x, y, aspect);
+            if (was ? is != was : is && is != kTouchRightStick) stolen++;
+            if (!was && is && x < 0.5f) half++;
+        }
+    CHECK(stolen == 0);
+    if (left_half) CHECK(half == 0);
+}
+
+int main() {
+    const float a = 16.0f / 9.0f;
+    const float aspects[] = {1.1f, 4.0f / 3.0f, 16.0f / 10.0f, a, 2.0f, 20.0f / 9.0f, 21.0f / 9.0f};
+
+    // Not set: the right stick is there exactly where it fits, and then it takes nothing from a button or the stick.
+    for (const char* size : {"50", "75", "100", "125", "150"})
+        for (float aspect : aspects) {
+            set("input.touch_size", size);
+            size_t n = 0;
+            const TouchButton* b = touch_buttons(n, aspect);
+            const TouchButton* rs = right_stick(b, n);
+            CHECK(n == (touch_right_stick_fits(aspect) ? 16u : 15u));
+            CHECK((rs != nullptr) == touch_right_stick_fits(aspect));
+            check_hits(aspect, true);
+            if (!rs) continue;
+            CHECK(touch_hit(rs->x, rs->y, aspect) == kTouchRightStick);
+            CHECK((1 - rs->x) * aspect >= rs->r && rs->y - rs->r >= 0 && rs->y + rs->r <= 1);
+            for (size_t k = 0; k < n; k++) {
+                if (&b[k] == rs) continue;
+                CHECK(std::hypot((b[k].x - rs->x) * aspect, b[k].y - rs->y) >= b[k].r + rs->r);
+                CHECK(touch_hit(b[k].x, b[k].y, aspect) == b[k].button);
+            }
+        }
+    unset("input.touch_size");
+    for (float aspect : aspects) CHECK(touch_right_stick_fits(aspect) == (aspect > 1.3f));
+    set("input.touch_size", "150");
+    CHECK(!touch_right_stick_fits(a));
+    unset("input.touch_size");
+
+    // The setting decides over that; off, the layout ends before the right stick and nothing answers there.
+    size_t n = 0;
+    const TouchButton at = *right_stick(touch_buttons(n, a), 16);
+    set("input.touch_rstick", "0");
+    touch_buttons(n, a);
+    CHECK(n == 15 && touch_hit(at.x, at.y, a) == 0);
+    unset("input.touch_rstick");
+
+    // A layout saved before the right stick, its face buttons where the right stick goes: the buttons are where they
+    // were, and there is no right stick, unless it is turned on: then a button it overlaps comes first.
+    set("input.touch_layout", "FACE:-0.3000,0.0000;L:0.1000,0.2000");
+    const TouchButton* b = touch_buttons(n, a);
+    CHECK(n == 15);
+    CHECK(std::fabs((b[0].x - 0.915f) * a + 0.3f) < 1e-3f && std::fabs(b[0].y - 0.700f) < 1e-4f);
+    CHECK(std::fabs(b[6].y - 0.290f) < 1e-4f);
+    check_hits(a, true);
+    set("input.touch_rstick", "1");
+    touch_buttons(n, a);
+    CHECK(n == 16);
+    check_hits(a, false);
+    unset("input.touch_rstick");
+    unset("input.touch_layout");
+
+    // Every group in the layout editor (settings.cpp reads touch_group for each button), the right stick its own.
+    b = touch_buttons(n, a);
+    for (size_t k = 0; k < n; k++) CHECK(touch_group(k) != nullptr);
+    touch_layout_move("RSTICK", -0.1f, -0.1f, a);
+    b = touch_buttons(n, a);
+    const TouchButton* moved = right_stick(b, n);
+    CHECK(moved && std::fabs((moved->x - at.x) * a + 0.1f) < 1e-3f && std::fabs(moved->y - at.y + 0.1f) < 1e-3f);
+    CHECK(std::fabs(b[0].x - 0.915f) < 1e-4f);  // A stays
+    // Dragged over it, the face buttons do not make it vanish.
+    touch_layout_move("FACE", -0.3f, 0.0f, a);
+    touch_buttons(n, a);
+    CHECK(n == 16);
+    touch_layout_move("RSTICK", 5.0f, 0.9f, a);  // not off the screen
+    moved = right_stick(touch_buttons(n, a), 16);
+    CHECK(moved && (1 - moved->x) * a - moved->r >= -1e-4f && moved->y + moved->r <= 1 + 1e-4f);
+    unset("input.touch_layout");
+    unset("input.touch_rstick");
+
+    // Hide the stick at rest: off unless set.
+    CHECK(!touch_stick_hidden());
+    set("input.touch_stick_hide", "1");
+    CHECK(touch_stick_hidden());
+
+    if (g_failed) std::printf("%d check(s) failed\n", g_failed);
+    else std::printf("touch_layout: all checks passed\n");
+    return g_failed ? 1 : 0;
+}

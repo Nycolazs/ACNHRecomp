@@ -501,6 +501,12 @@ void touch_layout_editor() {
     for (size_t k = 0; k < n; k++) {
         const ImVec2 c(p0.x + b[k].x * w, p0.y + b[k].y * h);
         const bool hot = held && std::strcmp(held, plat::touch_group(k)) == 0;
+        if (b[k].button == plat::kTouchRightStick) {  // a ring with its knob, as it is drawn
+            const ImU32 col = hot ? rgb(246, 170, 40, 230) : rgb(255, 255, 255, 150);
+            dl->AddCircle(c, b[k].r * h, col, 0, 2.0f * g_scale);
+            dl->AddCircleFilled(c, b[k].r * 0.45f * h, col);
+            continue;
+        }
         dl->AddCircleFilled(c, b[k].r * h, hot ? rgb(246, 170, 40, 230) : rgb(255, 255, 255, 150));
         const char* label = plat::touch_label(k);
         if (*label) {
@@ -1330,6 +1336,10 @@ void page_controls() {
     row("controls.touch_stick_hide", "controls.touch_stick_hide.desc",
         [&](float w) { toggle("input.touch_stick_hide", false, w); });
     if (plat::touch_group(0)) {
+        row("controls.touch_rstick", "controls.touch_rstick.desc", [&](float w) {
+            const ImVec2 d = ImGui::GetIO().DisplaySize;
+            toggle("input.touch_rstick", plat::touch_right_stick_fits(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
+        });
         row("controls.touch_layout", "controls.touch_layout.desc", [&](float w) {
             if (button(tr(g_touch_edit ? "controls.touch_layout.done" : "controls.touch_layout.edit"), w))
                 g_touch_edit = !g_touch_edit;
