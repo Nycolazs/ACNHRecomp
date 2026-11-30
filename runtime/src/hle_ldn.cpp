@@ -21,6 +21,7 @@
 
 #include "platform.h"
 #include "config.h"
+#include "hle_hostnet.h"
 #include "hle_ldn.h"
 #include "kernel.h"
 #include "nextendo.h"
@@ -188,6 +189,7 @@ void Initialize(CPU& c) {
         return void(c.x[0] = kLdnDeviceDisabled);
     }
     g_session = true;
+    hostnet_release_kept();  // after it, and with no lock held
 #if defined(__ANDROID__)
     plat::wifi_multicast(true);  // the searches are broadcasts, which a phone's Wi-Fi drops without the lock
 #endif
@@ -201,6 +203,7 @@ void Finalize(CPU& c) {
     if (enabled()) {  // whatever the setting says by now: the link and the port end with the session
         link_stop();
         vsock_reset();
+        hostnet_local_play_ended();  // before g_session is false: the game shows the session's error after this
     }
 #if defined(__ANDROID__)
     plat::wifi_multicast(false);
