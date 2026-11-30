@@ -297,6 +297,34 @@ bool park(const HostSock& hs) {
     return true;
 }
 
+// A parked socket handed back stands for the one the game just made: that one's options (the game sets them before
+// Bind), none left from before, and an empty queue, as a datagram that came to the closed socket is lost on a console.
+void renew_parked(sock_t kept, sock_t fresh) {
+    for (int opt : {SO_BROADCAST, SO_RCVBUF, SO_SNDBUF, SO_RCVTIMEO, SO_SNDTIMEO}) {
+        char v[32];  // an int, a DWORD or a timeval, as the host gives it
+        socklen_t n = sizeof v;
+        if (getsockopt(fresh, SOL_SOCKET, opt, v, &n) != 0) continue;
+#if defined(__linux__)
+        if (opt == SO_RCVBUF || opt == SO_SNDBUF) {  // Linux reports twice the size it was given
+            int size;
+            std::memcpy(&size, v, sizeof size);
+            size /= 2;
+            std::memcpy(v, &size, sizeof size);
+        }
+#endif
+        setsockopt(kept, SOL_SOCKET, opt, v, n);
+    }
+    set_nonblocking(kept, true);  // Bind sets the new socket's mode after this
+    char byte;
+    for (int i = 0; i < 4096; i++) {  // bounded: a peer may be sending all along
+        if (recv(kept, &byte, 1, 0) >= 0) continue;
+#ifdef _WIN32
+        if (WSAGetLastError() == WSAEMSGSIZE) continue;  // longer than a byte: taken off the queue all the same
+#endif
+        break;
+    }
+}
+
 // The parked socket for this port, taken out of the list; kBadSock if none.
 sock_t unpark(uint16_t port) {
     reap_parked();
@@ -331,6 +359,7 @@ void hostnet_Bind(CPU& c) {
         if (in.sin_port && g_socks[i].type == kSockDgram) {
             const sock_t kept = unpark(ntohs(in.sin_port));
             if (kept != kBadSock) {  // same socket, same router mapping; the fresh one goes
+                renew_parked(kept, g_socks[i].s);
                 sock_close(g_socks[i].s);
                 g_socks[i].s = kept;
                 set_nonblocking(kept, g_socks[i].nonblock);
