@@ -788,6 +788,7 @@ void hostnet_SetLastErrno(CPU& c) {
 void hostnet_Shutdown(CPU& c) {
     const Call h(int(c.x[0]));
     if (!h) return ret(c, fail(kEBADF));
+    h->no_keep = true;  // whatever the host answers: Linux says ENOTCONN and shuts it all the same
     // SHUT_RD/WR/RDWR are 0/1/2 on the Switch and on every host (SD_RECEIVE/SEND/BOTH on Windows).
     if (shutdown(h->s, int(c.x[1])) != 0) return ret(c, call_fail(*h));
     ret(c, 0);

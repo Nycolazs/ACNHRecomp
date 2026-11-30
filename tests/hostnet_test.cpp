@@ -263,6 +263,28 @@ static void reuse_test() {
 #endif
 }
 
+// A socket that went through Shutdown reads as closed for good: the next one at its port does not start from it.
+static void shutdown_test() {
+    for (const int how : {0, 1, 2}) {
+        const int old = guest_socket();
+        CHECK(guest_bind(old, 0) == 0);
+        const uint16_t port = guest_port(old);
+        guest(hostnet_Shutdown, old, how);  // ENOTCONN on Linux, which shuts it all the same
+        guest(hostnet_Close, old);
+        const int next = guest_socket();
+        guest_timeout(next, 0, 50000);
+        CHECK(guest_bind(next, port) == 0);
+        char b[8];
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(guest(hostnet_Recv, next, b, sizeof b, 0) == -1 && guest_errno() == kEAGAIN);
+        CHECK(ms_since(t0) >= 49);
+        SockAddrIn self = loopback(port);
+        CHECK(guest(hostnet_SendTo, next, "x", 1, 0, &self, sizeof self) == 1);
+        CHECK(guest(hostnet_Recv, next, b, sizeof b, 0) == 1);
+        guest(hostnet_Close, next);
+    }
+}
+
 // Calls, closes, binds and reports at once: for ThreadSanitizer and AddressSanitizer.
 static void stress_test() {
     const int fixed = guest_socket();
@@ -416,6 +438,7 @@ int main() {
     sock_close(peer);
     std::this_thread::sleep_for(Ms(3100));  // the sockets kept so far have expired: there is room for these
     reuse_test();
+    shutdown_test();
     stress_test();
     if (!g_failed) std::printf("hostnet_test: all passed\n");
     return g_failed ? 1 : 0;
