@@ -115,6 +115,8 @@ fi
   echo "Nextendo Online): https://github.com/Mbed-TLS/mbedtls (Apache 2.0, text in LICENSE-mbedtls.txt). Zstandard (linked"
   echo "into acnh, for NookKit patches): https://github.com/facebook/zstd (BSD 3-clause, LICENSE-zstd.txt)."
   echo
+  texts=$(cd "$DIR" && ls LICENSE-lib*.txt LICENSE-vulkan-loader*.txt LICENSE-molten-vk*.txt 2>/dev/null | tr '\n' ' ')
+  [ -z "$texts" ] || { echo "The licence texts that came with the libraries above: $texts"; echo; }
   echo "Built into the launcher and acnh_prepare (the preparation of the game folder): Capstone 5.0.7, which the"
   echo "recompiler disassembles the game's code with (https://www.capstone-engine.org, BSD 3-clause, with LLVM's licence"
   echo "for its tables: LICENSE-capstone.txt, LICENSE-capstone-llvm.txt); and tmouh's \"ACNH 60 FPS + SpeedFix\" patches of"
@@ -133,4 +135,6 @@ fi
   echo "(tools/shaders/spirv_harness): Ryujinx's shader translator (Ryubing, https://codeberg.org/Software_arch/Ryubing, MIT,"
   echo "LICENSE-Ryubing.txt, which also covers a part of acnh; with its Spv.Generator, LICENSE-Spv.Generator.txt) with"
   echo "this project's extraction of the game's shaders, compiled ahead of time with .NET (https://dot.net, MIT)."
+  [ -z "$(find "$DIR" -name LICENSE-dotnet.txt)" ] ||
+    echo ".NET's licence and third-party notices are beside it (LICENSE-dotnet.txt, THIRD-PARTY-NOTICES-dotnet.txt)."
 } | sed "s/\$/${EOL%$'\n'}/" > "$DIR/THIRD-PARTY.txt"

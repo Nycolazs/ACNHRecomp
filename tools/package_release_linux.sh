@@ -48,6 +48,12 @@ for lib in libSDL3.so.0 libvpx.so libvorbis.so.0 libogg.so.0; do
     path=$(ldd "$R/acnh" "$R/ACNHRecomp Launcher" | awk -v l="$lib" 'index($1, l) == 1 {print $3; exit}')
     [ -f "$path" ] || { echo "$lib: not linked (ldd)"; exit 1; }
     cp -L "$path" "$R/$(basename "$path")"
+    # Its licence (BSD; SDL3's zlib licence asks for none): Debian and Ubuntu packages have it in their copyright
+    # file. A library no dpkg package owns (another system, one built here) only warns.
+    [ "$lib" = libSDL3.so.0 ] && continue
+    pkg=$(dpkg -S "$(readlink -f "$path")" 2>/dev/null | head -1 | cut -d: -f1)
+    if [ -n "$pkg" ]; then tools/copy_notice.sh "$R" "${lib%%.so*}" required "/usr/share/doc/$pkg/copyright"
+    else tools/copy_notice.sh "$R" "${lib%%.so*}" optional; fi
 done
 for f in "$R/acnh" "$R/ACNHRecomp Launcher" "$R"/lib*.so*; do patchelf --set-rpath '$ORIGIN' "$f"; done
 echo "needs: $(objdump -T "$R/acnh" "$R/ACNHRecomp Launcher" "$R/acnh_prepare" "$R"/lib*.so* | grep -o 'GLIBC_[0-9.]*\|GLIBCXX_[0-9.]*' |

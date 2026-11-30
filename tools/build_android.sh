@@ -171,6 +171,19 @@ cp "$BUILD/_deps/zstd-src/LICENSE" "$OUT/assets/licenses/LICENSE-zstd.txt"
 cp "$BUILD/_deps/adrenotools-src/LICENSE" "$OUT/assets/licenses/LICENSE-adrenotools.txt"
 cp "$BUILD/_deps/adrenotools-src/lib/linkernsbypass/LICENSE" "$OUT/assets/licenses/LICENSE-linkernsbypass.txt"
 cp "$NDK/NOTICE.toolchain" "$OUT/assets/licenses/NOTICE-ndk-toolchain.txt"
+# .NET's, from the runtime package the shader tool was built with (tools/build_shader_tool.py leaves them beside it)
+for f in LICENSE-dotnet.txt THIRD-PARTY-NOTICES-dotnet.txt; do
+  [ -f "$TOOLS/shaders/$f" ] && cp "$TOOLS/shaders/$f" "$OUT/assets/licenses/" ||
+    echo "WARNING: no $f beside the shader tool: before a release, delete $TOOLS/shaders so that it is built again"
+done
+# Turnip: Mesa's own licence documents, of the release the driver says it is (no list of what each of its files has)
+if [ -f "$OUT/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
+  MESA_VER=$(sed -n 's/^TAG=mesa-//p' tools/build_turnip.sh)
+  grep -aqF "Mesa $MESA_VER " "$TURNIP" && [ -f "third_party/licenses/mesa-$MESA_VER/license.rst" ] ||
+    { echo "ERROR: no licence documents of this Turnip's Mesa: put docs/license.rst and licenses/ of the release it was"
+      echo "built from in third_party/licenses/mesa-<version> (tools/build_turnip.sh: $MESA_VER)"; exit 1; }
+  cp -r "third_party/licenses/mesa-$MESA_VER" "$OUT/assets/licenses/mesa"
+fi
 (cd "$OUT" && zip -q -r base.apk lib classes.dex && zip -q -r -0 base.apk assets)
 "$BT/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"
 KEY=private/android-debug.keystore
