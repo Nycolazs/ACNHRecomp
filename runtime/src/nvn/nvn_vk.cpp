@@ -76,6 +76,8 @@ bool g_dynamic_rendering = true;  // vkCmdBeginRendering usable (core 1.3 or VK_
 // its dynamic rendering (vk_intel_windows_legacy, nvn_renderpass.cpp).
 bool g_intel_windows_legacy = false;
 std::atomic<bool> g_fifo{false};    // the swapchain presents in FIFO (VSync): present_vsync_paced
+uint64_t g_shown_frames = 0;  // game frames given to the window (under the GPU lock, as gpu_present)
+std::atomic<bool> g_frame_shown{true};  // the last game frame was one of them (vsync_frame_cap)
 std::atomic<bool> g_picture{false};  // a frame with something on it was presented (present_image)
 bool g_display_timing = false;      // VK_GOOGLE_display_timing enabled
 bool g_integrated = false;
@@ -1418,6 +1420,7 @@ void present_image(const int32_t* crop, Record&& record) {
     }
     parts.mark(4);
     parts.done(real);
+    if (real && (handed || r >= 0)) g_shown_frames++;
     if (real) plat::frame_presented();  // cores, CPU time, present intervals (frame_stats.cpp)
     if (shown_now) {
         log("nvn/vk: first picture at present %llu", (unsigned long long)presents);
@@ -1503,7 +1506,7 @@ uint64_t vsync_frame_cap(uint64_t now, uint64_t asked) {
     if (!g_picture) return now;
     static FrameCap cap;
     const bool timer = cap.timer();
-    const uint64_t at = cap.frame(now, asked, plat::window_shown_count());
+    const uint64_t at = cap.frame(now, asked, plat::window_shown_count(), !plat::window_minimized() && g_frame_shown);
     static int logged = 0;
     if (cap.timer() != timer && logged < 20) {
         logged++;
@@ -1536,6 +1539,10 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     std::unique_lock lk(g_gpu);
     framegen_update();  // the settings screen's choice, the same for all of this frame's presents (nvn_framegen.cpp)
     g_replay_presents++;
+    struct Shown {  // whichever way this returns
+        uint64_t before = g_shown_frames;
+        ~Shown() { g_frame_shown = g_shown_frames != before; }
+    } shown;
     {  // this frame's replay work and uploads, from the window's running sums (log_timing clears them)
         static uint64_t work0 = 0, up0 = 0, pres0 = 0, fence0 = 0;
         uint64_t work = g_timing.replay_ns + g_timing.encode_ns + g_timing.fence_ns, up = g_timing.upload_bytes;

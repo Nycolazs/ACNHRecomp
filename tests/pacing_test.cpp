@@ -47,7 +47,7 @@ struct Game {
         taken[n++ % 6] = last_taken;
         if (!capped) return;
         const bool timer = cap.timer();
-        const uint64_t at = cap.frame(now, uint64_t(interval * kTick), shown);
+        const uint64_t at = cap.frame(now, uint64_t(interval * kTick), shown, true);
         held |= at != now;
         now = std::max(now, at);
         switches += cap.timer() != timer;
@@ -122,6 +122,108 @@ void cap_lets_go() {
     g.period = 1;
     g.run(60);
     EXPECT(!g.cap.timer());
+}
+
+// Minimized, then back on a display where vsync works: as if the cap had never been there.
+void cap_minimized() {
+    for (double interval : {1.0, 2.0})
+        for (int seconds = 1; seconds <= 30; seconds++) {
+            Game g;
+            g.interval = g.period = interval;
+            g.run(20);
+            for (int times = 0; times < 20; times++) {  // minimized again and again
+                const uint64_t asked = uint64_t(interval * kTick), from = g.now;
+                int frames = 0;
+                for (; g.now - from < seconds * 1000 * kMs; frames++) {
+                    g.now += 3 * kMs;
+                    g.now = std::max(g.now, g.cap.frame(g.now, asked, g.shown, false));
+                    EXPECT(!g.cap.timer());
+                }
+                EXPECT(frames <= int((g.now - from) / asked) + 2);  // at the rate asked for, with no reserve
+                g.shown++;
+                g.held = false;
+                g.run(seconds % 3 ? 5 : 70);
+                EXPECT(!g.held && !g.cap.timer());
+            }
+            EXPECT(g.switches == 0);
+        }
+    Game g;  // vsync does not work, before, while and after it is minimized
+    g.period = 0;
+    g.run(30);
+    EXPECT(g.cap.timer());
+    for (int k = 0; k < 20000; k++) g.now = std::max(g.now, g.cap.frame(g.now + 3 * kMs, kTick, g.shown, false));
+    EXPECT(g.cap.timer());
+    EXPECT(g.run(60) < 1.06);
+}
+
+// Covered: presented, but not held to the refresh. The event that says it is seen again is used once the timer has been
+// on for 10 s, however early it came, and doing this again and again does not lengthen the wait for a retry.
+void cap_covered() {
+    for (double interval : {1.0, 2.0})
+        for (int seconds = 1; seconds <= 30; seconds++) {
+            Game g;
+            g.interval = g.period = interval;
+            g.run(100);
+            for (int times = 0; times < 20; times++) {
+                g.period = 0;
+                g.run(seconds);
+                if (g.cap.timer()) EXPECT(g.cap.retry() - g.now <= 60'000 * kMs);
+                g.period = interval;
+                g.shown++;
+                g.run(11);
+                EXPECT(!g.cap.timer());
+                g.run(20);
+                EXPECT(!g.cap.timer());
+            }
+        }
+}
+
+// The game goes from 30 to 60 fps or back, also right after a retry: no frame waits longer than one of its own.
+void cap_interval_changes() {
+    for (int after = 0; after < 60; after++) {
+        FrameCap cap;
+        uint64_t now = 1'000'000'000, longest = 0;
+        while (!cap.timer()) now = cap.frame(now + kMs, 2 * kTick, 0, true);
+        while (cap.timer()) now = cap.frame(now + kMs, 2 * kTick, 0, true);
+        for (int k = 0; k < 200; k++) {
+            const uint64_t asked = k < after || k % 50 < 10 ? 2 * kTick : kTick, from = now + kMs;
+            now = cap.frame(from, asked, 0, true);
+            if (!cap.timer() && k) longest = std::max(longest, (now - from) / (asked / 1000));
+        }
+        EXPECT(longest <= 1000);  // thousandths of what was asked for
+    }
+    // Changing all the time is no way around the cap.
+    FrameCap cap;
+    uint64_t now = 1'000'000'000, asked_total = 0;
+    const uint64_t start = now;
+    for (int k = 0; k < 20000; k++) {
+        const uint64_t asked = k % 2 ? kTick : 2 * kTick;
+        now = cap.frame(now + kMs, asked, 0, true), asked_total += asked;
+    }
+    EXPECT(double(asked_total) / double(now - start) < 1.06);
+    // Where vsync works, the changes hold nothing either.
+    Game with, without(false);
+    for (Game* g : {&with, &without}) {
+        std::mt19937 rng(7);
+        for (int k = 0; k < 100000; k++) {
+            if (rng() % 100 == 0) g->interval = 1 + rng() % 2, g->period = g->interval * 0.97;
+            g->frame(rng() % 50 == 0 ? rng() % (300 * kMs) : rng() % (14 * kMs));
+        }
+    }
+    EXPECT(!with.held && with.now == without.now && with.switches == 0);
+}
+
+// No vsync, and a 60 ms stall (120 at 30 fps) about every second: still the timer, soon.
+void cap_stalls() {
+    for (double interval : {1.0, 2.0}) {
+        Game g;
+        g.interval = interval, g.period = 0;
+        std::mt19937 rng(3);
+        const uint64_t start = g.now;
+        while (!g.cap.timer() && g.now - start < 120'000 * kMs)
+            g.frame(rng() % 60 == 0 ? uint64_t(interval) * 60 * kMs : 3 * kMs);
+        EXPECT(g.cap.timer());
+    }
 }
 
 // `frames` frames with repeats, like the last one of each part; how many times it logged.
@@ -285,6 +387,10 @@ int main() {
     cap_does_nothing();
     cap_holds();
     cap_lets_go();
+    cap_minimized();
+    cap_covered();
+    cap_interval_changes();
+    cap_stalls();
     slow_presents();
     vblanks_as_before();
     vblanks_measured_again();
