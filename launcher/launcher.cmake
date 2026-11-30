@@ -32,7 +32,7 @@ add_executable(acnhrecomp_launcher WIN32
 # The launcher's fonts (assets/fonts), compiled in as byte arrays so no release has to ship them: Fredoka for titles
 # and buttons, Nunito for text (SIL OFL), the look of ACNHRecomp-Importer; and Lucide's icons (ISC), the launcher's
 # 24 of them only: Lucide-launcher.ttf is lucide-static 1.74.0's lucide.ttf subset with fontTools to their codepoints
-# (launcher/IconsLucide.h, from IconFontCppHeaders), without its GSUB/GPOS/GDEF tables.
+# (runtime/src/ui/IconsLucide.h, from IconFontCppHeaders), without its GSUB/GPOS/GDEF tables.
 set(NX_LAUNCHER_GEN "${CMAKE_BINARY_DIR}/launcher_gen")
 foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
     set(ttf "${CMAKE_SOURCE_DIR}/assets/fonts/${font}.ttf")

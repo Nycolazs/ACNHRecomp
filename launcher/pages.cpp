@@ -44,7 +44,7 @@
 #include "ui/i18n.h"
 #include "ui/theme.h"
 
-#include "IconsLucide.h"  // IconFontCppHeaders: the codepoints of assets/fonts/Lucide-launcher.ttf
+#include "ui/IconsLucide.h"  // IconFontCppHeaders: the codepoints of assets/fonts/Lucide-launcher.ttf
 
 namespace launcher {
 
