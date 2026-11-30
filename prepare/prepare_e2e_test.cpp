@@ -502,7 +502,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(sh(q(cli) + " " + q(in) + " --dlc " + q(s(hhp) + ":0") + " --out " + q(work / "out3")) == 64);
     set_env("NX_PREPARE_SKIP_RECOMP", nullptr);
 
-    std::puts("the level of an x86-64 library");
+    std::puts("the level of an x86-64 library, and its replacement");
     const fs::path lv = work / "levels", lvd = lv / "game" / "linux-x64", lvl = lvd / "libacnh_game.so";
     auto level = [&] { return gl::library_x86_level(s(lv), "linux-x64"); };
     write_text(lvl, "old");
@@ -527,6 +527,46 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     }
     for (const char* f : {"cpu.txt", "rev.txt"}) fs::remove(lvd / f);
     CHECK(level() == 3);  // every library from before the levels
+
+    std::string err;
+    auto install = [&](int x86_level) {
+        write_text(lvd / "new.part", "new" + std::to_string(x86_level));
+        return gl::install_library(s(lv), "linux-x64", s(lvd / "new.part"), kId303, x86_level, err);
+    };
+    CHECK(install(2) && level() == 2 && text(lvl) == "new2" && first_line(lvd / "rev.txt") == "4 x86-64-v2");
+    int rev = 0;
+    std::ifstream(lvd / "rev.txt") >> rev;  // as ACNHRecomp 0.11 reads it
+    CHECK(rev == 4 && gl::library_current(s(lv), "linux-x64", kId303, 2));
+    write_text(lvd / "rev.txt", "4\n");  // its own v3 library, built over this one: cpu.txt stays
+    CHECK(level() == 3);
+    CHECK(install(2) && level() == 2);
+    CHECK(install(3) && level() == 3 && text(lvl) == "new3" && first_line(lvd / "rev.txt") == "4");
+    CHECK(first_line(lvd / "cpu.txt") == "x86-64-v3" && gl::library_current(s(lv), "linux-x64", kId303, 3));
+    CHECK(install(2) && level() == 2);
+    // the library cannot be replaced (the game has it open on Windows; here, what is linked is gone): it stays, as
+    // x86-64-v2, whatever was to replace it
+    for (int to : {3, 2}) {
+        CHECK(!gl::install_library(s(lv), "linux-x64", s(lvd / "missing.part"), kId303, to, err) && !err.empty());
+        CHECK(level() == 2 && text(lvl) == "new2" && !fs::exists(lvd / "cpu.txt.old"));
+    }
+    // cpu.txt cannot be set aside (a folder in the way): nothing is replaced
+    fs::create_directories(lvd / "cpu.txt.old" / "x");
+    CHECK(!install(3) && level() == 2 && text(lvl) == "new2");
+    fs::remove_all(lvd / "cpu.txt.old");
+    // a file beside the new library cannot be written: said, and x86-64-v3 is never taken for x86-64-v2
+    for (const char* f : {"abi.txt", "rev.txt", "build.txt", "cpu.txt"}) {
+        CHECK(install(2) && level() == 2);
+        fs::create_directories(lvd / (std::string(f) + ".part") / "x");
+        err.clear();
+        CHECK(!install(3) && err.find(f) != std::string::npos);
+        CHECK(level() == 3 && text(lvl) == "new3");
+        fs::remove_all(lvd / (std::string(f) + ".part"));
+    }
+    CHECK(install(2) && level() == 2 && install(3) && level() == 3);
+    const fs::path arm = lv / "game" / "android-arm64";  // ARM: no level
+    write_text(arm / "new.part", "arm");
+    CHECK(gl::install_library(s(lv), "android-arm64", s(arm / "new.part"), kId303, 0, err));
+    CHECK(first_line(arm / "rev.txt") == "4" && !fs::exists(arm / "cpu.txt") && gl::library_x86_level(s(lv), "android-arm64") == 0);
 
     std::vector<std::string> p;
     std::string bad;

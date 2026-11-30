@@ -588,6 +588,53 @@ bool library_current(const std::string& out, const std::string& target, const st
     return build_id.empty() || library_build_id(out, target) == build_id;
 }
 
+// The whole text or the file as it was: written beside it, then renamed over it.
+static bool write_text(const fs::path& file, const std::string& text, std::string& error) {
+    const fs::path part = u8p(u8s(file) + ".part");
+    std::error_code ec;
+    std::ofstream f(part, std::ios::binary | std::ios::trunc);
+    f << text;
+    f.close();
+    if (f) {
+        fs::rename(part, file, ec);
+        if (!ec) return true;
+    }
+    error = "cannot write " + u8s(file) + (ec ? ": " + ec.message() : "");
+    fs::remove(part, ec);
+    return false;
+}
+
+bool install_library(const std::string& out, const std::string& target, const std::string& part,
+                     const std::string& build_id, int x86_level, std::string& error) {
+    const Target* t = find_target(target);
+    if (!t) return error = "no such target: " + target, false;
+    const fs::path dir = u8p(out) / "game" / t->name, lib = dir / t->lib_name, cpu = dir / "cpu.txt",
+                   aside = dir / "cpu.txt.old";
+    const bool v2 = x86_level == nx::x86::kV2;
+    std::error_code ec, e2;
+    // At every step, the files say x86-64-v2 (library_level.h) only of a library that is: cpu.txt goes before a
+    // library that is not takes the place of one that may be, comes back when it could not, and is written last.
+    fs::remove(aside, ec);
+    bool moved = false;
+    if (!v2) {
+        fs::rename(cpu, aside, ec);
+        moved = !ec;
+        if (ec && ec != std::errc::no_such_file_or_directory)
+            return error = "cannot write " + u8s(cpu) + ": " + ec.message(), false;
+    }
+    fs::rename(u8p(part), lib, ec);
+    if (ec) {
+        if (moved) fs::rename(aside, cpu, e2);
+        return error = "cannot write " + u8s(lib) + ": " + ec.message(), false;
+    }
+    fs::remove(aside, e2);
+    // build.txt: main's build id, a re-import of another update builds the library again
+    return write_text(dir / "abi.txt", std::string(GL_GAME_ABI) + "\n", error) &&
+           write_text(dir / "rev.txt", std::to_string(kRevision) + (v2 ? " x86-64-v2\n" : "\n"), error) &&
+           write_text(dir / "build.txt", build_id + "\n", error) &&
+           (!x86_level || write_text(cpu, nx::x86::name(x86_level) + std::string("\n"), error));
+}
+
 std::string library_build_id(const std::string& out, const std::string& target) {
     const Target* t = find_target(target);
     std::error_code ec;
@@ -850,14 +897,7 @@ int build(const Options& o, std::string& error) {
     log("linking " + u8s(dir / t->lib_name));
     if (step({link[0], link[1], "@" + u8s(rsp)}, u8s(work / "link.log")) != 0)
         return error = failed("link: " + slurp_tail(u8s(work / "link.log"), 3000)), 1;
-    // the level said only once the library is in place: one that does not say is taken for x86-64-v3 (the highest)
-    fs::remove(dir / "cpu.txt", ec);
-    fs::rename(tmp, dir / t->lib_name, ec);
-    if (ec) return error = "cannot write " + u8s(dir / t->lib_name) + ": " + ec.message(), 1;
-    std::ofstream(dir / "abi.txt") << GL_GAME_ABI << "\n";
-    std::ofstream(dir / "rev.txt") << kRevision << (level == nx::x86::kV2 ? " x86-64-v2\n" : "\n");
-    std::ofstream(dir / "build.txt") << o.build_id << "\n";  // main's build id: a re-import of another update rebuilds it
-    if (x86) std::ofstream(dir / "cpu.txt") << nx::x86::name(level) << "\n";  // launcher/files.cpp, game_folder.cpp
+    if (!install_library(o.out, o.target, u8s(tmp), o.build_id, level, error)) return 1;
     // lld-link's by-products beside the DLL (its .pdb, an import library): the player needs neither
     for (const auto& e : fs::directory_iterator(dir, ec))
         if (e.path().extension() == ".pdb" || e.path().extension() == ".lib") fs::remove(e.path(), ec);

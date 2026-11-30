@@ -96,6 +96,11 @@ bool library_current(const std::string& out, const std::string& target, const st
 // The level the x86-64 library in <out>/game/<target>/ was built at (nx::x86::library_level: 3 when its files do not
 // both say 2), 0 for an ARM target or no library.
 int library_x86_level(const std::string& out, const std::string& target);
+// Puts the library just linked (`part`, in <out>/game/<target>/) in its place and writes what it is beside it (abi.txt,
+// rev.txt, build.txt; x86-64: cpu.txt, and the level in rev.txt too when it is 2; x86_level: 0 for ARM). When it
+// returns false, a library it could not replace keeps its level, and one it did is never taken for a lower one.
+bool install_library(const std::string& out, const std::string& target, const std::string& part,
+                     const std::string& build_id, int x86_level, std::string& error);
 // The build id of the main a library was built from: "" when there is no library or it does not say (before the
 // Importer's 1.0.7).
 std::string library_build_id(const std::string& out, const std::string& target);
