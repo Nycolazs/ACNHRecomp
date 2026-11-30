@@ -10,7 +10,7 @@
 
 namespace nx::x86 {
 
-// x86-64-v2 only where cpu.txt ("x86-64-v2") and rev.txt (the revision and the level, "4 x86-64-v2") both say it, and
+// x86-64-v2 only where cpu.txt ("x86-64-v2") and rev.txt (the revision and the level, "5 x86-64-v2") both say it, and
 // nothing else; x86-64-v3 otherwise, the one that asks more of the CPU: a library from before the levels, a file cut
 // short or unreadable, or one ACNHRecomp 0.11 and older built again as x86-64-v3 (they write rev.txt with the
 // revision alone and leave cpu.txt as it is).

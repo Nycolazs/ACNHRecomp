@@ -700,10 +700,16 @@ void ui_shutdown() {
 // ---- main thread ----------------------------------------------------------------------------------------------
 
 #if !defined(__ANDROID__)
-// A key ImGui moves the focus with, set to A or X: only that button outside the text fields. With both, ImGui could move
-// first, and the button then activated another item.
-static bool focus_key_is_button(SDL_Scancode key) {
+// A key ImGui acts on, set to a button that does something else in the settings screen: only that button outside the
+// text fields. With both, ImGui could move the focus first and A then activated another item, and Enter set to B
+// activated an item and went back.
+static bool key_is_other_button(SDL_Scancode key) {
+    bool activates = false;  // else it moves the focus or cancels
     switch (key) {
+        case SDL_SCANCODE_SPACE:
+        case SDL_SCANCODE_RETURN:
+        case SDL_SCANCODE_KP_ENTER: activates = true; break;
+        case SDL_SCANCODE_ESCAPE:
         case SDL_SCANCODE_TAB:
         case SDL_SCANCODE_HOME:
         case SDL_SCANCODE_END:
@@ -712,9 +718,9 @@ static bool focus_key_is_button(SDL_Scancode key) {
         default: return false;
     }
     if (g_text_field) return false;
-    for (const char* name : {"input.key.a", "input.key2.a", "input.key.x", "input.key2.x"})
-        if (SDL_GetScancodeFromName(config_get(name, "").c_str()) == key) return true;
-    return false;
+    auto set_to = [key](const char* name) { return SDL_GetScancodeFromName(config_get(name, "").c_str()) == key; };
+    if (activates) return set_to("input.key.b") || set_to("input.key2.b");
+    return set_to("input.key.a") || set_to("input.key2.a") || set_to("input.key.x") || set_to("input.key2.x");
 }
 
 void ui_event(const SDL_Event& e) {
@@ -762,7 +768,7 @@ void ui_event(const SDL_Event& e) {
                 return;
             }
             if (!g_visible) return;
-            if (ImGuiKey k = imgui_key(e.key.scancode); k != ImGuiKey_None && !(down && focus_key_is_button(e.key.scancode)))
+            if (ImGuiKey k = imgui_key(e.key.scancode); k != ImGuiKey_None && !(down && key_is_other_button(e.key.scancode)))
                 push({Input::Key, k, down});
             Input mod{Input::Key, ImGuiMod_Ctrl, (e.key.mod & SDL_KMOD_CTRL) != 0};
             push(mod);

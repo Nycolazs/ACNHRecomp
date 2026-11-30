@@ -446,8 +446,7 @@ Useful environment variables (they take precedence over `config.ini`):
 | `NX_MEM_LIMIT_GB=<n>` | Stop the process above this memory use (Linux preset default: 10) |
 | `NX_HEADLESS=1` | No window (automated tests) |
 
-Debugging switches are listed in [docs/STATUS.md](docs/STATUS.md) and
-[docs/upstream/nvn/SWITCHES.md](docs/upstream/nvn/SWITCHES.md).
+Debugging switches are listed in [docs/STATUS.md](docs/STATUS.md).
 
 ## Settings
 
@@ -818,8 +817,8 @@ Join our [Discord Community](https://discord.gg/VJW9Dtdu7a) with your hardware d
    the CPU has it (the software path cost about 1000 times more). Vulkan pipelines are cached on disk and can be
    prepared at startup.
 
-More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader containers),
-[docs/STATUS.md](docs/STATUS.md) (problems found and fixed) and [docs/upstream/](docs/upstream/) (the framework).
+More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader containers)
+and [docs/STATUS.md](docs/STATUS.md) (problems found and fixed).
 
 ## Credits and references
 

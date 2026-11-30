@@ -63,7 +63,7 @@ against this checkout's `runtime/include/nx/*.h` and `runtime/src/game_abi.cpp` 
 `CMakeLists.txt`'s `NX_GAME_ABI`, so a library and the player of the same checkout always agree; `abi.txt`,
 `build.txt` and `rev.txt` beside it say what it was built from, and one of another runtime is built again. The x86-64
 ones are built for the CPU they are prepared on: x86-64-v3, or x86-64-v2 where it lacks AVX2, FMA, ... (`--x86-level`
-gives another): v2 only when `cpu.txt` (`x86-64-v2`) and `rev.txt` (`4 x86-64-v2`) both say it
+gives another): v2 only when `cpu.txt` (`x86-64-v2`) and `rev.txt` (`<revision> x86-64-v2`) both say it
 (`runtime/src/library_level.h`). A v2 library runs on both; the launcher and the player refuse one above the CPU's
 level. At v2, the guest's fused multiply-adds are `soft_fma.c`'s (`soft_fma.h` sends `std::fma` there): the results of
 the FMA instructions, unlike the software ones of zig's compiler-rt and glibc, except that a NaN's sign and payload can

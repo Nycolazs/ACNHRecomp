@@ -25,6 +25,7 @@
 #include "hle_ldn.h"
 #include "kernel.h"
 #include "ldn_net.h"
+#include "online_diag.h"
 
 namespace nx {
 
@@ -71,6 +72,7 @@ struct Seen {
 };
 std::vector<Seen> g_seen;
 int g_recv_errors = 0;
+int g_foreign_logged = 0;  // packets from addresses that are no nodes
 
 Seen& seen(uint32_t ip) {
     for (Seen& s : g_seen)
@@ -155,12 +157,12 @@ void reader(int fd, uint32_t gen, sock_t r) {
         else if (s->queue.size() >= kMaxQueued)
             drop = "dropped: the game's queue is full";
         // a source that isn't a node: one shared count (a scan from many addresses can't push the nodes' entries out)
-        static int foreign_logged = 0;
         const bool foreign = std::find(peers, peers + np, ip) == peers + np;
-        if (foreign ? foreign_logged++ < kLogFirst : seen(ip).got++ < kLogFirst) {
+        if (foreign ? g_foreign_logged++ < kLogFirst : seen(ip).got++ < kLogFirst) {
             std::string nodes;
             for (int i = 0; i < np; i++) nodes += (i ? ", " : "") + ip_text(peers[i]);
-            log("vsock: %d bytes from %s on port %u: %s (nodes %s)", n, at(ip, port).c_str(), unsigned(s->port),
+            log("vsock: %d bytes from %s on port %u: %s (nodes %s)", n,
+                (foreign ? masked_address(ip) : at(ip, port)).c_str(), unsigned(s->port),  // a stranger's is not shown
                 drop ? drop : "queued", nodes.empty() ? "none" : nodes.c_str());
         }
         if (drop) continue;
@@ -527,6 +529,7 @@ void vsock_reset() {
     }
     g_seen.clear();
     g_recv_errors = 0;
+    g_foreign_logged = 0;
     g_cv.notify_all();
 }
 
