@@ -104,6 +104,13 @@ int run(const std::vector<std::string>& argv) {
 
 bool run_ok(const std::vector<std::string>& argv) { return run(argv) == 0; }
 
+// curl, with https alone, for the address and for wherever it redirects to (-L). Both options are older than the curl
+// of any Windows 10 (7.55), and "=https" reaches it as it is: no shell is involved.
+bool curl_ok(std::vector<std::string> args) {
+    args.insert(args.begin(), {"curl", "-sSfL", "--proto", "=https", "--proto-redir", "=https"});
+    return run_ok(args);
+}
+
 std::string read_all(const fs::path& p) {
     std::string s;
 #if defined(_WIN32)
@@ -331,7 +338,7 @@ void update_check_start() {
         const fs::path dir = make_work_dir();  // its own folder: the answer decides which file the update downloads
         const fs::path out = dir / "latest-release.json";
         std::string json;
-        if (!dir.empty() && run_ok({"curl", "-sSfL", "--connect-timeout", "10", "--max-time", "20", "-H",
+        if (!dir.empty() && curl_ok({"--connect-timeout", "10", "--max-time", "20", "-H",
                     "Accept: application/vnd.github+json", "-A", "ACNHRecomp-launcher", "-o", s8(out),
                     "https://api.github.com/repos/Nycolazs/ACNHRecomp/releases/latest"}))
             json = read_all(out);
@@ -479,7 +486,7 @@ void install(UpdateInfo u) {
     fs::create_directory(unpacked, ec);
     g_relaunch = own_exe();
     install_stage(UpdateStage::Downloading);
-    if (!run_ok({"curl", "-sSfL", "--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "60", "-A",
+    if (!curl_ok({"--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "60", "-A",
                  "ACNHRecomp-launcher", "-o", s8(pkg), u.asset_url}))
         return fail("download");
     install_stage(UpdateStage::Checking);
