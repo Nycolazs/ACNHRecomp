@@ -66,9 +66,9 @@ ones are built for the CPU they are prepared on: x86-64-v3, or x86-64-v2 where i
 gives another): v2 only when `cpu.txt` (`x86-64-v2`) and `rev.txt` (`4 x86-64-v2`) both say it
 (`runtime/src/library_level.h`). A v2 library runs on both; the launcher and the player refuse one above the CPU's
 level. At v2, the guest's fused multiply-adds are `soft_fma.c`'s (`soft_fma.h` sends `std::fma` there): the results of
-the FMA instructions, unlike the software ones of zig's compiler-rt and glibc. Only a NaN's bits can differ between v2
-and v3: where the guest negates an operand that is a NaN (`fmsub`, `fnmadd`, `fmls`, ...), v3's instructions with the
-negation in them keep its sign, and v2 flips it. Hot lists
+the FMA instructions, unlike the software ones of zig's compiler-rt and glibc, except that a NaN's sign and payload can
+differ from v3's when the guest negates a NaN operand, adds a NaN to infinity times zero, or has several NaN operands
+(`soft_fma.c` says how). Hot lists
 (`gamelib/hot/<build id>.txt`, none yet) build the functions the game spends its time in at -O2 and the rest faster.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:
 `check_toolchain()` compares the zig folder with the `sizes.txt` `tools/fetch_zig.py` writes.
