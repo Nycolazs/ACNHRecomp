@@ -176,6 +176,33 @@ int main() {
     touch_layout_move("FACE", 0.3f, 0.0f, a);
     CHECK(nx::config_get("input.touch_rstick_kept", "").empty());
     touch_layout_reset();
+    // With no reset: what was kept over a button does not let larger controls put it on the left half; only a move of
+    // its own, or the player's choice, does. Back at 100 % it is there, over the button still.
+    touch_layout_move("FACE", -0.3f, 0.0f, a);
+    CHECK(nx::config_get("input.touch_rstick_kept", "") == "1" && count() == 16);
+    set("input.touch_size", "150");
+    CHECK(count() == 15 && !touch_right_stick_default(a));
+    check_hits(a, true);
+    set("input.touch_rstick", "1");
+    CHECK(count() == 16);
+    unset("input.touch_rstick");
+    unset("input.touch_size");
+    CHECK(count() == 16);
+    for (float aspect : aspects)
+        for (const char* size : {"50", "75", "100", "125", "150"}) {
+            set("input.touch_size", size);
+            check_hits(aspect, true);
+        }
+    unset("input.touch_size");
+    touch_layout_reset();
+    touch_layout_move("RSTICK", -0.4f, -0.1f, a);  // onto the left half: there, at any size
+    CHECK(touch_right_stick_default(a) && !touch_right_stick_fits(a) && count() == 16);
+    set("input.touch_size", "150");
+    CHECK(count() == 16);
+    unset("input.touch_size");
+    check_hits(a, false);
+    touch_layout_reset();
+    CHECK(touch_right_stick_fits(a) && count() == 16);
     for (const char* chosen : {"0", "1"}) {
         set("input.touch_rstick", chosen);
         touch_layout_move("FACE", -0.3f, 0.0f, a);

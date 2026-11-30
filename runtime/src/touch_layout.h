@@ -29,8 +29,9 @@ bool touch_stick_hidden();
 // half: on by default if so (Settings > Controls > Right stick, input.touch_rstick). A layout the player made, larger
 // controls or a narrow screen may leave it none.
 bool touch_right_stick_fits(float aspect);
-// Whether it is on unless the player chose: it fits, or the player moved a group over it, or it, in the layout editor
-// (input.touch_rstick_kept, never the setting itself; touch_layout_reset takes it away).
+// Whether it is on unless the player chose: it fits, or what keeps it from fitting is the player's doing in the layout
+// editor. A button over it: one of them was moved there while it was on (input.touch_rstick_kept, never the setting
+// itself). The left stick's half: the right stick itself was moved. touch_layout_reset takes both away.
 bool touch_right_stick_default(float aspect);
 // Settings > Controls > Touch the game's screen (input.touch_screen; ACNH only), and whether a touch at (x, y) may go
 // there: on no drawn control, and not so close to a button that the thumb meant it.

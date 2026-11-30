@@ -137,7 +137,8 @@ void clamp_offset(const char* group, float aspect, float s, float& dx, float& dy
 // the bottom of the diamond and B (cancel, run) on the right, as the controller's buttons do (platform_android_input.cpp).
 // Their letters go with them (touch_label).
 std::atomic<bool> g_face_swapped{false};
-std::atomic<bool> g_right_stick_fits{false};  // in the layout made last
+// The right stick in the layout made last: clear of the buttons; clear of the left stick's half; moved by the player.
+std::atomic<bool> g_rstick_off_buttons{false}, g_rstick_off_half{false}, g_rstick_moved{false};
 
 // Two buffers: a new shape, size or layout is written into the one not handed out last (the input and present threads
 // read the layout without a lock; it changes only when a setting does).
@@ -159,11 +160,13 @@ const TouchButton* acnh_buttons(float aspect) {
         return buf[c];
     const int next = c == 0 ? 1 : 0;
     const std::vector<Offset> offsets = parse_layout(layout);
+    bool moved = false;
     for (size_t k = 0; k < kAcnhCount; k++) {
         TouchButton b = fit_acnh(kAcnh[k], aspect, s);
         for (const Offset& o : offsets)
             if (o.group == kAcnhGroups[k]) {
                 float dx = o.dx, dy = o.dy;
+                moved = moved || (k == kAcnhRightStick && (dx != 0 || dy != 0));
                 clamp_offset(kAcnhGroups[k], aspect, s, dx, dy);
                 b.x += dx / aspect, b.y += dy;
             }
@@ -172,12 +175,15 @@ const TouchButton* acnh_buttons(float aspect) {
     }
     const TouchButton& rs = buf[next][kAcnhRightStick];
     const float inner = rs.r * kStickReach / aspect;
-    bool fits = touch_mirrored() ? rs.x + inner <= 0.5f : rs.x - inner >= 0.5f;
+    const bool off_half = touch_mirrored() ? rs.x + inner <= 0.5f : rs.x - inner >= 0.5f;
+    bool off_buttons = true;
     for (size_t k = 0; k < kAcnhRightStick; k++) {
         const TouchButton& b = buf[next][k];
-        fits = fits && std::hypot((b.x - rs.x) * aspect, b.y - rs.y) >= b.r + rs.r;
+        off_buttons = off_buttons && std::hypot((b.x - rs.x) * aspect, b.y - rs.y) >= b.r + rs.r;
     }
-    g_right_stick_fits.store(fits, std::memory_order_relaxed);
+    g_rstick_off_buttons.store(off_buttons, std::memory_order_relaxed);
+    g_rstick_off_half.store(off_half, std::memory_order_relaxed);
+    g_rstick_moved.store(moved, std::memory_order_relaxed);
     made_aspect = aspect, made_scale = s, made_layout = layout, made_swap = swap;
     g_face_swapped.store(swap, std::memory_order_relaxed);
     cur.store(next, std::memory_order_release);
@@ -242,11 +248,13 @@ bool touch_stick_hidden() { return config_get_bool("input.touch_stick_hide", fal
 
 bool touch_right_stick_fits(float aspect) {
     acnh_buttons(aspect);
-    return g_right_stick_fits.load(std::memory_order_relaxed);
+    return g_rstick_off_buttons.load(std::memory_order_relaxed) && g_rstick_off_half.load(std::memory_order_relaxed);
 }
 
 bool touch_right_stick_default(float aspect) {
-    return touch_right_stick_fits(aspect) || config_get_bool("input.touch_rstick_kept", false);
+    acnh_buttons(aspect);
+    return (g_rstick_off_half.load(std::memory_order_relaxed) || g_rstick_moved.load(std::memory_order_relaxed)) &&
+           (g_rstick_off_buttons.load(std::memory_order_relaxed) || config_get_bool("input.touch_rstick_kept", false));
 }
 
 // NX_TOUCH_OPACITY (10..100, default 85): the drawn buttons' brightness relative to the original look.
@@ -354,9 +362,11 @@ void touch_layout_move(const char* group, float dx, float dy, float aspect) {
         all += item;
     }
     config_set("input.touch_layout", all);
-    // A right stick shown by default does not vanish when it no longer fits; back where it does, nothing is kept.
+    // A right stick shown by default does not vanish when a group and it overlap, which takes nothing from the buttons
+    // (touch_hit); apart again, nothing is kept. Only its own move puts it on the left stick's half, and shows it there.
     if (!shown) return;
-    const std::string kept = touch_right_stick_fits(aspect) ? "" : "1";
+    acnh_buttons(aspect);
+    const std::string kept = g_rstick_off_buttons.load(std::memory_order_relaxed) ? "" : "1";
     if (config_get("input.touch_rstick_kept", "") != kept) config_set("input.touch_rstick_kept", kept);
 }
 
