@@ -20,7 +20,7 @@
 
 static std::string g_log;
 static std::mutex g_log_mu;
-static std::atomic<bool> g_local_play{false};
+static std::atomic<bool> g_local_play{false}, g_online{true};
 
 namespace nx {
 void log(const char* fmt, ...) {
@@ -35,7 +35,7 @@ void log(const char* fmt, ...) {
 uint64_t kernel_alloc(uint64_t size, uint64_t) { return uint64_t(std::calloc(1, size)); }
 bool ldn_enabled() { return g_local_play; }
 namespace nextendo {
-bool online_services_active() { return true; }
+bool online_services_active() { return g_online; }
 bool redirect_host(const std::string&, std::string&) { return false; }
 void remember_sni(uint32_t, const std::string&) {}
 std::string server_ip() { return "192.0.2.1"; }  // never sent to (RFC 5737)
@@ -375,6 +375,27 @@ static void report_limit_test() {
     guest(hostnet_Close, fd);
 }
 
+// Whether an error the game shows is about online play: not during Local Play, nor just after it ended, until the
+// game goes online again (opens a socket) or 10 s have passed.
+static void whose_error_test() {
+    CHECK(!local_play_error(0, 5000));  // no Local Play yet
+    CHECK(local_play_error(5000, 5000) && local_play_error(5000, 14999) && !local_play_error(5000, 15000));
+    CHECK(hostnet_error_is_online());
+    g_local_play = true;
+    CHECK(!hostnet_error_is_online());
+    hostnet_local_play_ended();  // as ldn::Finalize does, before the session is over
+    CHECK(!hostnet_error_is_online());
+    g_local_play = false;
+    CHECK(!hostnet_error_is_online());  // the error shown after Finalize
+    CHECK(!hostnet_error_is_online());  // and another one
+    const int fd = guest_socket();
+    CHECK(hostnet_error_is_online());
+    guest(hostnet_Close, fd);
+    g_online = false;  // signed out, or Nextendo off
+    CHECK(!hostnet_error_is_online());
+    g_online = true;
+}
+
 // Calls, closes, binds and reports at once: for ThreadSanitizer and AddressSanitizer.
 static void stress_test() {
     const int fixed = guest_socket();
@@ -543,6 +564,7 @@ int main() {
     guest(hostnet_Close, lone);
     guest(hostnet_Close, any);
     sock_close(peer);
+    whose_error_test();
     report_limit_test();
     release_test();  // none is kept after it: there is room for the next ones
     reuse_test();

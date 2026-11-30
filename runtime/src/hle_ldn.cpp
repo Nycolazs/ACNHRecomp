@@ -203,6 +203,7 @@ void Finalize(CPU& c) {
     if (enabled()) {  // whatever the setting says by now: the link and the port end with the session
         link_stop();
         vsock_reset();
+        hostnet_local_play_ended();  // before g_session is false: the game shows the session's error after this
     }
 #if defined(__ANDROID__)
     plat::wifi_multicast(false);

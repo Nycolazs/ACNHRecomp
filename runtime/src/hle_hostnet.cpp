@@ -258,6 +258,10 @@ int host_errno() {
 
 int host_fail() { return fail(host_errno()); }
 
+int64_t log_ms() {  // a steady clock's
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
 // A failed call's error. EBADF when the game closed the descriptor meanwhile, whatever the host says (Windows: an
 // interrupted call): after EINTR the game may try again, on a descriptor that is another socket by then.
 int call_fail(const Host& h) {
@@ -395,6 +399,12 @@ void set_timeout_option(Host& h, int name, const uint8_t* val, uint64_t len) {
 
 }  // namespace
 
+static std::atomic<int64_t> g_local_ended_ms{0};  // local_play_error
+
+void hostnet_local_play_ended() { g_local_ended_ms = std::max<int64_t>(log_ms(), 1); }
+
+bool hostnet_error_is_online() { return hostnet_active() && !local_play_error(g_local_ended_ms, log_ms()); }
+
 bool hostnet_active() { return nextendo::online_services_active() && !ldn_enabled(); }
 
 bool hostnet_owns_fd(int fd) { return lookup(fd) != kBadSock; }
@@ -427,6 +437,7 @@ void hostnet_Socket(CPU& c) {
     for (int i = 0; i < kMaxSocks; i++) {
         if (g_socks[size_t(i)]) continue;
         g_socks[size_t(i)] = h;
+        g_local_ended_ms = 0;  // online again: Local Play's errors are over
         return ret(c, i + kFdBase);
     }
     sock_close(s);
@@ -566,8 +577,6 @@ namespace {
 
 // The sockets the game closes and the reports made for its errors (hostnet_report) have a limit each, by time: a long
 // session with many sockets still logs what a later error needs.
-int64_t log_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
-
 bool log_allowed(LogLimit& limit) {
     static std::mutex& mu = *new std::mutex;
     std::lock_guard lk(mu);

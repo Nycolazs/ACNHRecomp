@@ -100,6 +100,11 @@ inline std::string error_code_text(uint32_t category, uint32_t number) {
     return b;
 }
 
+// Whether an error shown now is Local Play's, when that ended at ended_ms (0: no session, or the game has opened an
+// online socket since). The game shows a session's error after ldn::Finalize, so it counts for 10 s. Both limits end
+// it: a later error is an online one, even one that comes before any socket (a refused token).
+inline bool local_play_error(int64_t ended_ms, int64_t now_ms) { return ended_ms && now_ms - ended_ms < 10'000; }
+
 // What is known of a code, only for those seen in players' reports: Login is the login server refusing the account
 // (the log ends at its connection), Peer the game not reaching the other player once both were signed in.
 enum class OnlineProblem { Other, Login, Peer };

@@ -76,11 +76,12 @@ void HandleNetworkRequestError(CPU& c) {
 std::mutex g_error_mu;
 std::string g_last_error;
 
-// A code the game shows while online. The console opens its error screen with it; here the game's call returns at
-// once, so without a message an attempt that failed just ends. The Online page explains the code; the log says how
-// far the connection got.
+// A code the game shows for online play, not for Local Play (hostnet_error_is_online). The console opens its error
+// screen with it; here the game's call returns at once, so without a message an attempt that failed just ends. The
+// Online page explains the code; the log says how far the connection got.
 void online_error(const std::string& code) {
     if (code.empty() || !net_up()) return;
+    if (!hostnet_error_is_online()) return log("local play: the game shows error %s", code.c_str());
     {
         std::lock_guard lk(g_error_mu);
         g_last_error = code;
@@ -94,7 +95,7 @@ void online_error(const std::string& code) {
         log("online: on Windows, its firewall may also drop the other player's packets (a declined or hidden prompt, or "
             "a block rule for this program's path): Windows Security > Firewall > Allow an app");
 #endif
-    if (hostnet_active()) hostnet_report();
+    hostnet_report();
     ui::ui_notice(ui::trf("online.error.notice", code));
 }
 
