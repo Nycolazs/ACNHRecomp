@@ -43,7 +43,7 @@ static int g_failed = 0;
 
 // The Switch's numbers.
 enum { kDgram = 2, kSolSocket = 0xFFFF, kBroadcast = 0x20, kRcvBuf = 0x1002, kRcvTimeo = 0x1006 };
-enum { kEAGAIN = 11 };
+enum { kEACCES = 13, kEAGAIN = 11, kEDESTADDRREQ = 89, kENOTCONN = 107 };
 
 template <typename... A>
 static int64_t guest(void (*f)(CPU&), A... args) {
@@ -132,6 +132,19 @@ int main() {
     uint32_t got_len = sizeof got;
     guest(hostnet_GetSockName, any, &got, &got_len);
     CHECK(got.address == 0 && ntohs(got.port) == moved);
+
+    // Errors keep their own numbers.
+    const int s = guest_socket();
+    CHECK(guest(hostnet_Send, s, "x", 1, 0) == -1);
+#ifdef __linux__  // elsewhere: ENOTCONN
+    CHECK(guest_errno() == kEDESTADDRREQ);
+    SockAddrIn all = {sizeof all, kAfInet, htons(9), 0xFFFFFFFFu, {}};
+    CHECK(guest(hostnet_SendTo, s, "x", 1, 0, &all, sizeof all) == -1);
+    CHECK(guest_errno() == kEACCES);  // no SO_BROADCAST: refused here, nothing is sent
+#else
+    CHECK(guest_errno() == kENOTCONN || guest_errno() == kEDESTADDRREQ);
+#endif
+    guest(hostnet_Close, s);
 
     // Nobody at the port: a UDP socket that is not connected does not report it (Windows would, without
     // SIO_UDP_CONNRESET), and it goes on receiving.

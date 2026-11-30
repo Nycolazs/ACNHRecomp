@@ -30,7 +30,8 @@ constexpr int kMaxSocks = 256;
 
 // Switch errno (Linux numbering).
 enum {
-    kEPIPE = 32, kEBADF = 9, kEAGAIN = 11, kEINVAL = 22, kEMSGSIZE = 90, kEPROTONOSUPPORT = 93,
+    kEPERM = 1, kEINTR = 4, kEBADF = 9, kEAGAIN = 11, kENOMEM = 12, kEACCES = 13, kEINVAL = 22, kEMFILE = 24,
+    kEPIPE = 32, kEDESTADDRREQ = 89, kEMSGSIZE = 90, kEPROTONOSUPPORT = 93, kENOBUFS = 105,
     kEADDRINUSE = 98, kEADDRNOTAVAIL = 99, kENETDOWN = 50, kENETUNREACH = 101, kECONNABORTED = 103,
     kECONNRESET = 104, kEISCONN = 106, kENOTCONN = 107, kETIMEDOUT = 110, kECONNREFUSED = 111,
     kEHOSTUNREACH = 113, kEALREADY = 114, kEINPROGRESS = 115, kENOTSOCK = 88,
@@ -86,6 +87,11 @@ int host_errno() {
     case WSAEMSGSIZE: return kEMSGSIZE;
     case WSAESHUTDOWN: return kEPIPE;
     case WSAENOTSOCK: return kENOTSOCK;
+    case WSAEINTR: return kEINTR;
+    case WSAEACCES: return kEACCES;
+    case WSAEMFILE: return kEMFILE;
+    case WSAENOBUFS: return kENOBUFS;
+    case WSAEDESTADDRREQ: return kEDESTADDRREQ;
     default: return kEINVAL;
     }
 #else
@@ -111,6 +117,13 @@ int host_errno() {
     case EMSGSIZE: return kEMSGSIZE;
     case EPIPE: return kEPIPE;
     case ENOTSOCK: return kENOTSOCK;
+    case EPERM: return kEPERM;  // a firewall rule on this computer (Linux)
+    case EINTR: return kEINTR;
+    case ENOMEM: return kENOMEM;
+    case EACCES: return kEACCES;
+    case EMFILE: return kEMFILE;
+    case ENOBUFS: return kENOBUFS;
+    case EDESTADDRREQ: return kEDESTADDRREQ;
     default: return kEINVAL;
     }
 #endif
