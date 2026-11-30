@@ -8,6 +8,7 @@ said and left alone).
 ```
 acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platforms this|all|linux-x64,windows-x64,macos-arm64,android-arm64]
              [--no-60fps] [--in-place] [--zig PATH] [--zig-lib DIR] [--shader-tool PATH] [--cache DIR] [--jobs N]
+             [--x86-level v2|v3]
 acnh_prepare GAME --out DIR ...      GAME: one folder holding exefs/ and romfs/ (or an emulator's dump folder)
 ```
 
@@ -60,7 +61,11 @@ the biggest files first, as many jobs as the memory holds, funcs.h precompiled p
 link, Android's `DT_NEEDED` stubs (`libacnh.so`, `libc++_shared.so`, ...), `cpu_model.c` on x86-64. It is compiled
 against this checkout's `runtime/include/nx/*.h` and `runtime/src/game_abi.cpp` (built in) with the top
 `CMakeLists.txt`'s `NX_GAME_ABI`, so a library and the player of the same checkout always agree; `abi.txt`,
-`build.txt` and `rev.txt` beside it say what it was built from, and one of another runtime is built again. Hot lists
+`build.txt` and `rev.txt` beside it say what it was built from, and one of another runtime is built again. The x86-64
+ones are built for the CPU they are prepared on: x86-64-v3, or x86-64-v2 where it lacks AVX2, FMA, ... (`--x86-level`
+gives another), as `cpu.txt` says (none: v3). A v2 library runs on both; the launcher and the player refuse one above
+the CPU's level. At v2, `soft_fma.c` is linked in for the guest's fused multiply-adds (exact, unlike the C runtimes'
+software ones). Hot lists
 (`gamelib/hot/<build id>.txt`, none yet) build the functions the game spends its time in at -O2 and the rest faster.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:
 `check_toolchain()` compares the zig folder with the `sizes.txt` `tools/fetch_zig.py` writes.

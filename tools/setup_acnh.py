@@ -184,6 +184,19 @@ def free_mb():
         return next(int(l.split()[1]) for l in f if l.startswith("MemAvailable:")) // 1024
 
 
+def has_x86_v3():
+    """Whether this CPU runs the build's default x86-64-v3 code (AVX2, FMA, BMI, ...); True when that is not known."""
+    if WIN:
+        import ctypes
+        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))  # PF_AVX2_INSTRUCTIONS_AVAILABLE
+    try:
+        with open("/proc/cpuinfo") as f:
+            flags = next((l.split(":", 1)[1].split() for l in f if l.startswith("flags")), None)
+    except OSError:
+        flags = None
+    return flags is None or {"avx2", "fma", "f16c", "movbe", "bmi1", "bmi2", "abm"} <= set(flags)
+
+
 def msvc_env():
     """The environment of a "x64 Native Tools" prompt (Visual Studio's vcvars64.bat), LLVM first on PATH."""
     vswhere = os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe")
@@ -636,7 +649,7 @@ def main():
         say(f"done: the game is ready for tools/android_install.sh (the desktop build was skipped: --no-build)")
         return
     say(f"build (-j{jobs}; the first build compiles ~5 CPU-hours of code, about {300 // jobs + 10} minutes here)")
-    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}"]
+    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}", f"-DNX_X86_LEVEL={'v3' if has_x86_v3() else 'v2'}"]
     if WIN:
         extra.append(f"-DCMAKE_PREFIX_PATH={os.path.join(T, f'SDL3-{SDL3}')};{MOVIE_LIBS}")
     elif MAC:
