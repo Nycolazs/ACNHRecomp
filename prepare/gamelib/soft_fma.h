@@ -28,8 +28,10 @@ extern "C" NX_SOFT_FMA_API __attribute__((const)) float nx_fmaf(float x, float y
 extern "C" NX_SOFT_FMA_API __attribute__((const)) double nx_fma(double x, double y, double z) noexcept;
 
 namespace std {
+// std::fma's overloads: float of three floats, else double. Only for std::fma(...): std::fma<float>(...) is not
+// replaced, and the generated code and cpu.h do not use it.
 template <typename X, typename Y, typename Z>
-__attribute__((always_inline)) inline auto nx_soft_fma(X x, Y y, Z z) noexcept {  // std::fma's overloads: float of three floats, else double
+__attribute__((always_inline)) inline auto nx_soft_fma(X x, Y y, Z z) noexcept {
     if constexpr (is_same_v<X, float> && is_same_v<Y, float> && is_same_v<Z, float>) return ::nx_fmaf(x, y, z);
     else return ::nx_fma(double(x), double(y), double(z));
 }

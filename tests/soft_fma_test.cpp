@@ -1,5 +1,5 @@
-// nx_fma and nx_fmaf, the std::fma of code built at x86-64-v2 (prepare/gamelib/soft_fma.c, soft_fma.h). Known results first: ties and
-// double roundings, subnormals, zeros, overflow and NaN. Then, on a CPU with FMA, against its instructions over
+// nx_fma and nx_fmaf, the std::fma of code built at x86-64-v2 (prepare/gamelib/soft_fma.c, soft_fma.h). Known results
+// first: ties and double roundings, subnormals, zeros, overflow and NaN. Then, on a CPU with FMA, against its instructions over
 // random operands: any bits, near exponents, short significands (exact products, ties) and near cancellations.
 #include <cstdint>
 #include <cstdio>

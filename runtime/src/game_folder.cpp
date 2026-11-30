@@ -61,8 +61,8 @@ std::string library_path(const std::string& folder) {
 
 std::string load_game(const std::string& folder) {
     std::string lib = library_path(folder);
-    // x86-64: the level the library was built at (library_level.h), checked before it is loaded: one built for a newer CPU than this (a folder prepared on another computer) would
-    // stop at its first such instruction
+    // x86-64: the level the library was built at (library_level.h), checked before it is loaded: one built for a newer
+    // CPU than this (a folder prepared on another computer) would stop at its first such instruction
     const std::filesystem::path path(reinterpret_cast<const char8_t*>(lib.c_str()));
     std::error_code ec;
     if (const int host = nx::x86::host(); host != nx::x86::kNotX86 && std::filesystem::exists(path, ec)) {

@@ -204,8 +204,13 @@ def x86_level(env):
         else:
             cmd = ["clang++", "-std=c++20", "-I" + inc, src, "-o", exe]
         subprocess.run(cmd, check=True, capture_output=True, env=env, timeout=120)
-        return "v2" if subprocess.run([exe], capture_output=True, timeout=60).returncode in (41, 42) else "v3"
-    except (OSError, subprocess.SubprocessError):
+        rc = subprocess.run([exe], capture_output=True, timeout=60).returncode
+        if not 40 <= rc <= 44:
+            raise OSError(f"the check ended with code {rc}")
+        return "v2" if rc in (41, 42) else "v3"
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"WARNING: this CPU's level could not be checked ({e}): the game is built for CPUs with AVX2. If this "
+              "one has no AVX2, stop now: the game would not start on it", flush=True)
         return "v3"
     finally:
         if d:
