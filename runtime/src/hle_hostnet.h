@@ -35,6 +35,7 @@ void hostnet_Poll(CPU& c);
 
 bool hostnet_is_nonblocking(int guest_fd);
 uint32_t hostnet_local_ip();  // network order; 0 if unknown
+void hostnet_report();        // this device's kind of address and the open UDP sockets' traffic, into the log
 
 // Native SOCKET for SSL (kBadSock if unknown).
 #ifdef _WIN32

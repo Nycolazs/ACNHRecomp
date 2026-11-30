@@ -1,0 +1,89 @@
+// What the log and the Online page say about an online visit that failed (hle_hostnet.cpp, hle_net.cpp). Players post
+// their logs: no whole address goes in, nor anything of a datagram but the counts.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+namespace nx {
+
+// Addresses in host byte order.
+inline const char* address_class(uint32_t ip) {
+    const uint32_t a = ip >> 24, b = (ip >> 16) & 255;
+    if (!ip) return "none";
+    if (a == 127) return "loopback";
+    if (a == 10 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168)) return "private";
+    if (a == 169 && b == 254) return "link-local";
+    if (a == 100 && b >= 64 && b < 128) return "CGNAT";  // the provider's NAT, or a VPN such as Tailscale
+    if (a == 192 && b == 0 && ((ip >> 8) & 255) == 0) return "IPv6-only network";  // 192.0.0.0/24: Android's 464XLAT
+    if (a >= 224) return "multicast or broadcast";
+    return "public";
+}
+
+inline std::string masked_address(uint32_t ip) {  // "203.0.x.x (public)"
+    char b[64];
+    std::snprintf(b, sizeof b, "%u.%u.x.x (%s)", ip >> 24, (ip >> 16) & 255, address_class(ip));
+    return b;
+}
+
+// The NAT check's answers on one socket: four big-endian words {kind, outside port, outside address, the address the
+// question gave}. That layout was never seen against a server here, so an answer only counts when it repeats the
+// address of the question; the others are counted as not understood, and nothing is said from them.
+struct NatAnswers {
+    uint32_t asked = 0;  // the address in the question
+    uint32_t port = 0, ip = 0;
+    int understood = 0, other = 0;
+    bool port_changed = false, ip_changed = false;
+
+    static uint32_t word(const uint8_t* p, int i) {
+        p += i * 4;
+        return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+    }
+    void question(const void* data, size_t n) {
+        if (n == 16) asked = word(static_cast<const uint8_t*>(data), 3);
+    }
+    void answer(const void* data, size_t n) {
+        const auto* p = static_cast<const uint8_t*>(data);
+        if (n != 16 || !asked || word(p, 3) != asked || !word(p, 1) || word(p, 1) > 0xFFFF || !word(p, 2)) {
+            other++;
+            return;
+        }
+        if (understood++) {
+            port_changed |= word(p, 1) != port;
+            ip_changed |= word(p, 2) != ip;
+        } else {
+            port = word(p, 1), ip = word(p, 2);
+        }
+    }
+    std::string text(uint16_t local_port) const {  // "" without answers
+        if (!understood) return other ? std::to_string(other) + " answers, not understood" : "";
+        std::string s = std::to_string(understood) + " answers, seen from outside as " + masked_address(ip);
+        if (ip_changed) s += ", then as another address";
+        if (port_changed) return s + ", on a port that changes (symmetric NAT: direct connections often fail)";
+        if (understood == 1) return s + ", on one port (a single answer cannot tell the kind of NAT)";
+        return s + (port == local_port ? ", always on this port" : ", always on one other port");
+    }
+};
+
+// An error code the game shows, "2618-0513": its two numbers, else "" when they are not a code's.
+inline std::string error_code_text(uint32_t category, uint32_t number) {
+    if (category < 2000 || category > 9999 || number > 9999) return "";
+    char b[16];
+    std::snprintf(b, sizeof b, "%04u-%04u", category, number);
+    return b;
+}
+
+// What is known of a code, only for those seen in players' reports: Login is the login server refusing the account
+// (the log ends at its connection), Peer the game not reaching the other player once both were signed in.
+enum class OnlineProblem { Other, Login, Peer };
+inline OnlineProblem online_problem(const std::string& code) {
+    if (code == "2306-0802") return OnlineProblem::Login;
+    if (code == "2618-0513" || code == "2618-0519") return OnlineProblem::Peer;
+    return OnlineProblem::Other;
+}
+
+std::string online_last_error();  // hle_net.cpp: the last code the game showed while online, "" without one
+
+}  // namespace nx

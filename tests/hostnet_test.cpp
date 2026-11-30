@@ -11,14 +11,18 @@
 #include "hle_hostnet.h"
 #include "ldn_net.h"
 #include "nextendo.h"
+#include "online_diag.h"
+
+static std::string g_log;
 
 namespace nx {
 void log(const char* fmt, ...) {
+    char line[2048];
     va_list ap;
     va_start(ap, fmt);
-    std::vfprintf(stderr, fmt, ap);
+    std::vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    std::fputc('\n', stderr);
+    g_log += std::string(line) + "\n";
 }
 uint64_t kernel_alloc(uint64_t size, uint64_t) { return uint64_t(std::calloc(1, size)); }
 bool ldn_enabled() { return false; }
@@ -26,7 +30,8 @@ namespace nextendo {
 bool online_services_active() { return true; }
 bool redirect_host(const std::string&, std::string&) { return false; }
 void remember_sni(uint32_t, const std::string&) {}
-std::string server_ip() { return "127.0.0.1"; }
+std::string server_ip() { return "192.0.2.1"; }  // never sent to (RFC 5737)
+std::string nat_ip() { return "192.0.2.2"; }
 }  // namespace nextendo
 }  // namespace nx
 
@@ -80,7 +85,57 @@ static void guest_timeout(int fd, int64_t sec, int64_t usec) {
 }
 static int guest_errno() { return int(guest(hostnet_GetLastErrno)); }
 
+static void put(uint8_t* p, uint32_t kind, uint32_t port, uint32_t ip, uint32_t asked) {
+    const uint32_t w[4] = {htonl(kind), htonl(port), htonl(ip), htonl(asked)};
+    std::memcpy(p, w, sizeof w);
+}
+
+static bool has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
+// What goes in the log (online_diag.h).
+static void diag_test() {
+    const auto is = [](uint32_t ip, const char* what) { return std::string(address_class(ip)) == what; };
+    CHECK(is(0, "none") && is(0x7F000001, "loopback") && is(0x0A000001, "private") && is(0xC0A80101, "private"));
+    CHECK(is(0xAC0F0001, "public") && is(0xAC100001, "private") && is(0xAC1F0001, "private") && is(0xAC200001, "public"));
+    CHECK(is(0x643FFFFF, "public") && is(0x64400000, "CGNAT") && is(0x647FFFFF, "CGNAT") && is(0x64800000, "public"));
+    CHECK(is(0xA9FE0001, "link-local") && is(0xC0000004, "IPv6-only network") && is(0xFFFFFFFF, "multicast or broadcast"));
+    CHECK(masked_address(0xCB00712A) == "203.0.x.x (public)");
+
+    CHECK(error_code_text(2618, 513) == "2618-0513" && error_code_text(2306, 802) == "2306-0802");
+    CHECK(error_code_text(0, 0).empty() && error_code_text(2618, 10000).empty());
+    CHECK(online_problem("2306-0802") == OnlineProblem::Login && online_problem("2618-0513") == OnlineProblem::Peer);
+    CHECK(online_problem("2618-0519") == OnlineProblem::Peer && online_problem("2306-0819") == OnlineProblem::Other);
+
+    const uint32_t me = 0xC0A80105, out = 0xCB00712A;  // 192.168.1.5, 203.0.113.42
+    uint8_t p[16];
+    NatAnswers none;
+    CHECK(none.text(5000).empty());
+    put(p, 1, 5000, out, me);
+    none.answer(p, sizeof p);  // no question asked
+    CHECK(none.understood == 0 && none.other == 1 && has(none.text(5000), "not understood"));
+
+    NatAnswers n;
+    put(p, 1, 0, 0, me);
+    n.question(p, sizeof p);
+    put(p, 1, 5000, out, me);
+    n.answer(p, sizeof p);
+    CHECK(has(n.text(5000), "a single answer cannot tell"));
+    n.answer(p, sizeof p);
+    CHECK(has(n.text(5000), "always on this port") && has(n.text(5001), "always on one other port"));
+    CHECK(!has(n.text(5000), "113") && !has(n.text(5000), "42"));  // never the whole address
+    put(p, 1, 5000, out, me + 1);  // another question's
+    n.answer(p, sizeof p);
+    n.answer(p, 15);
+    put(p, 1, 70000, out, me);  // no such port
+    n.answer(p, sizeof p);
+    CHECK(n.understood == 2 && n.other == 3 && !n.port_changed);
+    put(p, 2, 5003, out, me);
+    n.answer(p, sizeof p);
+    CHECK(has(n.text(5000), "symmetric NAT"));
+}
+
 int main() {
+    diag_test();
     net_init();
     const sock_t peer = socket(AF_INET, SOCK_DGRAM, 0);
     sockaddr_in pa = ipv4(INADDR_LOOPBACK, 0);
@@ -119,6 +174,14 @@ int main() {
     CHECK(stale != -1 || waited >= std::chrono::milliseconds(150));  // its own timeout, not the old socket's
     sendto(peer, "hello", 5, 0, reinterpret_cast<const sockaddr*>(&here), sizeof here);
     CHECK(guest(hostnet_Recv, session, buf, sizeof buf, 0) == 5);
+    SockAddrIn to_peer = loopback(ntohs(pa.sin_port));
+    CHECK(guest(hostnet_SendTo, session, "a", 1, 0, &to_peer, sizeof to_peer) == 1);
+    g_log.clear();
+    hostnet_report();
+    CHECK(has(g_log, "kept from the socket before") && has(g_log, "still open"));
+    CHECK(has(g_log, "on one address, loopback"));
+    CHECK(has(g_log, "127.0.x.x (loopback) 1 sent, 1 received") && !has(g_log, "127.0.0.1"));
+    CHECK(!has(g_log, "error"));  // a timeout is not one
 
     // A timeout under a millisecond is still a timeout (Windows counts in whole ones, and 0 is none).
     guest_timeout(session, 0, 300);
@@ -146,6 +209,9 @@ int main() {
     SockAddrIn all = {sizeof all, kAfInet, htons(9), 0xFFFFFFFFu, {}};
     CHECK(guest(hostnet_SendTo, s, "x", 1, 0, &all, sizeof all) == -1);
     CHECK(guest_errno() == kEACCES);  // no SO_BROADCAST: refused here, nothing is sent
+    g_log.clear();
+    hostnet_report();
+    CHECK(has(g_log, "first error 13 sending to 255.255.x.x"));
 #else
     CHECK(guest_errno() == kENOTCONN || guest_errno() == kEDESTADDRREQ);
 #endif

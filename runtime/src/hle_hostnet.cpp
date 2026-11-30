@@ -5,12 +5,14 @@
 
 #include "ldn_net.h"
 #include "nextendo.h"
+#include "online_diag.h"
 
 #include <atomic>
 #include <chrono>
 #include <thread>
 #include <cerrno>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -48,16 +50,69 @@ enum { kMsgPeek = 2, kMsgWaitAll = 0x40, kMsgDontWait = 0x80 };
 enum { kPollIn = 1, kPollPri = 2, kPollOut = 4, kPollErr = 8, kPollHup = 0x10, kPollNval = 0x20, kPollRdNorm = 0x40,
        kPollWrNorm = 0x100 };
 
+thread_local int t_errno = 0;
+
+// One game UDP socket's traffic, for the log (online_diag.h): per address, as a peer's port may differ by NAT.
+struct UdpStats {
+    struct Peer {
+        uint32_t ip;  // host byte order; 0: every address past the first kMaxPeers
+        int sent = 0, received = 0;
+    };
+    static constexpr size_t kMaxPeers = 16;
+    std::mutex mu;
+    uint32_t nat1 = 0, nat2 = 0;  // Nextendo's NAT-check addresses
+    bool kept = false;            // on the host socket of a closed one (Parked)
+    std::vector<Peer> peers;
+    NatAnswers nat;
+    int first_error = 0;  // the Switch's number
+    bool error_sending = false;
+    uint32_t error_ip = 0;
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+
+    Peer& peer(uint32_t ip) {  // mu held
+        for (Peer& p : peers)
+            if (p.ip == ip) return p;
+        if (peers.size() >= kMaxPeers) {
+            if (peers.back().ip) peers.push_back({0});
+            return peers.back();
+        }
+        peers.push_back({ip});
+        return peers.back();
+    }
+    void sent(uint32_t ip, const void* data, int64_t r) {
+        const int e = r < 0 ? t_errno : 0;
+        if (e == kEAGAIN) return;
+        std::lock_guard lk(mu);
+        if (r >= 0) {
+            peer(ip).sent++;
+            if (ip == nat1 || ip == nat2) nat.question(data, size_t(r));
+        } else if (!first_error) {
+            first_error = e, error_sending = true, error_ip = ip;
+        }
+    }
+    void received(uint32_t ip, const void* data, int64_t r) {
+        const int e = r < 0 ? t_errno : 0;
+        if (e == kEAGAIN) return;
+        std::lock_guard lk(mu);
+        if (r >= 0) {
+            peer(ip).received++;
+            if (ip == nat1 || ip == nat2) nat.answer(data, size_t(r));
+        } else if (!first_error) {
+            first_error = e;
+        }
+    }
+};
+
 struct HostSock {
     bool used = false;
     bool nonblock = false;
     sock_t s = kBadSock;
     int type = 0;
+    std::shared_ptr<UdpStats> udp;  // datagram sockets
 };
 
 std::mutex g_mu;
 HostSock g_socks[kMaxSocks];
-thread_local int t_errno = 0;
 
 int fail(int e) {
     t_errno = e;
@@ -255,10 +310,16 @@ void hostnet_Socket(CPU& c) {
         WSAIoctl(s, _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr);
     }
 #endif
+    std::shared_ptr<UdpStats> udp;
+    if (type == kSockDgram) {
+        udp = std::make_shared<UdpStats>();
+        udp->nat1 = ntohl(inet_addr(nextendo::server_ip().c_str()));
+        udp->nat2 = ntohl(inet_addr(nextendo::nat_ip().c_str()));
+    }
     std::lock_guard lk(g_mu);
     for (int i = 0; i < kMaxSocks; i++) {
         if (g_socks[i].used) continue;
-        g_socks[i] = HostSock{true, false, s, type};
+        g_socks[i] = HostSock{true, false, s, type, udp};
         return ret(c, i + kFdBase);
     }
     sock_close(s);
@@ -352,12 +413,72 @@ sock_t unpark(uint16_t port) {
 
 }  // namespace
 
+namespace {
+
+sockaddr_in local_name(sock_t s) {  // zeros when it has none
+    sockaddr_in me{};
+    socklen_t l = sizeof me;
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&me), &l) != 0) return sockaddr_in{};
+    return me;
+}
+
+// A UDP socket's traffic, one line (two with a NAT check's answers); nothing when it carried none.
+void report_udp(UdpStats& u, const sockaddr_in& me, const char* when) {
+    const uint16_t port = ntohs(me.sin_port);
+    const uint32_t at = ntohl(me.sin_addr.s_addr);
+    std::lock_guard lk(u.mu);
+    if (u.peers.empty() && !u.first_error) return;
+    static std::atomic<int> reports{0};
+    if (reports++ >= 200) return;
+    std::string who;
+    for (const UdpStats::Peer& p : u.peers) {
+        who += who.empty() ? "" : "; ";
+        who += !p.ip ? "other addresses" : p.ip == u.nat1 ? "Nextendo's server" : p.ip == u.nat2
+            ? "Nextendo's second NAT address" : masked_address(p.ip);
+        who += " " + std::to_string(p.sent) + " sent, " + std::to_string(p.received) + " received";
+    }
+    std::string error;
+    if (u.first_error) {
+        error = "; first error " + std::to_string(u.first_error);
+        if (u.error_sending) error += " sending to " + masked_address(u.error_ip);
+        else error += " receiving";
+    }
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - u.since);
+    // on every address or on one: Windows' firewall asks about a program for the first
+    log("online: UDP port %u on %s%s %s after %d s: %s%s", unsigned(port),
+        at ? (std::string("one address, ") + address_class(at)).c_str() : "every address",
+        u.kept ? " (kept from the socket before)" : "", when, int(secs.count()),
+        who.empty() ? "no traffic" : who.c_str(), error.c_str());
+    if (const std::string nat = u.nat.text(port); !nat.empty())
+        log("online: NAT check on UDP port %u: %s", unsigned(port), nat.c_str());
+}
+
+}  // namespace
+
+void hostnet_report() {
+    log("online: this device's address: %s", masked_address(ntohl(hostnet_local_ip())).c_str());
+    std::vector<std::pair<std::shared_ptr<UdpStats>, sockaddr_in>> open;
+    {
+        std::lock_guard lk(g_mu);
+        for (const HostSock& hs : g_socks)
+            if (hs.used && hs.udp) open.emplace_back(hs.udp, local_name(hs.s));
+    }
+    for (const auto& [udp, me] : open) report_udp(*udp, me, "still open");
+}
+
 void hostnet_Close(CPU& c) {
-    std::lock_guard lk(g_mu);
-    const int i = int(c.x[0]) - kFdBase;
-    if (i < 0 || i >= kMaxSocks || !g_socks[i].used) return ret(c, fail(kEBADF));
-    if (!park(g_socks[i])) sock_close(g_socks[i].s);
-    g_socks[i] = HostSock{};
+    std::shared_ptr<UdpStats> udp;
+    sockaddr_in me{};
+    {
+        std::lock_guard lk(g_mu);
+        const int i = int(c.x[0]) - kFdBase;
+        if (i < 0 || i >= kMaxSocks || !g_socks[i].used) return ret(c, fail(kEBADF));
+        udp = g_socks[i].udp;
+        if (udp) me = local_name(g_socks[i].s);
+        if (!park(g_socks[i])) sock_close(g_socks[i].s);
+        g_socks[i] = HostSock{};
+    }
+    if (udp) report_udp(*udp, me, "closed");
     ret(c, 0);
 }
 
@@ -382,6 +503,10 @@ void hostnet_Bind(CPU& c) {
                 renew_parked(kept, g_socks[i].s);
                 sock_close(g_socks[i].s);
                 g_socks[i].s = kept;
+                if (g_socks[i].udp) {
+                    std::lock_guard ul(g_socks[i].udp->mu);
+                    g_socks[i].udp->kept = true;
+                }
                 set_nonblocking(kept, g_socks[i].nonblock);
                 return ret(c, 0);
             }
@@ -389,6 +514,12 @@ void hostnet_Bind(CPU& c) {
     }
     if (bind(s, reinterpret_cast<sockaddr*>(&in), sizeof in) != 0) return ret(c, host_fail());
     ret(c, 0);
+}
+
+// A TCP connection that could not be made, by its error alone.
+static void log_connect_failure(int e) {
+    static std::atomic<int> logged{0};
+    if (logged++ < 20) log("online: a TCP connection failed, error %d", e);
 }
 
 void hostnet_Connect(CPU& c) {
@@ -399,6 +530,7 @@ void hostnet_Connect(CPU& c) {
     if (connect(s, reinterpret_cast<sockaddr*>(&in), sizeof in) == 0) return ret(c, 0);
     int e = host_errno();
     if (e == kEAGAIN) e = kEINPROGRESS;  // Windows: a non-blocking connect reports WSAEWOULDBLOCK
+    if (e != kEINPROGRESS && e != kEALREADY && e != kEISCONN) log_connect_failure(e);
     ret(c, fail(e));
 }
 
@@ -426,7 +558,9 @@ int64_t do_send(int fd, uint64_t buf, uint64_t n, int flags, uint64_t to, uint64
     const int r = has_to ? int(sendto(s, reinterpret_cast<const char*>(buf), int(n), MSG_NOSIGNAL,
                                       reinterpret_cast<sockaddr*>(&in), sizeof in))
                          : int(send(s, reinterpret_cast<const char*>(buf), int(n), MSG_NOSIGNAL));
-    return r < 0 ? host_fail() : r;
+    const int64_t res = r < 0 ? host_fail() : r;
+    if (hs.udp && has_to) hs.udp->sent(ntohl(in.sin_addr.s_addr), reinterpret_cast<const void*>(buf), res);
+    return res;
 }
 
 int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint64_t fromlen) {
@@ -440,11 +574,18 @@ int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint
                                reinterpret_cast<sockaddr*>(&in), &inlen));
 #ifdef _WIN32
     // A datagram bigger than the buffer: Windows fails, the Switch (BSD) truncates.
-    if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) return int64_t(n);
+    if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) {
+        if (hs.udp && !(flags & kMsgPeek))
+            hs.udp->received(ntohl(in.sin_addr.s_addr), reinterpret_cast<const void*>(buf), int64_t(n));
+        return int64_t(n);
+    }
     // The socket's own timeout (SO_RCVTIMEO) is EAGAIN on the Switch; WSAETIMEDOUT on a datagram socket is nothing else.
     if (r < 0 && hs.type == kSockDgram && WSAGetLastError() == WSAETIMEDOUT) return fail(kEAGAIN);
 #endif
-    if (r < 0) return host_fail();
+    const int64_t res = r < 0 ? host_fail() : r;
+    if (hs.udp && !(flags & kMsgPeek))
+        hs.udp->received(ntohl(in.sin_addr.s_addr), reinterpret_cast<const void*>(buf), res);
+    if (r < 0) return res;
     if (from && inlen >= sizeof(sockaddr_in) && in.sin_family == AF_INET) write_sockaddr(from, fromlen, in);
     return r;
 }
@@ -595,6 +736,7 @@ void hostnet_GetSockOpt(CPU& c) {
             errno = e;
 #endif
             v = host_errno();
+            if (hs.type == kSockStream) log_connect_failure(v);
         }
     } else if (const int opt = map_option(level, name); opt >= 0) {
         socklen_t l = sizeof v;
