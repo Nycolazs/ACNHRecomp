@@ -3,8 +3,9 @@
 // asks for a folder (the system picker) and writes its path to that file ("" when cancelled), which pick_result()
 // reads; with "open" it shows that folder in a file manager; with "driver" (a game folder's drivers/) and "out" it asks
 // for a GPU driver, a .so or the .zip emulators' drivers come in, and copies its .so there ("ok:<name>",
-// "error:<why>", or "" when cancelled); with "file" (a folder) and "out" it asks for a file (the Amiibo .bin) and copies
-// it into that folder, the game opening a path and not the picker's content:// address (its path, "error:<why>", or "").
+// "error:<why>", or "" when cancelled); with "file" (a path in the app's own folder) and "out" it asks for a file (the
+// Amiibo .bin) and copies it there, as the game cannot open the picker's content:// address ("ok:<its name>",
+// "error:<why>", or "").
 package io.github.acnhrecomp;
 
 import android.app.Activity;
@@ -134,12 +135,13 @@ public class Picker extends Activity {
             new Thread(() -> {  // a copy (from a cloud provider, a download) off the main thread
                 String text;
                 try {
-                    text = request == PICK_DRIVER ? importDriver(uri) : importFile(uri);
+                    text = request == PICK_DRIVER ? importDriver(uri) : copyFile(uri);
                 } catch (RuntimeException e) {  // a provider's, e.g. its access taken back
                     text = "error:" + e;
                 }
                 synchronized (copy) {
                     if (!copy.answered) write(out, text);
+                    else if (request == PICK_FILE) new File(getIntent().getStringExtra("file")).delete();  // cancelled
                     copy.answered = true;
                 }
                 new Handler(Looper.getMainLooper()).post(() -> {
@@ -178,8 +180,8 @@ public class Picker extends Activity {
 
     // The picked driver into drivers/, alone there (the game loads the first .so in it, platform_android.cpp): a .so as
     // it is, or from a .zip the .so its meta.json names (AdrenoTools' "libraryName"), else its only .so. Written to a
-    // temporary file first and renamed into place before the other drivers there are removed, so a failure leaves the
-    // old one in use.
+    // temporary file first, checked, and renamed into place before the other drivers there are removed, so a failure
+    // leaves the old one in use.
     private String importDriver(Uri uri) {
         File dir = new File(getIntent().getStringExtra("driver"));
         if (!dir.isDirectory() && !dir.mkdirs()) return "error:cannot create " + dir;
@@ -213,13 +215,13 @@ public class Picker extends Activity {
             tmp.delete();
             return "error:" + e.getMessage();
         }
+        if (!isDriver(tmp)) {
+            tmp.delete();
+            return "error:" + outName + " is not a 64-bit ARM library";
+        }
         if (outName.isEmpty() || outName.contains("/") || outName.contains("..")) outName = "driver.so";
         File dst = new File(dir, outName);
-        if (dst.exists() && !dst.delete()) {
-            tmp.delete();
-            return "error:cannot replace " + dst;
-        }
-        if (!tmp.renameTo(dst)) {
+        if (!tmp.renameTo(dst)) {  // over one of the same name in one step, so it is kept when this fails
             tmp.delete();
             return "error:cannot write " + dst;
         }
@@ -229,35 +231,29 @@ public class Picker extends Activity {
                 if (!f.equals(dst) && f.getName().toLowerCase(Locale.ROOT).endsWith(".so")) f.delete();
         return "ok:" + outName;
     }
-    // The picked file into the "file" folder (the game folder's amiibo/), else the app's own files/amiibo when that one
-    // cannot be written: its path, or "error:<why>". A copy, as the picker's address is content://, which the game's
-    // fopen cannot open, and the file may be in a cloud provider or another app's folder.
-    private String importFile(Uri uri) {
-        String name = displayName(uri, "amiibo.bin");
-        if (name.isEmpty() || name.startsWith(".") || name.contains("/")) name = "amiibo.bin";
-        String why = "";
-        for (File dir : new File[] {new File(getIntent().getStringExtra("file")), new File(getFilesDir(), "amiibo")}) {
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                why = "cannot create " + dir;
-                continue;
-            }
-            File tmp = new File(dir, "import.tmp"), dst = new File(dir, name);
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) return "error:cannot read " + name;
-                copy(in, tmp, MAX_FILE);
-            } catch (Exception e) {
-                tmp.delete();
-                why = e.getMessage() != null ? e.getMessage() : e.toString();
-                continue;
-            }
-            if ((dst.exists() && !dst.delete()) || !tmp.renameTo(dst)) {
-                tmp.delete();
-                why = "cannot write " + dst;
-                continue;
-            }
-            return dst.getAbsolutePath();
+    // An ELF file, 64-bit, for AArch64: not an empty file, a damaged download or another kind of file renamed.
+    private static boolean isDriver(File f) {
+        byte[] h = new byte[20];
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
+            in.readFully(h);
+        } catch (Exception e) {
+            return false;
         }
-        return "error:" + why;
+        return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[4] == 2 && (h[18] & 0xff) == 183 && h[19] == 0;
+    }
+    // The picked file copied to "file", in the app's own folder. The game checks it and puts it among the player's
+    // Amiibo, where nothing is replaced (amiibo_import.cpp): nothing of theirs is touched here.
+    private String copyFile(Uri uri) {
+        String name = displayName(uri, "");
+        File to = new File(getIntent().getStringExtra("file"));
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return "error:cannot read " + name;
+            copy(in, to, MAX_FILE);
+        } catch (Exception e) {
+            to.delete();
+            return "error:" + (e.getMessage() != null ? e.getMessage() : e.toString());
+        }
+        return "ok:" + name;
     }
     // A driver .zip's .so: the one its meta.json names, else the only one there.
     private String zipDriverName(Uri uri) throws Exception {

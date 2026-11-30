@@ -44,7 +44,7 @@ void amiibo_importer_poll() {
     if (picked.empty()) {
         nx::log("amiibo: file pick cancelled");
         set_status(tr("amiibo.cancelled"));
-    } else if (picked.rfind("error:", 0) == 0) {  // Android's picker activity could not copy the file
+    } else if (picked.rfind("error:", 0) == 0) {  // Android: the file could not be copied, or is no Amiibo dump
         nx::log("amiibo: file pick failed: %s", picked.c_str() + 6);
         set_status(tr("amiibo.load_fail") + std::string(" (") + (picked.c_str() + 6) + ")");
     } else {
@@ -55,7 +55,7 @@ void amiibo_importer_poll() {
             nfp_host::signal_activate_if_pending();
         } else {
             nx::log("amiibo: %s not loaded: %s", picked.c_str(), err.empty() ? "?" : err.c_str());
-            set_status(err.empty() ? tr("amiibo.load_fail") : err);
+            set_status(err.empty() ? tr("amiibo.load_fail") : tr("amiibo.load_fail") + std::string(" (") + err + ")");
         }
     }
 }
