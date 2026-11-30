@@ -6,6 +6,7 @@
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
 #include "../hle_ldn.h"
 #include "../nextendo.h"
+#include "../online_diag.h"
 #include "../save_unlink.h"
 #include "ui/settings.h"
 
@@ -960,6 +961,13 @@ void page_online() {
                     nxo::sign_in_start();
                 page_nav_item();
             });
+        }
+        if (const std::string code = online_last_error(); !code.empty()) {
+            const OnlineProblem p = online_problem(code);
+            ImGui::TextWrapped("%s", trf("online.error.last", code).c_str());
+            ImGui::TextWrapped("%s", tr(p == OnlineProblem::Login  ? "online.error.login"
+                                        : p == OnlineProblem::Peer ? "online.error.peer"
+                                                                   : "online.error.other"));
         }
         const std::string sdesc = status_text();
         row("online.server", sdesc.c_str(), [&](float w) {

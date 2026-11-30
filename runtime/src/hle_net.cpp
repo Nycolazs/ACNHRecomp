@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <thread>
 #include <cstring>
 #include <string>
@@ -14,6 +15,9 @@
 #include "hle_hostnet.h"
 #include "nextendo.h"
 #include "nfp_host.h"
+#include "online_diag.h"
+#include "ui/i18n.h"
+#include "ui/ui.h"
 
 namespace nx {
 
@@ -69,6 +73,31 @@ void HandleNetworkRequestError(CPU& c) {
     fail(c);
 }
 
+std::mutex g_error_mu;
+std::string g_last_error;
+
+// A code the game shows while online. The console opens its error screen with it; here the game's call returns at
+// once, so without a message an attempt that failed just ends. The Online page explains the code; the log says how
+// far the connection got.
+void online_error(const std::string& code) {
+    if (code.empty() || !net_up()) return;
+    {
+        std::lock_guard lk(g_error_mu);
+        g_last_error = code;
+    }
+    static const char* const kWhat[] = {"not one explained here", "the login server refused the account",
+                                        "no direct connection to the other player"};
+    log("online: the game shows error %s: %s", code.c_str(), kWhat[int(online_problem(code))]);
+#ifdef _WIN32
+    // Sign-in and matchmaking are outgoing, so they work all the same. No path in the log: it holds the user's name.
+    if (online_problem(code) == OnlineProblem::Peer)
+        log("online: on Windows, its firewall may also drop the other player's packets (a declined or hidden prompt, or "
+            "a block rule for this program's path): Windows Security > Firewall > Allow an app");
+#endif
+    if (hostnet_active()) hostnet_report();
+    ui::ui_notice(ui::trf("online.error.notice", code));
+}
+
 void show_error(CPU& c) {
     const uint64_t code = c.x[0];
     if (code <= 0xffffffffull && (code & 0x1ff) == 115) {
@@ -81,11 +110,13 @@ void show_error(CPU& c) {
         const auto* words = as<uint32_t>(code);
         log("nn::err::%s variant %08x %08x %08x %08x (lr %s)", hle_current_name(), words[0], words[1], words[2],
             words[3], describe(c.x[30]).c_str());
+        if (words[0] == 2) online_error(error_code_text(words[1], words[2]));  // as in players' logs: 2, 2618, 513
         return;
     }
     // Online errors (2306-xxxx, 2618-xxxx): the Nextendo wiki's error pages explain them by code.
     log("nn::err::%s(%#llx)%s", hle_current_name(), (unsigned long long)code,
         nextendo::is_nextendo() ? (nextendo::signed_in() ? " [Nextendo signed in]" : " [Nextendo not signed in]") : "");
+    if (std::strstr(hle_current_name(), "9ErrorCode")) online_error(error_code_text(uint32_t(code), uint32_t(code >> 32)));
 }
 
 void GetAddrInfo_(CPU& c) {
@@ -136,6 +167,11 @@ void GetCurrentIpConfigInfo(CPU& c) {
 }
 
 }  // namespace
+
+std::string online_last_error() {
+    std::lock_guard lk(g_error_mu);
+    return g_last_error;
+}
 
 NX_HLE("_ZN2nn4nifm10InitializeEv", ok);
 NX_HLE("_ZN2nn4nifm20SubmitNetworkRequestEv", ok);

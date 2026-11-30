@@ -51,6 +51,23 @@ nextendo.client_id = nxc_your_client_id
 
 Tokens are stored in `<data root>/nextendo_account.json`. Do not share that file. The pid and the baasUserID are never shown in the UI or logs.
 
+## When a visit fails
+
+On a console, the game's error code fills the screen. Here it shows as a short message, and Settings > Online explains it. The log says how far the connection got, in lines starting with `online:`:
+
+- the code, and this device's kind of address (private, CGNAT, public...);
+- each UDP socket's port, whether it listens on every address or one, and the datagrams sent and received per address. Only the first half of an address is logged;
+- the first socket error, as the Switch (Linux) numbers it;
+- what the NAT check saw. Its answers' layout has not been checked against the server: one that doesn't repeat the question's address is only counted.
+
+| Code | What players' logs show |
+|---|---|
+| 2306-0802 | The login server's TLS connection works, then the game shows the code and never connects to the secure server. The server refused the login, and one player's account worked after they linked Discord. |
+| 2618-0513 | Login and the secure server work, the NAT-check names resolve, and the code comes about 8 s later: no connection to the other player. The log can't say which side or which NAT. |
+| 2618-0519 | Reported without a log, as a failed connection between consoles. |
+
+Windows' firewall is one possible cause of the last two. Sign-in and matchmaking are outgoing, and it lets answers to what the game sent back in, so they work either way. With inbound blocked (the default without an allow rule), it can drop a player's datagrams that come before the game has sent to that address and port, or from another port, as behind some NATs. If both sides send to each other's address and port, they can still connect. Windows normally asks about a program the first time it listens on an address other than loopback. Declining, or never seeing the prompt (behind a full-screen game, with notifications off, or without administrator rights), can leave it blocked or add a block rule, and a block rule wins over an allow rule. Rules follow the program's full path: after the folder moves, the old allow rule no longer applies, and a block rule left at the new path does. The program never changes firewall rules. None of this applies to Steam Deck (Proton) or Android.
+
 ## Environment overrides
 
 | Variable | Purpose | Default |
