@@ -16,6 +16,7 @@
 // Layout: a cream card over a mint background, a green ribbon with the title and the language at the top, the
 // page under it and its buttons in a footer line. Sizes are design pixels times `scale` (main.cpp); below an aspect
 // of 1.2 the two-column parts stack.
+#include "brand.h"
 #include "launcher.h"
 #include "ldn_lan.h"
 #include "nextendo.h"
@@ -1007,8 +1008,8 @@ void ribbon() {
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
     // The project's name, a yellow line (as in artwork/fullProjectLogo.png) and the tagline under it.
-    const char* name = "Project Dodo";
-    const char* sub = tr("launcher.subtitle");
+    const char* name = NX_PRODUCT_NAME;
+    const char* sub = NX_PRODUCT_TAGLINE;
     float tsz = font_size(g_title) * 1.05f, ssz = font_size(g_body) * 0.82f, line = S(4), lgap = S(4);
     ImVec2 ts = measure(g_title, tsz, name, -1), ss = measure(g_body, ssz, sub, -1);
     float h = std::max(S(64), ts.y + lgap + line + lgap + ss.y + S(12));
