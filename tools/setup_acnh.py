@@ -496,7 +496,7 @@ def main():
         with open(hlog, encoding="utf-8", errors="replace") as f:
             print("".join(f.readlines()[-25:]))
         fail(f"the shader translator was built but spirv_harness.dll is missing (log: {hlog}). An antivirus may have "
-             f"removed it: allow Project Dodo's folder in it and choose Try again.")
+             f"removed it: restore that file in it and choose Try again.")
 
     ensure_harness(force("harness"))
 

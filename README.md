@@ -718,8 +718,9 @@ half way is not taken as finished: Prepare again continues where it stopped. Fol
 accepted as they are.
 
 **The launcher says the preparation's tools are missing.**
-`tools/zig/` and `tools/shaders/` beside the launcher are part of the package: unpack it again, whole. An antivirus
-may have removed some of zig's files; allow the folder you unpacked.
+`tools/zig/` and `tools/shaders/` beside the launcher are part of the package: unpack it again, whole. If an
+antivirus removed some of zig's files, check the package's SHA-256 and restore only those files, as for `acnh.exe`
+above, with no exclusion for the folder.
 
 **The setup says the game folder has no exefs/ and romfs/, or that romfs/ has no Shader/ folder.**
 Choose the folder that holds both `exefs/` and `romfs/` (see [Requirements](#your-game-folder)), with the update
