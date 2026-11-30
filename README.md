@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./artwork/fullProjectLogo.png">
-  <img src="./artwork/iconRounded.png" alt="The Project Dodo logo" height="200">
-</picture>
+<img src="./assets/acnhrecomp.png" alt="The Project Dodo emblem" height="160">
 
 # Project Dodo — New Horizons Recomp
 
@@ -808,8 +805,7 @@ More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader 
   vibration, launcher fullscreen, and related UI fixes.
 - [SirOMGitsYOU](https://github.com/SirOMGitsYOU): Amiibo / NFC support, Time Travel, Auto-start overhaul, Mod Manager,
   NookKit JSON patch mod support, Multi Save system, Discord Rich Presence integration, Camera App functionality,
-  Nextendo + Online support, Ultrawide flicker fix, FidelityFX / DLSS in the Windows release, and the vectorised
-  Project Dodo logo.
+  Nextendo + Online support, Ultrawide flicker fix, and FidelityFX / DLSS in the Windows release.
 - [vzeol](https://github.com/vzeol): online / local play between computers, Discord Rich Presence, Windows packaging
   fixes, present pacing, and SpeedFix for 3.0.3.
 - [YaBoi69er](https://github.com/YaBoi69er): HDR output (scRGB / HDR10) and temporal AA / upscaling — NVIDIA DLSS,
@@ -818,7 +814,7 @@ More detail: [docs/ACNH.md](docs/ACNH.md) (the game's modules, RomFS and shader 
 - [RonyNjr](https://github.com/RonyNjr): Party Play — up to four controllers on macOS and Linux.
 - [cashcon57](https://github.com/cashcon57): recompiler — SADALP / UADALP 64-bit forms clear the destination's upper
   half.
-- [Norin](https://www.artstation.com/norinn): the Project Dodo name and the original logo.
+- [Norin](https://www.artstation.com/norinn): the Project Dodo name.
 
 ### Project references
 

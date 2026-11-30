@@ -279,7 +279,6 @@ foreach(mod ${NX_MODULES})
 endforeach()
 
 set(NX_RUNTIME_SOURCES
-    runtime/src/app_icon_pixels.cpp
     runtime/src/game_folder.cpp
     runtime/src/main.cpp
     runtime/src/sampler.cpp

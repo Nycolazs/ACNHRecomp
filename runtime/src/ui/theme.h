@@ -53,10 +53,7 @@ ImU32 theme_ink_on(ImU32 face);              // bark on a light face, paper on a
 
 // The two-lobed leaf, the Importer's emblem, centred at c and `size` tall, turned by `turn` radians.
 void theme_leaf(ImDrawList* dl, ImVec2 c, float size, float turn);
-// The Project Dodo emblem: the app's icon (the dodo on its blue tile), `size` square centred at c, from the font
-// atlas (theme_build_fonts puts it there). False, and nothing drawn, when the atlas has none.
-bool theme_logo(ImDrawList* dl, ImVec2 c, float size);
-// The emblem, or the leaf when the atlas has no icon (the built-in font after a failed build).
+// The Project Dodo emblem (the app's icon, tools/make_emblem.py), `size` square with its margin, centred at c.
 void theme_emblem(ImDrawList* dl, ImVec2 c, float size);
 // The board's stitched edge: a dashed rounded rectangle (dashes and gaps of 6 design pixels).
 void theme_stitch(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float scale);

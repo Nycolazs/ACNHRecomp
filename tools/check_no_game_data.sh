@@ -20,9 +20,8 @@ while IFS= read -r f; do
       echo "BLOCKED (game/derived file type): $f"; bad=1; continue ;;
   esac
   case "$lf" in
-    android/res/mipmap-*/*.png|android/icon_512.png) continue ;;  # the launcher icon, from artwork/iconRounded.png and iconCircular.png (tools/make_android_icon.py)
-    assets/acnhrecomp.png|assets/acnhrecomp.ico|assets/acnhrecomp.icns) continue ;;  # the same, tools/make_icons.sh
-    artwork/*.png) continue ;;  # the Project Dodo logo and icons (Norin, SirOMGitsYOU), drawn for the project
+    android/res/mipmap-*/*.png) continue ;;  # the launcher icon (the emblem, tools/make_emblem.py)
+    assets/acnhrecomp.png|assets/acnhrecomp.ico|assets/acnhrecomp.icns) continue ;;  # the same
   esac
   if [ "$(head -c 8000 "$f" | LC_ALL=C tr -d '\000' | wc -c)" -ne "$(head -c 8000 "$f" | wc -c)" ]; then
     echo "BLOCKED (binary content): $f"; bad=1; continue

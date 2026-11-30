@@ -1001,20 +1001,17 @@ bool update_button(const char* get, bool busy) {
 
 bool g_update_in_header = false;  // ribbon() shows the new release, so the home page does not
 
-// The Importer's header: the dodo (the app's icon; the leaf if the atlas has none), the name in bark ink and the
-// tagline under it; the language as a pill at the right.
+// The header: the emblem, the name in bark ink and the tagline under it; the language as a pill at the right.
 void ribbon() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
-    // The project's name, a yellow line (as in artwork/fullProjectLogo.png) and the tagline under it.
     const char* name = NX_PRODUCT_NAME;
     const char* sub = NX_PRODUCT_TAGLINE;
-    float tsz = font_size(g_title) * 1.05f, ssz = font_size(g_body) * 0.82f, line = S(4), lgap = S(4);
+    float tsz = font_size(g_title) * 1.05f, ssz = font_size(g_body) * 0.82f;
     ImVec2 ts = measure(g_title, tsz, name, -1), ss = measure(g_body, ssz, sub, -1);
-    float h = std::max(S(64), ts.y + lgap + line + lgap + ss.y + S(12));
-    if (!nx::ui::theme_logo(dl, ImVec2(p.x + S(24), p.y + h * 0.5f), S(48)))
-        draw_leaf(dl, ImVec2(p.x + S(24), p.y + h * 0.5f), S(46), -0.5f);
+    float h = std::max(S(64), ts.y + ss.y + S(12));
+    nx::ui::theme_emblem(dl, ImVec2(p.x + S(24), p.y + h * 0.5f), S(48));
     // Measured in the combo's own font, with room for the frame padding, the arrow and the globe.
     float combo_w = measure(g_body, font_size(g_body), language_shown().c_str(), -1).x + ImGui::GetFrameHeight() +
                     ImGui::GetStyle().FramePadding.x * 2 + S(48);
@@ -1041,13 +1038,9 @@ void ribbon() {
             if (right - left >= need(t)) note = &t, show_sub = sub_on;
         }
     }
-    float ty = p.y + (h - ts.y - (show_sub ? lgap + line + lgap + ss.y : 0)) * 0.5f;
+    float ty = p.y + (h - ts.y - (show_sub ? ss.y : 0)) * 0.5f;
     dl->AddText(g_title, tsz, ImVec2(x, ty), kInk, name);
-    if (show_sub) {
-        float ly = ty + ts.y + lgap;
-        dl->AddRectFilled(ImVec2(x + S(1), ly), ImVec2(x + std::max(ts.x, ss.x), ly + line), kSunDeep, line * 0.5f);
-        dl->AddText(g_body, ssz, ImVec2(x + S(1), ly + line + lgap), kInkSoft, sub);
-    }
+    if (show_sub) dl->AddText(g_body, ssz, ImVec2(x + S(1), ty + ts.y), kInkSoft, sub);
     if (note) {
         g_update_in_header = true;
         float fh = ImGui::GetFrameHeight(), ph = fh + S(14);
@@ -3451,7 +3444,7 @@ void update_notice() {
     ImGui::Dummy(ImVec2(0, S(6)));
 }
 
-// The main menu. In landscape: the island panel at the left (the leaf, the welcome, what the build holds and Play) and
+// The main menu. In landscape: the island panel at the left (the emblem, the welcome, what the build holds and Play) and
 // the list of the other actions at the right, divided by the Importer's dashes; stacked when narrow.
 void page_home() {
     const bool valid = *g_build_problem == 0;
@@ -3524,10 +3517,7 @@ void page_home() {
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             ImVec2 c(p.x + w * 0.5f, p.y + r);
-            if (!nx::ui::theme_logo(dl, c, r * 2.16f)) {  // the dodo's tile is 2r wide (the icon has a margin)
-                dl->AddCircleFilled(c, r, kLeafPale);
-                draw_leaf(dl, c, r * 1.35f, -0.5f);
-            }
+            nx::ui::theme_emblem(dl, c, r * 16 / 7);  // its tile is 2r wide (14 of its 16 units)
             ImGui::Dummy(ImVec2(w, 2 * r + S(12)));
         }
         centered(tr("launcher.home.title"), g_title, 1.1f, kInk);

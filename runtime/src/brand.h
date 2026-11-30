@@ -12,10 +12,3 @@
 // The game's window: "Project Dodo — Animal Crossing: New Horizons" (the dash as UTF-8 bytes, whatever the compiler's
 // source code page).
 inline std::string nx_game_window_title(const char* game) { return std::string(NX_PRODUCT_NAME " \xE2\x80\x94 ") + game; }
-
-namespace nx {
-// The app's icon (assets/acnhrecomp.png, the dodo), kAppIconSize square, R G B A bytes with straight alpha:
-// app_icon_pixels.cpp, from app_icon_rgba.inc (tools/make_icons.sh).
-constexpr int kAppIconSize = 128;
-extern const unsigned char kAppIconRgba[kAppIconSize * kAppIconSize * 4];
-}  // namespace nx
