@@ -113,7 +113,10 @@ std::string cat(const R&... r) {
     return o;
 }
 
-inline bool is_word(char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; }
+// ASCII, not std::isalnum: the text is, and a locale call for every character is slow
+inline bool is_word(char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+}
 
 // re.sub(r"\b(name)\b", value, s) for one name made of word characters.
 inline std::string replace_word(std::string_view s, std::string_view name, std::string_view value) {

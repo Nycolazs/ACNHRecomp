@@ -3,8 +3,10 @@
 // read the way the Python's regular expressions read them, so the results are the same.
 #include <algorithm>
 #include <cctype>
+#include <exception>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 #include "analysis.h"
 #include "insn.h"
@@ -40,6 +42,24 @@ void Insns::add(uint64_t a, const char* mn, const char* op) {
     size_t i = size_t((a - t0) >> 2);
     mn_[i] = k;
     op_[i] = o;
+}
+
+void Insns::merge(const Insns& part) {
+    std::vector<uint16_t> mn(part.names_.size());
+    std::vector<uint32_t> op(part.ops_.size());
+    for (size_t k = 1; k < mn.size(); k++) {  // 0: no instruction
+        auto [it, fresh] = mn_ids_.emplace(part.names_[k], uint16_t(names_.size()));
+        if (fresh) names_.push_back(part.names_[k]);
+        mn[k] = it->second;
+    }
+    for (size_t k = 0; k < op.size(); k++) {
+        auto [it, fresh] = op_ids_.emplace(part.ops_[k], uint32_t(ops_.size()));
+        if (fresh) ops_.push_back(part.ops_[k]);
+        op[k] = it->second;
+    }
+    size_t at = size_t((part.t0 - t0) >> 2);
+    for (size_t i = 0; i < part.n; i++)
+        if (part.mn_[i]) mn_[at + i] = mn[part.mn_[i]], op_[at + i] = op[part.op_[i]];
 }
 
 namespace {
@@ -382,18 +402,37 @@ std::vector<Function> ranges(const Analysis& an, const std::vector<uint64_t>& en
 }  // namespace
 
 void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log,
-             const std::vector<uint64_t>& patched) {
+             const std::vector<uint64_t>& patched, unsigned jobs) {
     uint64_t t0 = m.text[0], tn = m.text[1];
     an.module = &m;
     an.insns.init(t0, tn);
     {
-        Disasm cs(false, true);
         const uint64_t step = 1 << 16;
-        for (uint64_t s = t0; s < t0 + tn; s += step) {
-            uint64_t len = std::min(step, t0 + tn - s);
-            cs.lite(m.image.data() + s, len, s, [&](uint64_t a, const char* mn, const char* op) {
-                if (std::strcmp(mn, ".byte") != 0) an.insns.add(a, mn, op);
+        if (!jobs) jobs = std::max(1u, std::thread::hardware_concurrency());
+        const uint64_t per = (tn / step / jobs + 1) * step;  // whole steps, so the pieces are the same with any jobs
+        std::vector<Insns> parts(size_t((tn + per - 1) / per));
+        std::vector<std::exception_ptr> errors(parts.size());
+        std::vector<std::thread> pool;
+        for (size_t k = 0; k < parts.size(); k++)
+            pool.emplace_back([&, k] {
+                try {
+                    uint64_t lo = t0 + k * per, hi = std::min(lo + per, t0 + tn);
+                    parts[k].init(lo, hi - lo);
+                    Disasm cs(false, true);
+                    for (uint64_t s = lo; s < hi; s += step)
+                        cs.lite(m.image.data() + s, std::min(step, hi - s), s, [&](uint64_t a, const char* mn, const char* op) {
+                            if (std::strcmp(mn, ".byte") != 0) parts[k].add(a, mn, op);
+                        });
+                } catch (...) {
+                    errors[k] = std::current_exception();
+                }
             });
+        for (auto& t : pool) t.join();
+        for (auto& e : errors)
+            if (e) std::rethrow_exception(e);
+        for (Insns& p : parts) {
+            an.insns.merge(p);
+            p = Insns();
         }
     }
     an.insns.done();
@@ -475,6 +514,7 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
                 const std::string* mnp = insns.mnemonic(a);
                 if (!mnp) continue;
                 const std::string& mn = *mnp;
+                if (mn[0] != 'b' && mn[0] != 'c' && mn[0] != 't') continue;  // no branch
                 if (BRANCH_OUT.count(mn) || cond_b(mn)) {
                     if (mn == "bl") continue;
                     auto all = imms(insns.op_str(a));

@@ -9,10 +9,12 @@ The context stays the calling convention between recompiled functions and the ru
 around everything that can read or write it (calls, syscalls, setjmp, traps, returns).
   - Spill: before such a point, the registers that may have been written since the last one (forward "may be
     dirty" dataflow over the function's gotos). A clean local equals its context slot, so it needs no store.
-  - Fill: after a call, every register the function uses. Fills whose value is never read are dead loads that the
-    host compiler deletes.
-No calling-convention assumption is made (outlined functions and tail-called fragments read any register), so this
-is exact: between two sync points nothing else can observe the context.
+  - Fill: after a call, every register the function uses that the call may change. Fills whose value is never read
+    are dead loads that the host compiler deletes.
+Outlined functions and tail-called fragments read any register, so every dirty one is spilled, whatever the calling
+convention says of it. The fills skip the callee-saved registers the callee keeps: clobbers.py decides that on the
+code of a direct callee, an indirect one is taken to follow the convention. Flags do not live across a call or a
+return (AAPCS64, and LLVM's outliner keeps to it), only into a tail call.
 
 Flags (NZCV) and the vector registers are cached the same way. Measured on the I3DL2 reverb (x86-64, the costliest
 guest function): 9.7 us per call with everything in the context, 7.1 with the flags cached, 4.1-4.7 with general,
@@ -23,6 +25,8 @@ NX_REGCACHE_FLAGS=0 / NX_REGCACHE_V=0 leave the flags / vector registers in the 
 """
 import os
 import re
+
+from .clobbers import KEPT
 
 REG = re.compile(r"\bc\.x\[(\d+)\]")
 
@@ -48,6 +52,7 @@ FL = 32
 VREG = re.compile(r"\bc\.v\[(\d+)\]")
 VWRITE = re.compile(r"\bvr(\d+)(?:\.\w+\[[^\]]*\])?\s*(?:[-+*/|&^]?=(?!=)|\+\+|--)|memcpy\(&vr(\d+)\b")
 VB = 33
+DIRECT = re.compile(r"\w+_([0-9A-F]{8,})")  # a recompiled function's symbol
 
 enabled = os.environ.get("NX_REGCACHE", "1") != "0"
 # Which registers to cache (comma list, "all" for x0..x30 and SP).
@@ -102,7 +107,18 @@ def _terminal(stmt):
             (s.startswith("switch (") and "default: nx::call" in s) or s.startswith("nx::unimpl("))
 
 
-def apply(lines, header_index):
+def _kept(call, clobbers):
+    """The registers (a clobbers.py mask) still equal to their locals after a call, None: none, flags included."""
+    name = CALL.match(call).group(1)
+    if name == "nx::call":
+        return KEPT
+    m = DIRECT.fullmatch(name)
+    if m and clobbers is not None:
+        return KEPT & ~clobbers.get(int(m.group(1), 16), 0)
+    return None
+
+
+def apply(lines, header_index, clobbers=None):
     """lines: the function's source lines (header at header_index). Returns the rewritten lines."""
     if not enabled:
         return lines
@@ -111,10 +127,12 @@ def apply(lines, header_index):
     vused = sorted({int(n) for ln in lines for n in VREG.findall(ln)}) if VECTORS else []
     if not used and not flags and not vused:
         return lines
-    fill_all = "".join(f" x{n} = c.x[{n}];" for n in used)
-    fill_all += "".join(f" vr{n} = c.v[{n}];" for n in vused)
-    if flags:
-        fill_all += " fl_ = {c.nf, c.zf, c.cf, c.vf};"
+    flags_init = "{c.nf, c.zf, c.cf, c.vf, uint8_t(c.nf != c.vf)}"
+
+    def fill(kept):
+        s = "".join(f" x{r} = c.x[{r}];" for r in used if not (kept or 0) >> r & 1)
+        s += "".join(f" vr{r} = c.v[{r}];" for r in vused if not (kept or 0) >> (32 + r) & 1)
+        return s + f" fl_ = {flags_init};" if flags and kept is None else s
 
     def rewrite(ln):
         if RESTORE in ln:
@@ -124,13 +142,15 @@ def apply(lines, header_index):
             ln = VREG.sub(r"vr\1", ln)
         if flags:
             ln = FLAG.sub(r"fl_.\1", ln)
+            ln = ln.replace("fl_.nf == fl_.vf", "!fl_.lt").replace("fl_.nf != fl_.vf", "fl_.lt")
             ln = FLAG_HELPER.sub(lambda m: f"{m.group(1)}{m.group(2) or ''}(fl_{m.group(3)}", ln)
         return ln
 
     lines = [rewrite(ln) for ln in lines]
     n = len(lines)
 
-    # Per line: events in order (('w', reg) | ('sync', start, end)), whether calls are conditional, successors.
+    # Per line: events in order ((start, 'w', reg) | (start, 'sync', end) | (start, 'tail', end)), whether calls are
+    # conditional, successors.
     info = []
     labels = {}
     for k, ln in enumerate(lines):
@@ -145,7 +165,7 @@ def apply(lines, header_index):
         ev = [(m.start(), "w", int(m.group(1))) for m in WRITE.finditer(code)]
         ev += [(m.start(), "w", FL) for m in FLAG_WRITE.finditer(code)]
         ev += [(m.start(), "w", VB + int(m.group(1) or m.group(2))) for m in VWRITE.finditer(code)]
-        ev += [(s, "sync", e) for s, e in _calls(code)]
+        ev += [(s, "tail" if code.startswith(" return;", e) else "sync", e) for s, e in _calls(code)]
         ev.sort()
         cond = code.strip().startswith(("if ", "if(", "switch"))
         succ = [labels[t] for t in GOTO.findall(code) if t in labels]
@@ -158,12 +178,16 @@ def apply(lines, header_index):
 
     def transfer(k, d):
         ev, cond, _ = info[k]
-        for _, kind, val in ev:
+        for start, kind, val in ev:
             if kind == "w":
                 d |= 1 << val
             elif not cond:
-                d = 0
+                d = after(lines[k][start:val], d)
         return d
+
+    def after(call, d):
+        """The dirty mask after a call: only flags it does not sync stay."""
+        return d & 1 << FL if _kept(call, clobbers) is not None else 0
 
     changed = True
     while changed:
@@ -190,29 +214,35 @@ def apply(lines, header_index):
             if used:
                 res.append("    uint64_t " + ", ".join(f"x{r} = c.x[{r}]" for r in used) + ";")
             if flags:
-                res.append("    nx::Flags fl_{c.nf, c.zf, c.cf, c.vf};")
+                res.append(f"    nx::Flags fl_{flags_init};")
             if vused:
                 res.append("    nx::V128 " + ", ".join(f"vr{r} = c.v[{r}]" for r in vused) + ";")
             continue
         if RESTORE in ln:
-            res.append(ln + fill_all)
+            res.append(ln + fill(None))
             continue
         ev, cond, _ = info[k]
         code, sep, comment = ln.partition(" // ")
         d = din[k]
-        parts, pos = [], 0
+        parts, pos, tail = [], 0, False
         for start, kind, val in ev:
             if kind == "w":
                 d |= 1 << val
                 continue
+            call = code[start:val]
             parts.append(code[pos:start])
-            parts.append(f"{{ {spill_of(d)}{code[start:val]}{fill_all} }}")
             pos = val
+            if kind == "tail":  # nothing is read after it
+                parts.append(f"{{ {spill_of(d)}{call} }}")
+                tail = True
+                continue
+            kept = _kept(call, clobbers)
+            parts.append(f"{{ {spill_of(d if kept is None else d & ~(1 << FL))}{call}{fill(kept)} }}")
             if not cond:
-                d = 0
+                d = after(call, d)
         parts.append(code[pos:])
         code = "".join(parts)
-        if "return;" in code:
-            code = re.sub(r"\breturn;", "{ " + spill_of(d) + "return; }", code)
+        if "return;" in code and not tail:
+            code = re.sub(r"\breturn;", "{ " + spill_of(d & ~(1 << FL)) + "return; }", code)
         res.append(code + sep + comment)
     return res

@@ -216,7 +216,8 @@ def build_runner(work, stmts):
     if os.name == "nt":
         exe = os.path.join(work, "runner.exe")
         cmd = ["clang-cl", "/nologo", "/std:c++20", "/O1", "/arch:AVX2", "/EHa", f"/I{root}/runtime/include",
-               "-Wno-everything", src, f"/Fe{exe}", f"/Fo{work}/"]
+               "-Wno-everything", src, f"/Fe{exe}", f"/Fo{work}/",
+               "/link", "clang_rt.builtins-x86_64.lib"]  # __builtin_cpu_supports
     else:
         exe = os.path.join(work, "runner")
         cmd = ["clang++", "-std=c++20", "-O1", f"-I{root}/runtime/include", "-Wno-everything", src, "-o", exe]

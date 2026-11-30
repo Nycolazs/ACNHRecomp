@@ -17,6 +17,11 @@ std::string lane_ty(const std::string& kind, int bits) {
     return cat(kind == "s" ? "int" : "uint", dec(bits), "_t");
 }
 
+// WHOLE ([abo()+*&|~ -]+): a lane expression that means the same on whole vectors, no calls, casts or conditions
+bool whole(const std::string& expr) { return expr.find_first_not_of("abo()+*&|~ -") == std::string::npos; }
+
+std::string vget(const std::string& ty, int reg) { return cat("nx::vget<", ty, ">(c.v[", dec(reg), "])"); }
+
 }  // namespace
 
 // ---- NEON ----
@@ -43,12 +48,26 @@ std::string Emitter::v_src(const Insn& i, const Op& o, int bits, const std::stri
     return cat("c.v[", dec(r.n), "].", kind, dec(bits), "[", k, "]");
 }
 
-std::string Emitter::v_loop(const Insn& i, const Op& dst, int lanes, [[maybe_unused]] int bits,
-                            const std::function<std::string()>& body_fn, bool keep_dst) {
-    Reg d = regop(i, dst);
-    std::string init = keep_dst ? cat("c.v[", dec(d.n), "]") : "nx::vzero()";
-    return cat("{ nx::V128 r = ", init, "; for (int k = 0; k < ", dec(lanes), "; k++) { ", body_fn(), " } c.v[",
-               dec(d.n), "] = r; }");
+// r = expr, a V128 computed for all 128 bits; the 64-bit forms clear the upper half.
+std::string Emitter::v_whole(const Reg& d, int bits, int n, const std::string& expr) {
+    return cat("{ nx::V128 r = ", expr, ";", bits * n == 64 ? " r.u64[1] = 0;" : "", " c.v[", dec(d.n), "] = r; }");
+}
+
+// Lane j of the result is lane pick(j, lanes).second of source operand pick(j, lanes).first.
+std::string Emitter::v_shuffle(const Insn& i, const Ops& ops, const std::function<std::pair<int, int>(int, int)>& pick) {
+    auto [bits, n] = vinfo(ops.at(0));
+    Reg d = regop(i, ops[0]);
+    int total = 128 / bits;
+    std::vector<std::string> at;
+    for (int j = 0; j < n; j++) {
+        auto [src, lane] = pick(j, n);
+        at.push_back(dec(src * total + lane));
+    }
+    at.resize(size_t(total), "0");
+    std::string t = cat("uint", dec(bits), "_t");
+    return v_whole(d, bits, n,
+                   cat("nx::vput(__builtin_shufflevector(", vget(t, regop(i, ops.at(1)).n), ", ",
+                       vget(t, regop(i, ops.size() > 2 ? ops[2] : ops[1]).n), ", ", join(at, ", "), "))"));
 }
 
 // Lanewise binary op; o (in expr) is the destination as an input.
@@ -60,6 +79,15 @@ std::string Emitter::v_bin(const Insn& i, const Ops& ops, const std::string& exp
     }
     std::string kind = opt.fp ? "f" : (opt.signed_ ? "s" : "u");
     Reg d = regop(i, ops[0]);
+    if (n > 1 && whole(expr) && (bits * n == 128 || !opt.fp)) {
+        std::string ty = lane_ty(opt.fp ? "f" : "u", bits);
+        int rb = regop(i, ops.at(2)).n;
+        std::string b = ops[2].vector_index == -1
+                            ? vget(ty, rb)
+                            : cat("c.v[", dec(rb), "].", opt.fp ? "f" : "u", dec(bits), "[", dec(ops[2].vector_index), "]");
+        return v_whole(d, bits, n,
+                       cat("nx::vput(", subst(expr, {{"a", vget(ty, regop(i, ops.at(1)).n)}, {"b", b}, {"o", vget(ty, d.n)}}), ")"));
+    }
     std::vector<std::string> pre;
     std::vector<Op> srcops = pyslice(ops, 1, 3);
     for (size_t k = 0; k < srcops.size(); k++) {
@@ -90,6 +118,15 @@ std::string Emitter::v_un(const Insn& i, const Ops& ops, const std::string& expr
     std::string kind = opt.fp || opt.fp_from_int ? "f" : (opt.signed_ ? "s" : "u");
     std::string skind = opt.fp_from_int ? std::string(opt.fp_from_int) : kind;
     Reg d = regop(i, ops[0]), m = regop(i, ops.at(1));
+    if (n > 1 && ops[1].vector_index == -1 && (bits * n == 128 || kind != "f")) {
+        if (opt.fp_from_int && bits == 32 && expr == "a")
+            return v_whole(d, bits, n,
+                           cat("nx::vput(__builtin_convertvector(", vget(skind == "s" ? "int32_t" : "uint32_t", m.n),
+                               ", nx::Vec<float>))"));
+        if (!opt.fp_from_int && whole(expr))
+            return v_whole(d, bits, n,
+                           cat("nx::vput(", subst(expr, {{"a", vget(lane_ty(opt.fp ? "f" : "u", bits), m.n)}}), ")"));
+    }
     std::string ty = lane_ty(kind, bits);
     std::string src = ops[1].vector_index == -1 ? cat("S.", skind, dec(bits), "[k]")
                                                 : cat("S.", skind, dec(bits), "[", dec(ops[1].vector_index), "]");
@@ -153,8 +190,7 @@ RC_DEF(i_dup) {
         v = cat("uint", Bt, "_t(", n.r(), ")");
     else
         v = cat("c.v[", dec(n.n), "].u", Bt, "[", dec(ops[1].vector_index), "]");
-    return cat("{ uint", Bt, "_t e_ = ", v, "; nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(lanes),
-               "; k++) r.u", Bt, "[k] = e_; c.v[", dec(d.n), "] = r; }");
+    return v_whole(d, bits, lanes, cat("nx::vsplat<uint", Bt, "_t>(", v, ")"));
 }
 
 RC_DEF(i_movi) {
@@ -167,34 +203,27 @@ RC_DEF(i_movi) {
     if (!ops[0].vas)  // movi d0, #imm  (64-bit scalar, byte mask)
         return cat("{ nx::V128 r = nx::vzero(); r.u64[0] = ", hxu(imm), "ull; c.v[", dec(d.n), "] = r; }");
     auto [bits, lanes] = vinfo(ops[0]);
-    return cat("{ nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(lanes), "; k++) r.u", dec(bits), "[k] = ",
-               "uint", dec(bits), "_t(", hxu(imm & mask_bits(bits)), "ull); c.v[", dec(d.n), "] = r; }");
+    return v_whole(d, bits, lanes, cat("nx::vsplat<uint", dec(bits), "_t>(", hxu(imm & mask_bits(bits)), "ull)"));
 }
 
 RC_DEF(i_mvni) {
     Reg d = regop(i, ops.at(0));
     auto [bits, lanes] = vinfo(ops[0]);
-    // printed unmasked ({imm:#x}): an 8-bit immediate shifted by at most 24, so int64 holds it exactly
-    int64_t imm = ops.at(1).imm;
+    uint64_t imm = uint64_t(ops.at(1).imm);
     if (ops[1].shift.type == ARM64_SFT_LSL)
-        imm = int64_t(shl64(uint64_t(imm), ops[1].shift.value));
+        imm = shl64(imm, ops[1].shift.value);
     else if (ops[1].shift.type == ARM64_SFT_MSL)
-        imm = int64_t(shl64(uint64_t(imm), ops[1].shift.value) | mask_bits(ops[1].shift.value));
-    return cat("{ nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(lanes), "; k++) r.u", dec(bits), "[k] = ",
-               "uint", dec(bits), "_t(~", hx(imm), "ull); c.v[", dec(d.n), "] = r; }");
+        imm = shl64(imm, ops[1].shift.value) | mask_bits(ops[1].shift.value);
+    return v_whole(d, bits, lanes, cat("nx::vsplat<uint", dec(bits), "_t>(", hxu(~imm & mask_bits(bits)), "ull)"));
 }
 
 std::string Emitter::v_imm_logic(const Insn& i, const Ops& ops, const std::string& op) {
     Reg d = regop(i, ops.at(0));
     auto [bits, lanes] = vinfo(ops[0]);
-    // printed unmasked, as in i_mvni
-    int64_t imm = int64_t(shl64(uint64_t(ops.at(1).imm), ops[1].shift.type ? ops[1].shift.value : 0));
-    std::string Bt = dec(bits);
-    std::string e = op == "|" ? cat("r.u", Bt, "[k] | uint", Bt, "_t(", hx(imm), "ull)")
-                              : cat("r.u", Bt, "[k] & uint", Bt, "_t(~", hx(imm), "ull)");
-    std::string clear = bits * lanes == 128 ? "" : " r.u64[1] = 0;";
-    return cat("{ nx::V128 r = c.v[", dec(d.n), "]; for (int k = 0; k < ", dec(lanes), "; k++) r.u", Bt, "[k] = ", e,
-               ";", clear, " c.v[", dec(d.n), "] = r; }");
+    uint64_t imm = shl64(uint64_t(ops.at(1).imm), ops[1].shift.type ? ops[1].shift.value : 0);
+    imm = (op == "|" ? imm : ~imm) & mask_bits(bits);
+    std::string ty = lane_ty("u", bits);
+    return v_whole(d, bits, lanes, cat("nx::vput(", vget(ty, d.n), " ", op.substr(0, 1), " ", ty, "(", hxu(imm), "ull))"));
 }
 
 RC_DEF(i_fmla) {
@@ -275,6 +304,11 @@ RC_DEF(i_ushl) {
 std::string Emitter::cmp_mask(const Insn& i, const Ops& ops, const std::string& op, const std::string& kind) {
     auto [bits, n] = vinfo(ops.at(0));
     Reg d = regop(i, ops[0]), a = regop(i, ops.at(1));
+    if (n > 1 && (bits * n == 128 || kind != "f")) {
+        std::string ty = lane_ty(kind, bits);
+        std::string z = ops.at(2).type == ARM64_OP_REG ? vget(ty, regop(i, ops[2]).n) : cat("nx::Vec<", ty, ">{}");
+        return v_whole(d, bits, n, cat("nx::vput(", vget(ty, a.n), " ", op, " ", z, ")"));
+    }
     std::string Bt = dec(bits);
     std::string b;
     if (ops.at(2).type == ARM64_OP_IMM || ops[2].type == ARM64_OP_FP)
@@ -342,11 +376,28 @@ std::string Emitter::v_shift_imm(const Insn& i, const Ops& ops, const std::strin
            (bits * n == 128 ? "" : "r.u64[1] = 0; ") + cat("c.v[", dec(d.n), "] = r; }");
 }
 
-RC_DEF(i_shl) { return v_shift_imm(i, ops, "{a} << {n}"); }
+// A shift by less than the lane's size as one vector operation; empty for the one-lane (scalar) forms.
+std::string Emitter::v_shift_whole(const Insn& i, const Ops& ops, const std::string& op, bool signed_) {
+    auto [bits, n] = vinfo(ops.at(0));
+    if (n == 1 || ops.at(2).imm >= bits) return "";
+    return v_whole(regop(i, ops[0]), bits, n,
+                   cat("nx::vput(", vget(lane_ty(signed_ ? "s" : "u", bits), regop(i, ops[1]).n), " ", op, " ", dec(ops[2].imm), ")"));
+}
 
-RC_DEF(i_ushr) { return v_shift_imm(i, ops, "({n} >= {bits}) ? 0 : ({a} >> {n})"); }
+RC_DEF(i_shl) {
+    std::string w = v_shift_whole(i, ops, "<<");
+    return w.empty() ? v_shift_imm(i, ops, "{a} << {n}") : w;
+}
 
-RC_DEF(i_sshr) { return v_shift_imm(i, ops, "{a} >> ({n} >= {bits} ? {bits} - 1 : {n})", true); }
+RC_DEF(i_ushr) {
+    std::string w = v_shift_whole(i, ops, ">>");
+    return w.empty() ? v_shift_imm(i, ops, "({n} >= {bits}) ? 0 : ({a} >> {n})") : w;
+}
+
+RC_DEF(i_sshr) {
+    std::string w = v_shift_whole(i, ops, ">>", true);
+    return w.empty() ? v_shift_imm(i, ops, "{a} >> ({n} >= {bits} ? {bits} - 1 : {n})", true) : w;
+}
 
 RC_DEF(i_srshr) { return v_shift_imm(i, ops, "({a} + (int64_t(1) << ({n} - 1))) >> {n}", true); }
 

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "analysis.h"
+#include "clobbers.h"
 #include "insn.h"
 #include "pyfmt.h"
 
@@ -56,12 +57,13 @@ public:
     std::string prefix;
     std::set<uint64_t> trace_sp;  // NX_TRACE_SP (debug)
     std::set<uint64_t> hooks;
+    const Clobbers* clobbers = nullptr;  // analyze_clobbers(): what direct calls may change (null: not analyzed, anything)
     std::map<std::string, uint64_t> unhandled;
     uint64_t handled = 0;
     Disasm cs{true};
 
     // per function
-    std::set<uint64_t> labels;
+    std::set<uint64_t> labels, called;
     std::vector<uint64_t> setjmp_sites;
 
     std::string function(const Function& f);
@@ -69,12 +71,17 @@ public:
     // ---- emit.py helpers ----
     Reg regop(const Insn& i, const Op& o) const { return Reg(i.reg_name(o.reg)); }
     std::string fn(uint64_t addr) const { return prefix + "_" + hx8(addr); }
+    std::string call_fn(uint64_t t) {  // a direct call: its function is declared in the function being emitted
+        called.insert(t);
+        return fn(t) + "(c);";
+    }
     std::string shifted(const Insn& i, const Op& o, int bits);
     std::string cond(const Insn& i) const;
     uint64_t target(const Op& o) const { return uint64_t(o.imm); }
     std::string goto_or_tail(const Function& f, uint64_t t);
     std::pair<std::string, std::string> address(const Insn& i, const Op& memo, const Op* after);
     std::string insn(const Function& f, const Insn& i);
+    std::string insn_lanes(const Function& f, const Insn& i);
     std::string crc(const Insn& i, const Ops& ops, uint32_t poly, int size);
     uint32_t sysreg(const Insn& i) const;
     struct MemOps {

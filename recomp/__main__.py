@@ -4,9 +4,9 @@ Usage: python -m recomp <module.nso> <out dir> --name main --base 0x4000000000 [
                        [--hooks <file>] [--variant <file.pchtxt>]
 
 Writes (all symbols are prefixed with the module name, so several modules link into one program):
-  funcs.h         NXB (the module's load address) and declarations of every recompiled function
+  funcs.h         NXB (the module's load address) and nx/cpu.h; each function declares the ones it calls
   table.cpp       nx::ModuleInfo: guest offset -> function, relocations, symbols, init arrays, segments
-  code_NNN.cpp    the functions, split into translation units
+  code_NNN.cpp    the functions, a translation unit per FILE_SIZE bytes of the module's code
   report.txt      coverage: unhandled instructions, unresolved indirect branches
   code_variant.cpp  with --variant: functions only the patched code has (routines put in unused space)
 
@@ -28,9 +28,9 @@ import os
 import re
 import time
 
-from . import analysis, emit, nso
+from . import analysis, clobbers, emit, nso
 
-INSNS_PER_FILE = 12000
+FILE_SIZE = 12000 * 4
 
 
 @contextlib.contextmanager
@@ -86,6 +86,17 @@ def main():
     _variant = None
     if args.variant:
         _variant = build_variant(m, an, read_pchtxt(args.variant), name, e.hooks)
+    e.clobbers = clobbers.analyze(an)
+    if _variant:  # a function either body of which clobbers does
+        e2, own2 = _variant["emitter"], None
+        while True:
+            new2 = clobbers.analyze(e2.an, e.clobbers)
+            if new2 == own2:
+                break
+            own2 = new2
+            e.clobbers = clobbers.analyze(an, own2)
+        e.clobbers = e2.clobbers = {a: e.clobbers.get(a, 0) | own2.get(a, 0) for a in e.clobbers | own2}
+    print(f"  {len(e.clobbers)} functions may change callee-saved registers ({time.time() - t:.0f}s)")
     if args.only:
         want = {int(x, 16) for x in args.only}
         funcs = [f for f in funcs if f.start in want]
@@ -94,24 +105,22 @@ def main():
         # --base is an address in the reference layout (modules at 0x40_0000_0000); the build's NX_BASE (nx/cpu.h,
         # per host) moves all modules together, so the same generated code serves every platform.
         h.write(f"#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + {base - REF_BASE:#x}ull)\n\n")
-        for f in an.functions:
-            h.write(f"void {e.fn(f.start)}(nx::CPU& c);\n")
         if _variant:
-            h.write('\nextern "C" bool nx_variant_on;  // the runtime\'s NX_SPEEDFIX: the --variant bodies\n')
+            h.write('extern "C" bool nx_variant_on;  // the runtime\'s NX_SPEEDFIX: the --variant bodies\n')
             h.write('extern "C" uint64_t nx_variant_lo, nx_variant_hi;  // NX_VARIANT_RANGE: only these (bisecting)\n')
             h.write("static inline bool nx_variant_ok(uint64_t a) { return a >= nx_variant_lo && a < nx_variant_hi; }\n")
-            for f in _variant["new"]:
-                h.write(f"void {e.fn(f.start)}(nx::CPU& c);\n")
 
-    # Translation units: consecutive functions up to INSNS_PER_FILE instructions each, the same split whatever the
-    # number of jobs, so a rerun rewrites only the files whose code changed.
-    chunks, first, n = [], 0, 0
+    # Translation units by address, so a rerun rewrites only the files whose code changed, whatever the number of jobs
+    # and even when a function appears, goes or moves its bounds.
+    chunks, first = [], 0
     for k, f in enumerate(funcs):
-        n += (f.end - f.start) // 4
-        if n >= INSNS_PER_FILE or k == len(funcs) - 1:
-            chunks.append((len(chunks), first, k + 1))
-            first, n = k + 1, 0
-    files = [f"code_{i:03d}.cpp" for i, _, _ in chunks]
+        if k == len(funcs) - 1 or funcs[k + 1].start // FILE_SIZE != f.start // FILE_SIZE:
+            chunks.append((f.start // FILE_SIZE, first, k + 1))
+            first = k + 1
+    files = {f"code_{i:03d}.cpp" for i, _, _ in chunks}
+    for old in os.listdir(args.out):
+        if re.fullmatch(r"code_\d+\.cpp", old) and old not in files:
+            os.remove(os.path.join(args.out, old))
     global _job
     _job = (e, funcs, args.out)
     jobs = max(1, min(args.jobs or default_jobs(), len(chunks)))
@@ -129,12 +138,14 @@ def main():
         me = importlib.import_module("recomp.__main__")
         pool = multiprocessing.get_context("spawn").Pool(jobs, initializer=me._set_job, initargs=(_job, _variant))
         results = pool.imap_unordered(me._emit_chunk, chunks)
-    for handled, unhandled, count in results:
-        e.handled += handled
-        e.unhandled.update(unhandled)
+    handled, unhandled = 0, collections.Counter()
+    for n, un, count in results:  # with one job e is the workers' emitter, which each file resets
+        handled += n
+        unhandled.update(un)
         done += count
         if done // 8000 != (done - count) // 8000:
             print(f"  emitted {done}/{len(funcs)} functions ({time.time() - t:.0f}s)", flush=True)
+    e.handled, e.unhandled = handled, unhandled
     if jobs > 1:
         pool.close()
         pool.join()
@@ -255,7 +266,7 @@ def default_jobs():
     except (OSError, StopIteration):
         try:  # macOS
             avail = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1 << 20) // 2
-        except (ValueError, OSError):
+        except (AttributeError, ValueError, OSError):  # Windows has no sysconf
             return 1
     return max(1, min(cores, (avail - 1000) // 300))
 
@@ -263,10 +274,12 @@ def default_jobs():
 def write_table(path, m, an, e, name, base):
     with open_if_changed(path) as out:
         out.write('#include "funcs.h"\n#include <nx/module.h>\n\n')
-        out.write("static const nx::FuncEntry funcs[] = {\n")
         # With --variant, also the starts only the patched code has (its routines, and where they branch back into
         # a function): indirect calls reach them by address. Sorted, as the loader searches it.
         entries = sorted([f.start for f in an.functions] + [f.start for f in (_variant["new"] if _variant else [])])
+        for a in entries:
+            out.write(f"void {e.fn(a)}(nx::CPU& c);\n")
+        out.write("\nstatic const nx::FuncEntry funcs[] = {\n")
         for a in entries:
             out.write(f"    {{{a:#x}, {e.fn(a)}}},\n")
         out.write("};\n\n")

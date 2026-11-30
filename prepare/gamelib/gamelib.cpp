@@ -1,5 +1,5 @@
 // gamelib.h: the game's library from gen/, compiled and linked with zig as child processes, the biggest files first so
-// the longest ones do not end the build alone; funcs.h (every module's declarations, several MB) precompiled once per
+// the longest ones do not end the build alone; funcs.h (nx/cpu.h and what it includes) precompiled once per
 // module. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
 #include "gamelib.h"
 
@@ -125,7 +125,7 @@ std::string load_hot(std::string build_id, HotSet& hot) {
 
 // gen/<module>/code_*.cpp regrouped into gen/split/<module>/hot_<n>.cpp (the hot list's functions) and cold_<n>.cpp
 // (the rest), each about the size of the recompiler's files. The recompiled code is only function definitions, each
-// from its "void <module>_<offset>(nx::CPU& NX_RESTRICT c) {" line to the next one, all over funcs.h's declarations,
+// from its "void <module>_<offset>(nx::CPU& NX_RESTRICT c) {" line to the next one, declaring what it calls itself,
 // so any grouping compiles to the same functions. Done once for every target: "ok" holds the hot list it was made for.
 int split(const fs::path& gen, const std::string& m, const HotSet& hot, const std::string& id, std::string& error) {
     std::error_code ec;

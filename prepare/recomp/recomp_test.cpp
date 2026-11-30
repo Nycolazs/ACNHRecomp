@@ -1,5 +1,6 @@
-// Host test of the recompiler's analysis (recomp/analysis.cpp) on a tiny hand-made module (no game code): a function
-// whose FDE covers a jump table, with a second entry in its middle, before the table's br.
+// Host test of the recompiler's analysis (recomp/analysis.cpp) on tiny hand-made modules (no game code): a function
+// whose FDE covers a jump table, with a second entry in its middle, before the table's br; and which functions change
+// callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp).
 //   recomp_test
 #include <cstdint>
 #include <cstdio>
@@ -7,6 +8,8 @@
 #include <vector>
 
 #include "analysis.h"
+#include "clobbers.h"
+#include "regcache.h"
 
 namespace {
 
@@ -84,9 +87,54 @@ rc::Module overlapping_jump_table() {
     return m;
 }
 
+// keeps: x19 saved and restored; breaks: x19 written; tails: branches to breaks; wraps: saves x19 around a call to it
+void clobbers() {
+    static const uint32_t code[] = {
+        0xa9be7bfd,  // 0x00 keeps:  stp x29, x30, [sp, #-32]!
+        0xf9000bf3,  // 0x04         str x19, [sp, #16]
+        0xaa0003f3,  // 0x08         mov x19, x0
+        0xf9400bf3,  // 0x0c         ldr x19, [sp, #16]
+        0xa8c27bfd,  // 0x10         ldp x29, x30, [sp], #32
+        0xd65f03c0,  // 0x14         ret
+        0xaa0003f3,  // 0x18 breaks: mov x19, x0
+        0xd65f03c0,  // 0x1c         ret
+        0x17fffffe,  // 0x20 tails:  b   breaks
+        0xa9be7bfd,  // 0x24 wraps:  stp x29, x30, [sp, #-32]!
+        0xf9000bf3,  // 0x28         str x19, [sp, #16]
+        0x97fffffb,  // 0x2c         bl  breaks
+        0xf9400bf3,  // 0x30         ldr x19, [sp, #16]
+        0xa8c27bfd,  // 0x34         ldp x29, x30, [sp], #32
+        0xd65f03c0,  // 0x38         ret
+        0xaa0003e8,  // 0x3c plain:  mov x8, x0
+        0xd65f03c0,  // 0x40         ret
+        0xd10043ff,  // 0x44 moves:  sub sp, sp, #16
+        0xd65f03c0,  // 0x48         ret
+    };
+    rc::Module m;
+    for (uint32_t w : code)
+        for (int k = 0; k < 4; k++) m.image.push_back(uint8_t(w >> (8 * k)));
+    m.text[1] = sizeof code;
+    rc::Analysis an;
+    an.module = &m;
+    static const uint64_t bounds[] = {0x00, 0x18, 0x20, 0x24, 0x3c, 0x44, 0x4c};
+    for (int k = 0; k < 6; k++) an.functions.push_back({bounds[k], bounds[k + 1], true, ""});
+    const rc::Clobbers want = {{0x18, 1ull << 19}, {0x20, 1ull << 19}, {0x44, 1ull << 31}}, got = rc::analyze_clobbers(an);
+    check(got == want, "the functions that change x19 or SP, and only those");
+
+    // a call to breaks reloads x19, one to keeps does not; both reload x0 and leave the flags alone
+    auto after = [&](const char* callee) {
+        auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    " + std::string(callee) + "(c);", "    return;", "}"}, 0, &got);
+        const std::string& ln = r[r.size() - 3];
+        return ln.substr(ln.find("(c);"));
+    };
+    check(after("t_00000018") == "(c); x0 = c.x[0]; x19 = c.x[19]; }", "x19 is reloaded after " + after("t_00000018"));
+    check(after("t_00000000") == "(c); x0 = c.x[0]; }", "x19 is kept after " + after("t_00000000"));
+}
+
 }  // namespace
 
 int main() {
+    clobbers();
     rc::Module m = overlapping_jump_table();
     rc::Analysis an;
     rc::analyze(m, an, [](const std::string&) {});

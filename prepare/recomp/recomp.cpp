@@ -21,7 +21,7 @@ namespace rc {
 
 namespace {
 
-constexpr int INSNS_PER_FILE = 12000;
+constexpr uint64_t FILE_SIZE = 12000 * 4;
 constexpr uint64_t REF_BASE = 0x4000000000ull;  // where --base addresses are measured from
 
 // open_if_changed: writes the file unless it already holds exactly this text
@@ -89,7 +89,7 @@ struct Variant {
 };
 
 std::unique_ptr<Variant> build_variant(const Module& m, const Analysis& an, std::vector<std::pair<uint64_t, uint32_t>> words,
-                                       const std::function<void(const std::string&)>& log) {
+                                       const std::function<void(const std::string&)>& log, unsigned jobs) {
     auto t = std::chrono::steady_clock::now();
     auto v = std::make_unique<Variant>();
     v->m2 = m;
@@ -100,7 +100,7 @@ std::unique_ptr<Variant> build_variant(const Module& m, const Analysis& an, std:
         if (m.in_text(off)) patched.push_back(off);
     text = patched;
     std::sort(text.begin(), text.end());
-    analyze(v->m2, v->an2, [](const std::string&) {}, patched);
+    analyze(v->m2, v->an2, [](const std::string&) {}, patched, jobs);
     auto touched = [&](const Function& f) {
         auto k = std::lower_bound(text.begin(), text.end(), f.start);
         return k != text.end() && *k < f.end;
@@ -155,7 +155,7 @@ RecompResult recompile(const RecompOptions& opt) {
     const std::string& name = opt.name;
     Module m = load_nso(opt.nso, name);
     Analysis an;
-    analyze(m, an, log);
+    analyze(m, an, log, {}, opt.jobs);
     {
         char b[160];
         std::snprintf(b, sizeof b, "analysis: %zu functions, %zu jump tables (%.1fs)", an.functions.size(),
@@ -180,7 +180,17 @@ RecompResult recompile(const RecompOptions& opt) {
         log("  " + std::to_string(hooks.size()) + " hooks from " + (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
     }
     std::unique_ptr<Variant> variant;
-    if (!opt.variant.empty()) variant = build_variant(m, an, read_pchtxt(opt.variant), log);
+    if (!opt.variant.empty()) variant = build_variant(m, an, read_pchtxt(opt.variant), log, opt.jobs);
+    Clobbers clobbers = analyze_clobbers(an);
+    if (variant) {  // a function either body of which clobbers does
+        Clobbers own2, new2;
+        for (bool first = true; (new2 = analyze_clobbers(variant->an2, clobbers)) != own2 || first; first = false) {
+            own2 = std::move(new2);
+            clobbers = analyze_clobbers(an, own2);
+        }
+        for (auto& [a, m2] : own2) clobbers[a] |= m2;
+    }
+    log("  " + std::to_string(clobbers.size()) + " functions may change callee-saved registers (" + fmt_s(since()) + "s)");
     std::vector<Function> funcs = an.functions;
     if (!opt.only.empty()) {
         std::set<uint64_t> want(opt.only.begin(), opt.only.end());
@@ -191,32 +201,40 @@ RecompResult recompile(const RecompOptions& opt) {
     {
         std::string h = cat("#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + ", hx(int64_t(opt.base - REF_BASE)),
                             "ull)\n\n");
-        for (const Function& f : an.functions) h += cat("void ", e0.fn(f.start), "(nx::CPU& c);\n");
         if (variant) {
-            h += "\nextern \"C\" bool nx_variant_on;  // the runtime's NX_SPEEDFIX: the --variant bodies\n";
+            h += "extern \"C\" bool nx_variant_on;  // the runtime's NX_SPEEDFIX: the --variant bodies\n";
             h += "extern \"C\" uint64_t nx_variant_lo, nx_variant_hi;  // NX_VARIANT_RANGE: only these (bisecting)\n";
             h += "static inline bool nx_variant_ok(uint64_t a) { return a >= nx_variant_lo && a < nx_variant_hi; }\n";
-            for (const Function& f : variant->fresh) h += cat("void ", e0.fn(f.start), "(nx::CPU& c);\n");
         }
         write_if_changed(opt.out_dir + "/funcs.h", h);
     }
 
-    // translation units: consecutive functions up to INSNS_PER_FILE instructions each, the same split whatever the
-    // number of jobs, so a rerun rewrites only the files whose code changed
+    // translation units by address, so a rerun rewrites only the files whose code changed, whatever the number of jobs
+    // and even when a function appears, goes or moves its bounds
     struct Chunk {
         size_t i, lo, hi;
     };
     std::vector<Chunk> chunks;
-    {
-        size_t first = 0;
-        int64_t n = 0;
-        for (size_t k = 0; k < funcs.size(); k++) {
-            n += int64_t((funcs[k].end - funcs[k].start) / 4);
-            if (n >= INSNS_PER_FILE || k == funcs.size() - 1) {
-                chunks.push_back({chunks.size(), first, k + 1});
-                first = k + 1, n = 0;
-            }
+    std::set<std::string> files;
+    auto file_name = [](size_t i) {
+        char nm[32];
+        std::snprintf(nm, sizeof nm, "code_%03zu.cpp", i);
+        return std::string(nm);
+    };
+    for (size_t k = 0, first = 0; k < funcs.size(); k++) {
+        size_t i = funcs[k].start / FILE_SIZE;
+        if (k == funcs.size() - 1 || funcs[k + 1].start / FILE_SIZE != i) {
+            chunks.push_back({i, first, k + 1});
+            files.insert(file_name(i));
+            first = k + 1;
         }
+    }
+    for (const auto& old : std::filesystem::directory_iterator(upath(opt.out_dir))) {
+        std::string nm = old.path().filename().string();
+        bool code = starts_with(nm, "code_") && ends_with(nm, ".cpp") && nm.size() > 9;
+        for (size_t k = 5; code && k < nm.size() - 4; k++) code = nm[k] >= '0' && nm[k] <= '9';
+        std::error_code ec;
+        if (code && !files.count(nm)) std::filesystem::remove(old.path(), ec);
     }
     unsigned jobs = opt.jobs ? opt.jobs : std::max(1u, std::thread::hardware_concurrency());
     jobs = std::max<unsigned>(1, std::min<size_t>(jobs, chunks.size()));
@@ -233,10 +251,12 @@ RecompResult recompile(const RecompOptions& opt) {
         try {
             Emitter e(an, name);
             e.hooks = hooks;
+            e.clobbers = &clobbers;
             std::unique_ptr<Emitter> e2;
             if (variant) {
                 e2 = std::make_unique<Emitter>(variant->an2, name);
                 e2->hooks = hooks;
+                e2->clobbers = &clobbers;
             }
             for (;;) {
                 if (opt.cancel && opt.cancel->load()) return;
@@ -246,9 +266,7 @@ RecompResult recompile(const RecompOptions& opt) {
                 e.handled = 0, e.unhandled.clear();
                 std::vector<std::string> code;
                 for (size_t k = ch.lo; k < ch.hi; k++) code.push_back(variant_function(e, e2.get(), variant.get(), funcs[k]));
-                char nm[32];
-                std::snprintf(nm, sizeof nm, "/code_%03zu.cpp", ch.i);
-                write_if_changed(opt.out_dir + nm, "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
+                write_if_changed(opt.out_dir + "/" + file_name(ch.i), "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
                 std::lock_guard<std::mutex> l(mx);
                 handled += e.handled;
                 for (auto& [k, v] : e.unhandled) unhandled[k] += v;
@@ -274,6 +292,7 @@ RecompResult recompile(const RecompOptions& opt) {
     if (variant) {
         Emitter e2(variant->an2, name);
         e2.hooks = hooks;
+        e2.clobbers = &clobbers;
         std::vector<std::string> code;
         for (const Function& f : variant->fresh) code.push_back(e2.function(f));
         write_if_changed(variant_path, "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
@@ -287,12 +306,13 @@ RecompResult recompile(const RecompOptions& opt) {
     // table.cpp
     {
         std::string o = "#include \"funcs.h\"\n#include <nx/module.h>\n\n";
-        o += "static const nx::FuncEntry funcs[] = {\n";
         std::vector<uint64_t> starts;
         for (auto& f : an.functions) starts.push_back(f.start);
         if (variant)
             for (auto& f : variant->fresh) starts.push_back(f.start);
         std::sort(starts.begin(), starts.end());
+        for (uint64_t a : starts) o += cat("void ", e0.fn(a), "(nx::CPU& c);\n");
+        o += "\nstatic const nx::FuncEntry funcs[] = {\n";
         for (uint64_t a : starts) o += cat("    {", hxu(a), ", ", e0.fn(a), "},\n");
         o += "};\n\n";
         o += "static const nx::Reloc relocs[] = {\n";

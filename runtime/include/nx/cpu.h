@@ -104,6 +104,33 @@ struct JmpState {
 #define NX_RESTRICT __restrict
 #endif
 
+// ---- whole registers ------------------------------------------------------------------------------------------
+
+// A register as a Clang vector of T (recomp/emit_neon.py).
+template <typename T>
+using Vec = T __attribute__((vector_size(16)));
+
+template <typename T>
+NX_INLINE Vec<T> vget(const V128& v) {
+    Vec<T> r;
+    std::memcpy(&r, &v, sizeof r);
+    return r;
+}
+
+template <typename V>
+NX_INLINE V128 vput(V v) {
+    static_assert(sizeof v == sizeof(V128));
+    V128 r;
+    std::memcpy(&r, &v, sizeof r);
+    return r;
+}
+
+template <typename T>
+NX_INLINE V128 vsplat(T x) {
+    static_assert(std::is_integral_v<T>);  // 0 + x is not x for -0.0
+    return vput(Vec<T>{} + x);
+}
+
 // ---- memory -------------------------------------------------------------------------------------------------
 
 template <typename T>
@@ -199,7 +226,13 @@ NX_INLINE void barrier() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 struct Flags {
     uint8_t nf, zf, cf, vf;
+    uint8_t lt;  // nf != vf; a signed compare sets it from its operands, which the host compiles to one compare
 };
+
+template <class S>
+NX_INLINE void set_lt(S& c, bool lt) {
+    if constexpr (requires { c.lt; }) c.lt = lt;  // the context has no such field
+}
 
 template <class S>
 NX_INLINE uint64_t adds64(S& c, uint64_t a, uint64_t b, uint64_t carry) {
@@ -208,6 +241,7 @@ NX_INLINE uint64_t adds64(S& c, uint64_t a, uint64_t b, uint64_t carry) {
     c.zf = r == 0;
     c.cf = carry ? (r <= a) : (r < a);
     c.vf = ((a ^ r) & (b ^ r)) >> 63;
+    set_lt(c, c.nf != c.vf);
     return r;
 }
 
@@ -219,13 +253,31 @@ NX_INLINE uint32_t adds32(S& c, uint32_t a, uint32_t b, uint32_t carry) {
     c.zf = r == 0;
     c.cf = wide >> 32;
     c.vf = ((a ^ r) & (b ^ r)) >> 31;
+    set_lt(c, c.nf != c.vf);
     return r;
 }
 
 template <class S>
-NX_INLINE uint64_t subs64(S& c, uint64_t a, uint64_t b) { return adds64(c, a, ~b, 1); }
+NX_INLINE uint64_t subs64(S& c, uint64_t a, uint64_t b) {
+    uint64_t r = a - b;
+    c.nf = r >> 63;
+    c.zf = a == b;
+    c.cf = a >= b;
+    c.vf = ((a ^ b) & (a ^ r)) >> 63;
+    set_lt(c, int64_t(a) < int64_t(b));
+    return r;
+}
+
 template <class S>
-NX_INLINE uint32_t subs32(S& c, uint32_t a, uint32_t b) { return adds32(c, a, ~b, 1); }
+NX_INLINE uint32_t subs32(S& c, uint32_t a, uint32_t b) {
+    uint32_t r = a - b;
+    c.nf = r >> 31;
+    c.zf = a == b;
+    c.cf = a >= b;
+    c.vf = ((a ^ b) & (a ^ r)) >> 31;
+    set_lt(c, int32_t(a) < int32_t(b));
+    return r;
+}
 
 template <class S>
 NX_INLINE void logic64(S& c, uint64_t r) {
@@ -233,6 +285,7 @@ NX_INLINE void logic64(S& c, uint64_t r) {
     c.zf = r == 0;
     c.cf = 0;
     c.vf = 0;
+    set_lt(c, c.nf);
 }
 
 template <class S>
@@ -241,6 +294,7 @@ NX_INLINE void logic32(S& c, uint32_t r) {
     c.zf = r == 0;
     c.cf = 0;
     c.vf = 0;
+    set_lt(c, c.nf);
 }
 
 template <class S>
@@ -249,6 +303,7 @@ NX_INLINE void set_nzcv(S& c, uint32_t nzcv) {
     c.zf = (nzcv >> 2) & 1;
     c.cf = (nzcv >> 1) & 1;
     c.vf = nzcv & 1;
+    set_lt(c, c.nf != c.vf);
 }
 
 template <class S>

@@ -1,9 +1,27 @@
 """AdvSIMD (NEON): lane helpers, element-wise arithmetic and logic, compares, shifts by immediate. Mixed into
 emit.Emitter (split from emit.py, 700-line rule)."""
 
+import re
+
 from capstone import arm64_const as A
 
 from .emit import VAS, Unhandled, subst, u, s  # noqa: F401
+
+
+# A lane expression that means the same on whole vectors: no calls, casts or conditions.
+WHOLE = re.compile(r"[abo()+*&|~ -]+")
+LANE_LOOP = re.compile(r"for \(int k = (\d+); k < (\d+); k\+\+\) (\{[^{}]*\}|[^;{}]*;)")
+
+
+def unroll(stmt):
+    """The loops over up to four lanes written out. LLVM's loop passes took most of the compile time of the functions
+    with thousands of them (33 of 44 s in one file of ACNH's main)."""
+    def lanes(m):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if hi > 4:
+            return m.group(0)
+        return " ".join(re.sub(r"\bk\b", str(k), m.group(3)) for k in range(lo, hi))
+    return LANE_LOOP.sub(lanes, stmt)
 
 
 class NeonOps:
@@ -28,10 +46,20 @@ class NeonOps:
             return f"c.v[{r.n}].{kind}{bits}[{o.vector_index}]"
         return f"c.v[{r.n}].{kind}{bits}[{k}]"
 
-    def v_loop(self, i, dst, lanes, bits, body_fn, keep_dst=False):
-        d = self.regop(i, dst)
-        init = f"c.v[{d.n}]" if keep_dst else "nx::vzero()"
-        return (f"{{ nx::V128 r = {init}; for (int k = 0; k < {lanes}; k++) {{ {body_fn()} }} c.v[{d.n}] = r; }}")
+    def v_whole(self, d, bits, n, expr):
+        """r = expr, a V128 computed for all 128 bits; the 64-bit forms clear the upper half."""
+        hi = " r.u64[1] = 0;" if bits * n == 64 else ""
+        return f"{{ nx::V128 r = {expr};{hi} c.v[{d.n}] = r; }}"
+
+    def v_shuffle(self, i, ops, pick):
+        """Lane j of the result is lane pick(j, lanes)[1] of source operand pick(j, lanes)[0]."""
+        bits, n = self.vinfo(ops[0])
+        d, total = self.regop(i, ops[0]), 128 // bits
+        at = [src * total + lane for src, lane in (pick(j, n) for j in range(n))] + [0] * (total - n)
+        a, b = self.regop(i, ops[1]).n, self.regop(i, ops[2 if len(ops) > 2 else 1]).n
+        t = f"uint{bits}_t"
+        return self.v_whole(d, bits, n, f"nx::vput(__builtin_shufflevector(nx::vget<{t}>(c.v[{a}]), "
+                            f"nx::vget<{t}>(c.v[{b}]), {', '.join(map(str, at))}))")
 
     def v_bin(self, i, ops, expr, fp=False, signed=False, lanes=None, acc=None):
         """Lanewise binary op; `acc` means the destination is also an input (o)."""
@@ -41,7 +69,13 @@ class NeonOps:
             bits = 8
         kind = "f" if fp else ("s" if signed else "u")
         d = self.regop(i, ops[0])
-        srcs = [f"A[{k}]" for k in range(len(ops) - 1)]
+        if n > 1 and WHOLE.fullmatch(expr) and (bits * n == 128 or not fp):
+            t = {32: "float", 64: "double"}[bits] if fp else f"uint{bits}_t"
+            a, b = self.regop(i, ops[1]).n, self.regop(i, ops[2]).n
+            b = (f"nx::vget<{t}>(c.v[{b}])" if ops[2].vector_index == -1 else
+                 f"c.v[{b}].{'f' if fp else 'u'}{bits}[{ops[2].vector_index}]")
+            return self.v_whole(d, bits, n, "nx::vput(" + subst(expr, a=f"nx::vget<{t}>(c.v[{a}])", b=b,
+                                                                o=f"nx::vget<{t}>(c.v[{d.n}])") + ")")
         pre = []
         for k, o in enumerate(ops[1:3]):
             r = self.regop(i, o)
@@ -66,6 +100,13 @@ class NeonOps:
         kind = "f" if fp or fp_from_int else ("s" if signed else "u")
         skind = fp_from_int or kind
         d, m = self.regop(i, ops[0]), self.regop(i, ops[1])
+        if n > 1 and ops[1].vector_index == -1 and (bits * n == 128 or kind != "f"):
+            if fp_from_int and bits == 32 and expr == "a":
+                return self.v_whole(d, bits, n, f"nx::vput(__builtin_convertvector(nx::vget<"
+                                    f"{'int' if skind == 's' else 'uint'}32_t>(c.v[{m.n}]), nx::Vec<float>))")
+            if not fp_from_int and WHOLE.fullmatch(expr):
+                t = {32: "float", 64: "double"}[bits] if fp else f"uint{bits}_t"
+                return self.v_whole(d, bits, n, "nx::vput(" + subst(expr, a=f"nx::vget<{t}>(c.v[{m.n}])") + ")")
         ty = {("f", 32): "float", ("f", 64): "double"}.get((kind, bits), f"{'int' if kind == 's' else 'uint'}{bits}_t")
         src = f"S.{skind}{bits}[k]" if ops[1].vector_index == -1 else f"S.{skind}{bits}[{ops[1].vector_index}]"
         e = subst(expr, a=src)
@@ -114,7 +155,7 @@ class NeonOps:
             v = f"uint{bits}_t({n.r()})"
         else:
             v = f"c.v[{n.n}].u{bits}[{ops[1].vector_index}]"
-        return f"{{ uint{bits}_t e_ = {v}; nx::V128 r = nx::vzero(); for (int k = 0; k < {lanes}; k++) r.u{bits}[k] = e_; c.v[{d.n}] = r; }}"
+        return self.v_whole(d, bits, lanes, f"nx::vsplat<uint{bits}_t>({v})")
 
     def i_movi(self, f, i, ops):
         d = self.regop(i, ops[0])
@@ -126,8 +167,7 @@ class NeonOps:
         if not ops[0].vas:  # movi d0, #imm  (64-bit scalar, byte mask)
             return f"{{ nx::V128 r = nx::vzero(); r.u64[0] = {imm & 0xFFFFFFFFFFFFFFFF:#x}ull; c.v[{d.n}] = r; }}"
         bits, lanes = self.vinfo(ops[0])
-        return (f"{{ nx::V128 r = nx::vzero(); for (int k = 0; k < {lanes}; k++) r.u{bits}[k] = "
-                f"uint{bits}_t({imm & ((1 << bits) - 1):#x}ull); c.v[{d.n}] = r; }}")
+        return self.v_whole(d, bits, lanes, f"nx::vsplat<uint{bits}_t>({imm & ((1 << bits) - 1):#x}ull)")
 
     def i_mvni(self, f, i, ops):
         d = self.regop(i, ops[0])
@@ -137,16 +177,15 @@ class NeonOps:
             imm <<= ops[1].shift.value
         elif ops[1].shift.type == A.ARM64_SFT_MSL:
             imm = (imm << ops[1].shift.value) | ((1 << ops[1].shift.value) - 1)
-        return (f"{{ nx::V128 r = nx::vzero(); for (int k = 0; k < {lanes}; k++) r.u{bits}[k] = "
-                f"uint{bits}_t(~{imm:#x}ull); c.v[{d.n}] = r; }}")
+        return self.v_whole(d, bits, lanes, f"nx::vsplat<uint{bits}_t>({~imm & ((1 << bits) - 1):#x}ull)")
 
     def v_imm_logic(self, i, ops, op):
         d = self.regop(i, ops[0])
         bits, lanes = self.vinfo(ops[0])
         imm = ops[1].imm << (ops[1].shift.value if ops[1].shift.type else 0)
-        e = f"r.u{bits}[k] | uint{bits}_t({imm:#x}ull)" if op == "|" else f"r.u{bits}[k] & uint{bits}_t(~{imm:#x}ull)"
-        clear = "" if bits * lanes == 128 else " r.u64[1] = 0;"
-        return f"{{ nx::V128 r = c.v[{d.n}]; for (int k = 0; k < {lanes}; k++) r.u{bits}[k] = {e};{clear} c.v[{d.n}] = r; }}"
+        imm = (imm if op == "|" else ~imm) & ((1 << bits) - 1)
+        return self.v_whole(d, bits, lanes, f"nx::vput(nx::vget<uint{bits}_t>(c.v[{d.n}]) {op[0]} "
+                            f"uint{bits}_t({imm:#x}ull))")
 
     def i_fmla(self, f, i, ops):
         if not ops[0].vas:  # scalar by element: fmla s0, s1, v2.s[1]
@@ -220,6 +259,10 @@ class NeonOps:
     def cmp_mask(self, i, ops, op, kind):
         bits, n = self.vinfo(ops[0])
         d, a = self.regop(i, ops[0]), self.regop(i, ops[1])
+        if n > 1 and (bits * n == 128 or kind != "f"):
+            t = {"f": {32: "float", 64: "double"}.get(bits), "s": f"int{bits}_t", "u": f"uint{bits}_t"}[kind]
+            b = f"nx::vget<{t}>(c.v[{self.regop(i, ops[2]).n}])" if ops[2].type == A.ARM64_OP_REG else f"nx::Vec<{t}>{{}}"
+            return self.v_whole(d, bits, n, f"nx::vput(nx::vget<{t}>(c.v[{a.n}]) {op} {b})")
         if ops[2].type in (A.ARM64_OP_IMM, A.ARM64_OP_FP):
             b = "0"
         else:
@@ -284,14 +327,24 @@ class NeonOps:
                 f"r.{kind}{bits}[k] = {'int' if signed else 'uint'}{bits}_t({e}); "
                 + ("" if bits * n == 128 else "r.u64[1] = 0; ") + f"c.v[{d.n}] = r; }}")
 
+    def v_shift_whole(self, i, ops, op, signed=False):
+        """A shift by less than the lane's size as one vector operation; None for the one-lane (scalar) forms."""
+        bits, n = self.vinfo(ops[0])
+        if n == 1 or ops[2].imm >= bits:
+            return None
+        t = f"{'int' if signed else 'uint'}{bits}_t"
+        return self.v_whole(self.regop(i, ops[0]), bits, n,
+                            f"nx::vput(nx::vget<{t}>(c.v[{self.regop(i, ops[1]).n}]) {op} {ops[2].imm})")
+
     def i_shl(self, f, i, ops):
-        return self.v_shift_imm(i, ops, "{a} << {n}")
+        return self.v_shift_whole(i, ops, "<<") or self.v_shift_imm(i, ops, "{a} << {n}")
 
     def i_ushr(self, f, i, ops):
-        return self.v_shift_imm(i, ops, "({n} >= {bits}) ? 0 : ({a} >> {n})")
+        return self.v_shift_whole(i, ops, ">>") or self.v_shift_imm(i, ops, "({n} >= {bits}) ? 0 : ({a} >> {n})")
 
     def i_sshr(self, f, i, ops):
-        return self.v_shift_imm(i, ops, "{a} >> ({n} >= {bits} ? {bits} - 1 : {n})", signed=True)
+        return (self.v_shift_whole(i, ops, ">>", signed=True) or
+                self.v_shift_imm(i, ops, "{a} >> ({n} >= {bits} ? {bits} - 1 : {n})", signed=True))
 
     def i_srshr(self, f, i, ops):
         return self.v_shift_imm(i, ops, "({a} + (int64_t(1) << ({n} - 1))) >> {n}", signed=True)

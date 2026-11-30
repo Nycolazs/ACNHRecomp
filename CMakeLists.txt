@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 project(SwitchGamesRecomp C CXX)
 if(WIN32)
+    # Compiler arguments through response files: Bitdefender holds each compiler process for a second, one at a time,
+    # when its command line has vcpkg's installed/<triplet>/include (the runtime's files: 40 s of a clean build).
+    set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
     enable_language(RC)  # assets/acnhrecomp.rc: the executables' icon
     # clang-cl + Ninja uses cmake_llvm_rc (preprocess via clang-cl, then rc.exe). That path breaks here
     # ("Empty resource compilation command", literal -I SOURCE_DIR). Compile .rc with rc.exe instead.
@@ -228,8 +231,8 @@ foreach(mod ${NX_MODULES})
     file(GLOB src CONFIGURE_DEPENDS "${NX_GEN_DIR}/${mod}/*.cpp")
     add_library(game_${mod} STATIC ${src})
     target_include_directories(game_${mod} PRIVATE runtime/include "${NX_GEN_DIR}/${mod}")
-    # Every generated file starts with #include "funcs.h" (the declarations of the whole module + nx/cpu.h): parsed
-    # once into a precompiled header instead of once per file (~1000 files). The code it compiles is the same.
+    # Every generated file starts with #include "funcs.h" (the module's load address + nx/cpu.h): parsed once into a
+    # precompiled header instead of once per file (~1000 files). The code it compiles is the same.
     if(EXISTS "${NX_GEN_DIR}/${mod}/funcs.h")
         target_precompile_headers(game_${mod} PRIVATE "${NX_GEN_DIR}/${mod}/funcs.h")
         # table.cpp is built with other visibility options on Android (below): a header of its own
@@ -260,8 +263,8 @@ foreach(mod ${NX_MODULES})
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # Windows, clang-cl: /arch:AVX2 comes from above; no FMA contraction either (clang fuses within a statement
-        # by default).
-        target_compile_options(game_${mod} PRIVATE /O2 /clang:-ffp-contract=off)
+        # by default). -O1: 12% less compile time than -O2 for code of the same size.
+        target_compile_options(game_${mod} PRIVATE /clang:-O1 /clang:-ffp-contract=off)
     endif()
 endforeach()
 
@@ -522,6 +525,12 @@ else()
     add_executable(${NX_GAME} ${NX_RUNTIME_SOURCES} runtime/src/platform_win.cpp runtime/src/platform_sdl.cpp
                    runtime/src/app_icon.cpp assets/acnhrecomp.manifest runtime/src/memguard_win.cpp)
     nx_add_windows_rc(${NX_GAME} assets/acnhrecomp.rc)
+    # Parsing these again took most of the runtime's compile time. Each file still includes what it uses: the other
+    # platforms build without this.
+    target_precompile_headers(${NX_GAME} PRIVATE
+        <algorithm> <array> <atomic> <bit> <chrono> <cmath> <condition_variable> <cstdint> <cstdio> <cstdlib> <cstring>
+        <deque> <filesystem> <fstream> <functional> <map> <memory> <mutex> <optional> <set> <sstream> <string>
+        <string_view> <thread> <unordered_map> <unordered_set> <utility> <vector> <nx/runtime.h>)
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
     target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3 ole32 psapi winmm dxgi ws2_32 bcrypt)
     if(NX_GAME_FROM_FOLDER)
