@@ -126,14 +126,23 @@ void clobbers() {
     const rc::Clobbers want = {{0x18, 1ull << 19}, {0x20, 1ull << 19}, {0x44, 1ull << 31}}, got = rc::analyze_clobbers(an);
     check(got == want, "the functions that change x19 or SP, and only those");
 
-    // a call to breaks reloads x19, one to keeps does not; both reload x0 and leave the flags alone
+    // a call to breaks reloads x19, one to keeps does not; both reload x0 and the flags,
+    // which an outlined callee may have set (cmp; ret) for its caller's branch, and write them before the call
     auto after = [&](const char* callee) {
         auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    " + std::string(callee) + "(c);", "    return;", "}"}, 0, &got);
         const std::string& ln = r[r.size() - 3];
         return ln.substr(ln.find("(c);"));
     };
-    check(after("t_00000018") == "(c); x0 = c.x[0]; x19 = c.x[19]; }", "x19 is reloaded after " + after("t_00000018"));
-    check(after("t_00000000") == "(c); x0 = c.x[0]; }", "x19 is kept after " + after("t_00000000"));
+    const std::string fl = " fl_ = {c.nf, c.zf, c.cf, c.vf, uint8_t(c.nf != c.vf)}; }";
+    check(after("t_00000018") == "(c); x0 = c.x[0]; x19 = c.x[19];" + fl, "x19 is reloaded after " + after("t_00000018"));
+    check(after("t_00000000") == "(c); x0 = c.x[0];" + fl, "x19 is kept after " + after("t_00000000"));
+    const std::string spill = "c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; ";
+    for (const char* callee : {"t_00000000", "nx::call"}) {
+        auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    " + std::string(callee) + "(c);", "    return;", "}"}, 0, &got);
+        check(r[r.size() - 3].find(spill + callee) != std::string::npos, std::string("flags before the call: ") + callee);
+    }
+    auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    return;", "}"}, 0, &got);
+    check(r[r.size() - 2].find(spill + "return;") != std::string::npos, "flags before a return");
 }
 
 // A module of jump_tables.txt, and what must be found in it

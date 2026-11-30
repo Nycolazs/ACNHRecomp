@@ -13,8 +13,9 @@ around everything that can read or write it (calls, syscalls, setjmp, traps, ret
     are dead loads that the host compiler deletes.
 Outlined functions and tail-called fragments read any register, so every dirty one is spilled, whatever the calling
 convention says of it. The fills skip the callee-saved registers the callee keeps: clobbers.py decides that on the
-code of a direct callee, an indirect one is taken to follow the convention. Flags do not live across a call or a
-return (AAPCS64, and LLVM's outliner keeps to it), only into a tail call.
+code of a direct callee, an indirect one is taken to follow the convention. Flags are spilled before every call and
+return and filled after every call: LLVM's outliner makes functions that end with a compare (`ldr; cmp; ret`), whose
+caller branches on it, so they do live across them, whatever AAPCS64 says.
 
 Flags (NZCV) and the vector registers are cached the same way. Measured on the I3DL2 reverb (x86-64, the costliest
 guest function): 9.7 us per call with everything in the context, 7.1 with the flags cached, 4.1-4.7 with general,
@@ -108,7 +109,7 @@ def _terminal(stmt):
 
 
 def _kept(call, clobbers):
-    """The registers (a clobbers.py mask) still equal to their locals after a call, None: none, flags included."""
+    """The registers (a clobbers.py mask) still equal to their locals after a call, None: none. Never the flags."""
     name = CALL.match(call).group(1)
     if name == "nx::call":
         return KEPT
@@ -132,7 +133,7 @@ def apply(lines, header_index, clobbers=None):
     def fill(kept):
         s = "".join(f" x{r} = c.x[{r}];" for r in used if not (kept or 0) >> r & 1)
         s += "".join(f" vr{r} = c.v[{r}];" for r in vused if not (kept or 0) >> (32 + r) & 1)
-        return s + f" fl_ = {flags_init};" if flags and kept is None else s
+        return s + f" fl_ = {flags_init};" if flags else s
 
     def rewrite(ln):
         if RESTORE in ln:
@@ -178,16 +179,12 @@ def apply(lines, header_index, clobbers=None):
 
     def transfer(k, d):
         ev, cond, _ = info[k]
-        for start, kind, val in ev:
+        for _, kind, val in ev:
             if kind == "w":
                 d |= 1 << val
             elif not cond:
-                d = after(lines[k][start:val], d)
+                d = 0
         return d
-
-    def after(call, d):
-        """The dirty mask after a call: only flags it does not sync stay."""
-        return d & 1 << FL if _kept(call, clobbers) is not None else 0
 
     changed = True
     while changed:
@@ -236,13 +233,12 @@ def apply(lines, header_index, clobbers=None):
                 parts.append(f"{{ {spill_of(d)}{call} }}")
                 tail = True
                 continue
-            kept = _kept(call, clobbers)
-            parts.append(f"{{ {spill_of(d if kept is None else d & ~(1 << FL))}{call}{fill(kept)} }}")
+            parts.append(f"{{ {spill_of(d)}{call}{fill(_kept(call, clobbers))} }}")
             if not cond:
-                d = after(call, d)
+                d = 0
         parts.append(code[pos:])
         code = "".join(parts)
         if "return;" in code and not tail:
-            code = re.sub(r"\breturn;", "{ " + spill_of(d & ~(1 << FL)) + "return; }", code)
+            code = re.sub(r"\breturn;", "{ " + spill_of(d) + "return; }", code)
         res.append(code + sep + comment)
     return res
