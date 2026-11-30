@@ -6,6 +6,8 @@
 #if defined(NX_GAME_DYNAMIC) && !defined(__ANDROID__)
 
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include <SDL3/SDL.h>
@@ -14,6 +16,7 @@
 #include <nx/runtime.h>
 
 #include "platform.h"
+#include "x86_level.h"
 
 #ifdef _WIN32
 void nx_hook(nx::CPU& c, uint64_t pc);  // loader.cpp
@@ -59,6 +62,19 @@ std::string library_path(const std::string& folder) {
 
 std::string load_game(const std::string& folder) {
     std::string lib = library_path(folder);
+    // x86-64: the level the library was built at (gamelib.cpp's cpu.txt; none: x86-64-v3, as every one before it),
+    // checked before it is loaded: one built for a newer CPU than this (a folder prepared on another computer) would
+    // stop at its first such instruction
+    const std::filesystem::path path(reinterpret_cast<const char8_t*>(lib.c_str()));
+    std::error_code ec;
+    if (const int host = nx::x86::host(); host != nx::x86::kNotX86 && std::filesystem::exists(path, ec)) {
+        std::string name;
+        std::ifstream(path.parent_path() / "cpu.txt") >> name;
+        const int level = nx::x86::parse(name.c_str()) ? nx::x86::parse(name.c_str()) : nx::x86::kV3;
+        if (level > host)
+            return std::string("cpu: the library is built for ") + nx::x86::name(level) + ", this processor lacks " +
+                   (nx::x86::missing(level) ? nx::x86::missing(level) : nx::x86::name(level));
+    }
 #ifdef _WIN32
     int n = MultiByteToWideChar(CP_UTF8, 0, lib.c_str(), -1, nullptr, 0);
     std::wstring w(size_t(n), L'\0');
@@ -127,6 +143,10 @@ bool load_game_or_explain() {
     std::string msg = why.rfind("abi", 0) == 0
         ? "This game folder was prepared for another version of ACNHRecomp. Open the ACNHRecomp launcher and choose "
           "Prepare again on its home page: the game's code is built again for this version, the rest is kept.\n\n" + why
+        : why.rfind("cpu", 0) == 0
+        ? "This game folder's code was built on a computer with a newer processor than this one. Open the ACNHRecomp "
+          "launcher and choose Prepare again on its home page: the game's code is built again for this computer, the "
+          "rest is kept.\n\n" + why
         : "This is not a game folder prepared for this computer. Open the ACNHRecomp launcher and prepare your game "
           "there, from the ExeFS and RomFS you extracted from your own copy with your emulator (a folder prepared "
           "before: Prepare again, with this computer ticked).\n\n" + why;

@@ -3,6 +3,8 @@
 // module. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
 #include "gamelib.h"
 
+#include "x86_level.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -54,7 +56,7 @@ std::string u8s(const fs::path& p) {
 namespace {
 
 // ACNHRecomp's runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h), runtime/src/game_abi.cpp and
-// cpu_model.c, built in (gamelib_data.inc, made by prepare/prepare.cmake)
+// cpu_model.c and soft_fma.c, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
     const char* text;
@@ -555,9 +557,27 @@ const char* const kToolchainFault = "the toolchain files the preparation carries
 constexpr int kRevision = 4;
 static int first_good_revision(const std::string&) { return 4; }
 
-bool library_current(const std::string& out, const std::string& target, const std::string& build_id) {
+static bool x86_target(const Target& t) { return std::string(t.triple).rfind("x86_64", 0) == 0; }
+
+int default_x86_level() {
+    const int host = nx::x86::host();
+    return host == nx::x86::kNotX86 || host >= nx::x86::kV3 ? nx::x86::kV3 : nx::x86::kV2;
+}
+
+int library_x86_level(const std::string& out, const std::string& target) {
+    const Target* t = find_target(target);
+    std::error_code ec;
+    if (!t || !x86_target(*t) || !fs::exists(u8p(out) / "game" / t->name / t->lib_name, ec)) return 0;
+    std::string name;
+    std::ifstream(u8p(out) / "game" / t->name / "cpu.txt") >> name;
+    const int level = nx::x86::parse(name.c_str());
+    return level ? level : nx::x86::kV3;
+}
+
+bool library_current(const std::string& out, const std::string& target, const std::string& build_id, int x86_level) {
     const Target* t = find_target(target);
     if (!t) return false;
+    if (x86_target(*t) && library_x86_level(out, target) != (x86_level ? x86_level : default_x86_level())) return false;
     std::error_code ec;
     fs::path dir = u8p(out) / "game" / t->name;
     if (!fs::exists(dir / t->lib_name, ec)) return false;
@@ -670,6 +690,12 @@ int build(const Options& o, std::string& error) {
     std::vector<std::string> base = {o.zig, "c++", "-target", t->triple, "-std=c++20", "-g0", "-w",
                                      "-I" + u8s(work / "runtime")};
     base.insert(base.end(), t->cflags.begin(), t->cflags.end());
+    const bool x86 = x86_target(*t);
+    const int level = x86 ? (o.x86_level ? o.x86_level : default_x86_level()) : 0;
+    if (x86 && level != nx::x86::kV2 && level != nx::x86::kV3)
+        return error = "no such x86-64 level: " + std::to_string(level), 1;
+    if (level == nx::x86::kV2)
+        std::replace(base.begin(), base.end(), std::string("-mcpu=x86_64_v3"), std::string("-mcpu=x86_64_v2"));
     if (opt_flags(o.opt).empty()) return error = "no such optimisation level: " + o.opt, 1;
 
     // With a hot list for this game (hot/<build id>.txt): its functions at o.opt, the rest at "fast", regrouped into
@@ -724,6 +750,7 @@ int build(const Options& o, std::string& error) {
 
     unsigned jobs = o.jobs ? o.jobs : default_jobs();
     log("compiling " + std::to_string(srcs.size()) + " files for " + t->name + " (" +
+        (x86 ? nx::x86::name(level) + std::string(", ") : std::string()) +
         (hot_id.empty() ? o.opt : o.opt + " for the " + std::to_string(hot.size()) + " functions of " + hot_id + ", fast for the rest") +
         ", " + std::to_string(jobs) + " jobs)");
     std::atomic<size_t> next{0}, done{0};
@@ -772,12 +799,18 @@ int build(const Options& o, std::string& error) {
     if (step(a, u8s(work / "abi.log")) != 0) return error = failed("game_abi.cpp: " + slurp_tail(u8s(work / "abi.log"), 2000)), 1;
 
     // __cpu_model for __builtin_cpu_supports (x86: no libgcc / compiler-rt is linked in)
-    bool x86 = std::string(t->triple).rfind("x86_64", 0) == 0;
     if (x86) {
         std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-O2", "-c", u8s(work / "runtime" / "cpu_model.c"),
                                       "-o", u8s(work / "cpu_model.o")};
         if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
         if (step(c, u8s(work / "cpu.log")) != 0) return error = failed("cpu_model.c: " + slurp_tail(u8s(work / "cpu.log"), 2000)), 1;
+    }
+    // x86-64-v2: no FMA instructions, and the fma and fmaf the guest's fused multiply-adds then call must be exact
+    if (level == nx::x86::kV2) {
+        std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-mcpu=x86_64_v2", "-O2", "-ffp-contract=off",
+                                      "-fno-builtin", "-c", u8s(work / "runtime" / "soft_fma.c"), "-o", u8s(work / "soft_fma.o")};
+        if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
+        if (step(c, u8s(work / "fma.log")) != 0) return error = failed("soft_fma.c: " + slurp_tail(u8s(work / "fma.log"), 2000)), 1;
     }
 
     // stubs of the libraries the player's process provides, for their DT_NEEDED entries (Android's linker resolves a
@@ -805,6 +838,7 @@ int build(const Options& o, std::string& error) {
     fs::path tmp = dir / (std::string(t->lib_name) + ".part");
     link.insert(link.end(), {"-o", u8s(tmp), u8s(work / "game_abi.o")});
     if (x86) link.push_back(u8s(work / "cpu_model.o"));
+    if (level == nx::x86::kV2) link.push_back(u8s(work / "soft_fma.o"));
     for (const auto& obj : objects) link.push_back(obj);
     // Everything after "zig c++" in a response file: 1600 objects are far more than Windows' 32767-character command
     // line (it then refuses to start the linker).
@@ -817,11 +851,14 @@ int build(const Options& o, std::string& error) {
     log("linking " + u8s(dir / t->lib_name));
     if (step({link[0], link[1], "@" + u8s(rsp)}, u8s(work / "link.log")) != 0)
         return error = failed("link: " + slurp_tail(u8s(work / "link.log"), 3000)), 1;
+    // the level said only once the library is in place: one that does not say is taken for x86-64-v3 (the highest)
+    fs::remove(dir / "cpu.txt", ec);
     fs::rename(tmp, dir / t->lib_name, ec);
     if (ec) return error = "cannot write " + u8s(dir / t->lib_name) + ": " + ec.message(), 1;
     std::ofstream(dir / "abi.txt") << GL_GAME_ABI << "\n";
     std::ofstream(dir / "rev.txt") << kRevision << "\n";
     std::ofstream(dir / "build.txt") << o.build_id << "\n";  // main's build id: a re-import of another update rebuilds it
+    if (x86) std::ofstream(dir / "cpu.txt") << nx::x86::name(level) << "\n";  // launcher/files.cpp, game_folder.cpp
     // lld-link's by-products beside the DLL (its .pdb, an import library): the player needs neither
     for (const auto& e : fs::directory_iterator(dir, ec))
         if (e.path().extension() == ".pdb" || e.path().extension() == ".lib") fs::remove(e.path(), ec);

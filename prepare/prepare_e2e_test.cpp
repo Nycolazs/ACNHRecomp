@@ -651,6 +651,64 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(r.stages.count(prep::Stage::Recompile) && !r.stages.count(prep::Stage::Compile));
     CHECK(!fs::exists(out_recomp / ".import" / "complete") && !fs::exists(out_recomp / "game.ini"));
 
+    // Every x86-64 library at x86-64-v2 (a PC without AVX2, or --x86-level v2), with what the generated code uses that
+    // x86-64-v3 has instructions for. Windows' links its own C runtime and compiler-rt, which have an fma too.
+    std::puts("x86-64-v2 libraries");
+    const fs::path out2 = work / "out_v2";
+    if (sh("\"" + python + "\" -I " + q(src / "tools" / "make_fake_gen.py") + " " + q(out2) + " 24") != 0) {
+        std::puts("FAIL: tools/make_fake_gen.py");
+        return 1;
+    }
+    write_text(out2 / "gen" / "main" / "code_900.cpp", R"(#include "funcs.h"
+#include <cmath>
+#ifdef _WIN32
+#define EXPORT extern "C"
+#else
+#define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+EXPORT float v2_fmaf(float a, float b, float c) { return std::fma(a, b, c); }
+EXPORT double v2_fma(double a, double b, double c) { return std::fma(a, b, c); }
+EXPORT float v2_half(uint16_t h) { return nx::f16_to_f32(uint16_t(nx::f32_to_f16(nx::f16_to_f32(h)))); }
+EXPORT void v2_vec(float* a, const float* b, const float* c, int n) {
+    for (int i = 0; i < n; i++) a[i] = std::fma(a[i], b[i], std::floor(c[i]));
+}
+EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzll(v | 1) + __builtin_ctzll(v | 1); }
+)");
+    prep::Options o2 = base_options(in, out2, tool);
+    o2.platforms = {"linux-x64", "windows-x64"};
+    o2.zig = s(zig_exe);
+    o2.cache = s(work / "zig-cache");
+    o2.x86_level = 2;
+    r = run_prep(o2);
+    if (r.last.rc != 0) std::fputs(r.log.c_str(), stdout);
+    CHECK(r.last.rc == 0 && r.last.platforms == 2);
+    for (const std::string& p : o2.platforms) {
+        CHECK(first_line(out2 / "game" / p / "cpu.txt") == "x86-64-v2" && gl::library_x86_level(s(out2), p) == 2);
+        CHECK(gl::library_current(s(out2), p, kId303, 2) && !gl::library_current(s(out2), p, kId303, 3));
+    }
+    // one that does not say (every library before cpu.txt) is x86-64-v3
+    fs::remove(out2 / "game" / "windows-x64" / "cpu.txt");
+    CHECK(gl::library_x86_level(s(out2), "windows-x64") == 3);
+    CHECK(gl::library_current(s(out2), "windows-x64", kId303, 3) && !gl::library_current(s(out2), "windows-x64", kId303, 2));
+    CHECK(gl::library_x86_level(s(out2), "android-arm64") == 0);
+#if !defined(_WIN32) && defined(__x86_64__)
+    if (target == "linux-x64") {
+        void* h = dlopen(s(out2 / "game" / "linux-x64" / "libacnh_game.so").c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!h) std::printf("  dlopen: %s\n", dlerror());
+        CHECK(h != nullptr);
+        if (h) {
+            auto ff = reinterpret_cast<float (*)(float, float, float)>(dlsym(h, "v2_fmaf"));
+            auto fd = reinterpret_cast<double (*)(double, double, double)>(dlsym(h, "v2_fma"));
+            auto half = reinterpret_cast<float (*)(uint16_t)>(dlsym(h, "v2_half"));
+            CHECK(ff && fd && half);
+            // soft_fma.c's: rounded twice, or a tie rounded to odd, these differ (tests/soft_fma_test.cpp)
+            if (ff) CHECK(ff(0x1.000002p0f, 0x1.fffffcp-25f, 0x1.000002p0f) == 0x1.000002p0f);
+            if (fd) CHECK(fd(0x1.80dbbap+20, 0x1.feeb6p-10, 0x1.e1c618b02faa7p+21) == 0x1.e2261ba301eeep+21);
+            if (half) CHECK(half(0x3c00) == 1.0f && half(0xc100) == -2.5f);
+        }
+    }
+#endif
+
     std::puts("a library of another runtime is built again");
     { std::ofstream(dir / "abi.txt") << "000000000000\n"; }
     CHECK(!gl::library_current(s(out), target, kId303));
@@ -670,7 +728,7 @@ int main(int argc, char** argv) {
     } else if (mode == "zig" && argc == 8) {
         const fs::path work = argv[3];
         std::error_code ec;
-        for (const fs::path d : {fs::path("in"), fs::path("out_zig"), kAccents}) fs::remove_all(work / d, ec);
+        for (const fs::path d : {fs::path("in"), fs::path("out_zig"), fs::path("out_v2"), kAccents}) fs::remove_all(work / d, ec);
         fs::create_directories(work);
         rc = zig(argv[2], fs::absolute(work), fs::absolute(argv[4]), fs::absolute(argv[5]), argv[6], argv[7]);
     } else {

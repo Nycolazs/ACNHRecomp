@@ -67,6 +67,8 @@ const char* kUsage =
     "  --shader-tool PATH  spirv_harness (default: tools/shaders/spirv_harness beside acnh_prepare)\n"
     "  --cache DIR         zig's cache (default: <out>/.import/zig-cache, removed when done)\n"
     "  --jobs N            compile jobs (default: the cores, as many as the memory holds)\n"
+    "  --x86-level v2|v3   the level of the x86-64 platforms' code: v3 (AVX2, FMA: Intel Haswell, AMD Zen and newer)\n"
+    "                      or v2 (SSE4.2: older processors); default: this computer's processor's\n"
     "\n"
     "Prepared again on the same folder, what is already right is kept (another platform builds that one only).\n";
 
@@ -169,6 +171,11 @@ int main(int argc_, char** argv_) {
             const int n = std::atoi(value().c_str());
             if (n < 1 || n > 1024) usage_error("--jobs takes 1 to 1024");
             o.jobs = unsigned(n);
+        } else if (a == "--x86-level") {
+            const std::string v = value();
+            if (v == "v2" || v == "x86-64-v2") o.x86_level = 2;
+            else if (v == "v3" || v == "x86-64-v3") o.x86_level = 3;
+            else usage_error("--x86-level takes v2 or v3");
         } else if (!a.empty() && a[0] == '-') {
             usage_error("unknown option " + a);
         } else {
