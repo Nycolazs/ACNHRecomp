@@ -494,6 +494,12 @@ void touch_layout_editor() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), rgb(58, 92, 70), 10.0f * g_scale);
     dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), rgb(107, 79, 54), 10.0f * g_scale, 0, 2.0f * g_scale);
+    // Where the stick starts (touch_zone), shaded.
+    const float zone = plat::touch_stick_zone(aspect);
+    const bool mirrored = plat::touch_mirrored();
+    dl->AddRectFilled(ImVec2(p0.x + (mirrored ? 1.0f - zone : 0.0f) * w, p0.y),
+                      ImVec2(p0.x + (mirrored ? 1.0f : zone) * w, p0.y + h), rgb(255, 255, 255, 22), 10.0f * g_scale,
+                      mirrored ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersLeft);
     float sx, sy, sr;
     plat::touch_stick_rest(aspect, plat::touch_mirrored(), sx, sy, sr);
     dl->AddCircle(ImVec2(p0.x + sx * w, p0.y + sy * h), sr * h, rgb(255, 255, 255, 110), 0, 2.0f * g_scale);
@@ -1340,6 +1346,10 @@ void page_controls() {
             const ImVec2 d = ImGui::GetIO().DisplaySize;
             toggle("input.touch_rstick", plat::touch_right_stick_fits(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
         });
+        row("controls.touch_screen", "controls.touch_screen.desc", [&](float w) { toggle("input.touch_screen", true, w); });
+        if (plat::touch_screen_enabled())
+            row("controls.touch_stick_small", "controls.touch_stick_small.desc",
+                [&](float w) { toggle("input.touch_stick_small", false, w); });
         row("controls.touch_layout", "controls.touch_layout.desc", [&](float w) {
             if (button(tr(g_touch_edit ? "controls.touch_layout.done" : "controls.touch_layout.edit"), w))
                 g_touch_edit = !g_touch_edit;

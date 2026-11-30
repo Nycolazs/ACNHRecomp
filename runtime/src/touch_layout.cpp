@@ -4,7 +4,8 @@
 // Super Mario Bros. Wonder, landscape: A (jump, the big one) at the bottom right with B (jump), Y (dash, action) and
 // X (action) around it; ZR (roll), R, L, + and - along the top. The left half is the stick (platform_android_input.cpp):
 // it appears where the thumb lands, and pushed past its ring it also holds Y, so running needs no second thumb.
-// Games without a layout here keep their own touch handling (Hades: zones around the thumb).
+// ACNH adds a right stick, and the game's own touch screen away from the controls (touch_zone). Games without a layout
+// here keep their own touch handling (Hades: zones around the thumb).
 //
 // Elsewhere touch_overlay() draws nothing, except with NX_OVERLAY_DEMO=1 (the buttons at rest), to check the look
 // on the Mac with NX_PRESENT_TEST.
@@ -277,6 +278,46 @@ void touch_stick_rest(float aspect, bool mirrored, float& x, float& y, float& r)
     }
     x = mirrored ? 1.0f - dx / aspect : dx / aspect;
     y = cy;
+}
+
+// ACNH answers touches in its UI: the software keyboard, menus, dialogue choices, the design editor
+// (games/acnh/pointer.cpp). The other games do not.
+bool touch_screen_enabled() {
+    static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
+    return acnh && config_get_bool("input.touch_screen", true);
+}
+
+// A thumb that just misses a button (the middle of the face buttons' diamond too) did nothing before and still does:
+// in a menu it would press the item under it.
+bool touch_screen_at(float x, float y, float aspect) {
+    if (!touch_screen_enabled() || touch_hit(x, y, aspect)) return false;
+    size_t n = 0;
+    const TouchButton* b = touch_buttons(n, aspect);
+    for (size_t k = 0; k < n; k++) {
+        if (b[k].button == kTouchRightStick) continue;
+        const float missed = b[k].r * kButtonReach + std::max(0.5f * b[k].r, 0.04f);
+        if (std::hypot((x - b[k].x) * aspect, y - b[k].y) < missed) return false;
+    }
+    return true;
+}
+
+// The stick starts anywhere in its half, as it always did; what lands in the rest of the screen did nothing, and is the
+// game's screen now. A tap in the stick's half reaches the game too, when it lifts (platform_android_input.cpp); only
+// drags there do not, unless Smaller stick area leaves them room: the zone then ends a little past the stick's ring
+// (touch_stick_rest, which follows the d-pad in the layout editor), from a third of the screen to half of it.
+float touch_stick_zone(float aspect) {
+    if (!touch_screen_enabled() || !config_get_bool("input.touch_stick_small", false)) return 0.5f;
+    if (!(aspect > 0.5f && aspect < 5.0f)) aspect = kAcnhAspect;
+    constexpr float kBeyondRing = 0.18f;  // screen heights
+    float x, y, r;
+    touch_stick_rest(aspect, false, x, y, r);
+    return std::clamp((x * aspect + r + kBeyondRing) / aspect, 1.0f / 3.0f, 0.5f);
+}
+
+TouchZone touch_zone(float x, float y, float aspect) {
+    const float zone = touch_stick_zone(aspect);
+    if (touch_mirrored() ? x > 1.0f - zone : x < zone) return TouchZone::Stick;
+    return touch_screen_at(x, y, aspect) ? TouchZone::Screen : TouchZone::None;
 }
 
 const char* touch_group(size_t index) {

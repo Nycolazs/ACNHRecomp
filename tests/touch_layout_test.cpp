@@ -1,5 +1,6 @@
 // ACNH's drawn touch controls (runtime/src/touch_layout.cpp): the right stick on by default only where it is clear of
-// the buttons and of the stick's half, buttons and saved layouts as without it. Exit 0 when all pass.
+// the buttons and of the stick's half, buttons and saved layouts as without it; and where
+// a touch on no control goes. Exit 0 when all pass.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -151,6 +152,48 @@ int main() {
     CHECK(moved && (1 - moved->x) * a - moved->r >= -1e-4f && moved->y + moved->r <= 1 + 1e-4f);
     unset("input.touch_layout");
     unset("input.touch_rstick");
+
+    // A touch on no control. The stick's half is all of it, as before; beyond it, the game's screen, but nothing just
+    // beside a button, the middle of the diamond included. Touch the game's screen off: nothing there, as before.
+    for (const char* on : {"1", "0"})
+        for (const char* size : {"50", "100", "150"})
+            for (float aspect : aspects) {
+                set("input.touch_screen", on);
+                set("input.touch_size", size);
+                CHECK(touch_screen_enabled() == (*on == '1'));
+                CHECK(touch_stick_zone(aspect) == 0.5f);
+                for (float y = 0.01f; y < 1; y += 0.02f) {
+                    for (float x = 0.005f; x < 0.5f; x += 0.01f) CHECK(touch_zone(x, y, aspect) == TouchZone::Stick);
+                    for (float x = 0.505f; x < 1; x += 0.01f) {
+                        const TouchZone z = touch_zone(x, y, aspect);
+                        CHECK(z == (touch_screen_at(x, y, aspect) ? TouchZone::Screen : TouchZone::None));
+                        if (*on == '0' || touch_hit(x, y, aspect)) CHECK(z == TouchZone::None);
+                    }
+                }
+                b = touch_buttons(n, aspect);
+                CHECK(!touch_screen_at((b[0].x + b[3].x) / 2, b[0].y, aspect));      // the diamond's middle
+                CHECK(!touch_screen_at((b[13].x + b[14].x) / 2, b[13].y, aspect));  // the d-pad's
+            }
+    set("input.touch_screen", "1");
+    unset("input.touch_size");
+    CHECK(touch_zone(0.6f, 0.4f, a) == TouchZone::Screen);
+    CHECK(touch_screen_at(0.4f, 0.5f, a));  // where a tap on the stick's half goes
+    // Smaller stick area: its ring still in it, at least a third of the screen; only with the touch screen on.
+    set("input.touch_stick_small", "1");
+    for (float aspect : aspects) {
+        const float zone = touch_stick_zone(aspect);
+        float sx, sy, sr;
+        touch_stick_rest(aspect, false, sx, sy, sr);
+        CHECK(zone > 0.333f && zone <= 0.5f);
+        CHECK(sx + sr / aspect <= zone);
+        CHECK(touch_zone(zone - 0.01f, 0.5f, aspect) == TouchZone::Stick);
+    }
+    CHECK(touch_stick_zone(a) < 0.48f && touch_zone(0.48f, 0.5f, a) == TouchZone::Screen);
+    set("input.touch_screen", "0");
+    CHECK(touch_stick_zone(a) == 0.5f);
+    unset("input.touch_screen");
+    unset("input.touch_stick_small");
+    CHECK(touch_screen_enabled());
 
     // Hide the stick at rest: off unless set.
     CHECK(!touch_stick_hidden());

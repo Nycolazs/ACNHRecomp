@@ -29,6 +29,16 @@ bool touch_stick_hidden();
 // half: on by default if so (Settings > Controls > Right stick, input.touch_rstick). A layout the player made, larger
 // controls or a narrow screen may leave it none.
 bool touch_right_stick_fits(float aspect);
+// Settings > Controls > Touch the game's screen (input.touch_screen; ACNH only), and whether a touch at (x, y) may go
+// there: on no drawn control, and not so close to a button that the thumb meant it.
+bool touch_screen_enabled();
+bool touch_screen_at(float x, float y, float aspect);
+// Where a finger that landed on no drawn control goes: the (left) stick, the game's touch screen, or nowhere.
+enum class TouchZone { None, Stick, Screen };
+TouchZone touch_zone(float x, float y, float aspect);
+// How far across the screen the stick's zone goes (0..1; from the right edge when mirrored): half of it, or less with
+// Settings > Controls > Smaller stick area (input.touch_stick_small).
+float touch_stick_zone(float aspect);
 // The layout editor (settings.cpp): the group a button of touch_buttons() moves with ("FACE", "DPAD", "L", ...; nullptr:
 // the game's layout cannot be edited), and moving a group by (dx, dy) screen heights on a screen of that shape (input.touch_layout, not saved).
 const char* touch_group(size_t index);

@@ -126,6 +126,11 @@ Open **ACNH Recomp** on the phone. The first start takes a minute or two: shader
   Controls turns that off. *Hide the stick at rest* draws it only while a thumb is on it.
   The *Right stick* (the camera: up looks at the sky) is down and left of the face buttons. It is on by default only
   where it covers no button and none of the left half; *Edit layout* moves it, and a button it overlaps comes first.
+- **The game's touch screen**: a touch on none of the controls, nor just beside a button, reaches the game as the
+  mouse does on PC: tap the keys of its keyboard, menu items and answers. The left half still starts the stick, so
+  there only a quick tap that does not move reaches the game. *Smaller stick area* (off by default) leaves the stick
+  a smaller part of that half, shaded in *Edit layout*, and lets drags on the rest reach the game. *Touch the game's
+  screen* off: touches away from the controls do nothing.
 - **A controller** (Bluetooth or USB) hides the touch controls by itself while it is connected. The settings can
   also hide them for good. *Confirm / cancel buttons* (Settings > Controls) puts the game's A on its bottom button
   (Xbox layout), and on the touch controls too. The controller vibrates (*Vibration* in Settings > Controls), where

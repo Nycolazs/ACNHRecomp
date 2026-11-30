@@ -51,9 +51,11 @@
 namespace nx::plat {
 
 // ---- input: game controllers + touch --------------------------------------------------------------------------
-// Touch: left half = virtual stick (relative to where the finger went down); right half = four buttons in a
-// diamond around the thumb (Y attack up-left, X special up-right, B dash down-left, A interact down-right), top
-// corners L / R, top centre +.
+// Touch, a drawn layout (touch_layout.cpp): its buttons and right stick first; then the left half is the virtual stick
+// (relative to where the finger went down), and the rest the game's own touch screen (ACNH), which a tap on the stick's
+// half reaches too. Without a drawn layout: left half = virtual stick; right half = four buttons in a diamond around
+// the thumb (Y attack up-left, X special up-right, B dash down-left, A interact down-right), top corners L / R, top
+// centre +.
 
 namespace {
 std::mutex g_in;
@@ -66,6 +68,9 @@ struct Touch {
     bool run = false;      // the stick: holding the run button (read_pad)
     uint64_t past_ns = 0;  // the stick: when it went past the run distance, 0 while inside it
     float reach = 1;       // the right stick: a full push (pixels)
+    bool screen = false;   // the game's touch screen
+    uint64_t down_ns = 0;  // when it went down, and how far from there it has been (pixels)
+    float moved = 0;
 };
 std::vector<Touch> g_touches;
 float g_w = 1, g_h = 1;
@@ -115,6 +120,40 @@ uint64_t key_to_button(int32_t k) {
         case AKEYCODE_BACK: return kMinus;
         default: return 0;
     }
+}
+
+// The game's touch screen has one finger at a time, as the PC's has one mouse: a second one there does nothing.
+bool screen_held() {
+    return std::any_of(g_touches.begin(), g_touches.end(), [](const Touch& t) { return t.screen; });
+}
+
+void touch_screen(const Touch& t, bool down, bool cancelled = false) {
+    constexpr float kDrag = 0.05f;  // screen heights (3 mm on a phone): a swipe that ends on a menu item is no tap
+    set_finger_touch(down, t.x / g_w, t.y / g_h,
+                     cancelled              ? TouchEnd::Cancel
+                     : t.moved > kDrag * g_h ? TouchEnd::Drag
+                                             : TouchEnd::Click);
+}
+
+// Touches whose end is not known (the settings opened, the controls went off): the game's screen drops its own.
+void clear_touches() {
+    for (const Touch& t : g_touches)
+        if (t.screen) touch_screen(t, false, true);
+    g_touches.clear();
+}
+
+// A finger lifted from the stick that was a tap, down a moment and still, so the stick was not pushed: it taps the
+// game's screen where it went down, as a click shorter than a frame does (hle_hid.cpp). The keys of the game's keyboard
+// and menu items in the stick's half answer so. In the world a tap does nothing; while a message waits for its next
+// page (the ▼) it turns the page, as A does.
+void stick_tap(const Touch& t) {
+    constexpr uint64_t kTapNs = 300'000'000;
+    constexpr float kStill = 0.02f;  // screen heights: a sixth of the stick's way, about Android's own touch slop
+    if (!t.left || t.moved > kStill * g_h || monotonic_ns() - t.down_ns > kTapNs) return;
+    const float x = t.x0 / g_w, y = t.y0 / g_h;
+    if (screen_held() || !touch_screen_at(x, y, g_w / g_h)) return;
+    set_finger_touch(true, x, y, TouchEnd::Click);
+    set_finger_touch(false, x, y, TouchEnd::Click);
 }
 
 uint64_t touch_button(float x, float y) {
@@ -177,13 +216,16 @@ int32_t on_input(android_app*, AInputEvent* e) {
         int32_t kind0 = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK;
         bool up = kind0 == AMOTION_EVENT_ACTION_UP || kind0 == AMOTION_EVENT_ACTION_CANCEL;
         if (nx::ui::ui_touch(AMotionEvent_getX(e, 0), AMotionEvent_getY(e, 0), !up)) {
-            g_touches.clear();
+            clear_touches();
             if (up) g_ui_taps.fetch_add(1, std::memory_order_relaxed);
             g_ui_finger.store(!up, std::memory_order_relaxed);
             return 1;
         }
     }
-    if (!touch_enabled()) return 0;  // NX_TOUCH_SHOW=0, or turned off in the settings
+    if (!touch_enabled()) {  // NX_TOUCH_SHOW=0, or turned off in the settings
+        clear_touches();
+        return 0;
+    }
     int32_t action = AMotionEvent_getAction(e);
     int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
     size_t index = size_t((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
@@ -197,14 +239,18 @@ int32_t on_input(android_app*, AInputEvent* e) {
         rumble_device(-1);
         // The first finger of a gesture: no other is down. A touch left from one whose end was not seen here (the
         // controls turned off meanwhile) would otherwise keep its button held, or share the new finger's id.
-        if (kind == AMOTION_EVENT_ACTION_DOWN) g_touches.clear();
+        if (kind == AMOTION_EVENT_ACTION_DOWN) clear_touches();
         size_t drawn = 0;
         const TouchButton* layout = touch_buttons(drawn, g_w / g_h);
         if (drawn) {  // a drawn layout (touch_layout.cpp): its buttons first, the rest of the left half is the stick
-            uint64_t b = touch_hit(x / g_w, y / g_h, g_w / g_h);
-            bool left = !b && (touch_mirrored() ? x > g_w * 0.5f : x < g_w * 0.5f);
-            if (b || left) g_touches.push_back({AMotionEvent_getPointerId(e, index), x, y, x, y, left, b});
-            if (b == kTouchRightStick) g_touches.back().reach = std::max(1.0f, layout[drawn - 1].r * g_h);  // the last one
+            Touch t{AMotionEvent_getPointerId(e, index), x, y, x, y, false, touch_hit(x / g_w, y / g_h, g_w / g_h)};
+            t.down_ns = monotonic_ns();
+            const TouchZone zone = t.button ? TouchZone::None : touch_zone(x / g_w, y / g_h, g_w / g_h);
+            t.left = zone == TouchZone::Stick;
+            t.screen = zone == TouchZone::Screen && !screen_held();
+            if (t.button == kTouchRightStick) t.reach = std::max(1.0f, layout[drawn - 1].r * g_h);  // the last one
+            if (t.screen) touch_screen(t, true);
+            if (t.button || t.left || t.screen) g_touches.push_back(t);
         } else {
             bool left = x < g_w * 0.5f;
             g_touches.push_back({AMotionEvent_getPointerId(e, index), x, y, x, y, left, left ? 0 : touch_button(x, y)});
@@ -212,9 +258,19 @@ int32_t on_input(android_app*, AInputEvent* e) {
     } else if (kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_POINTER_UP ||
                kind == AMOTION_EVENT_ACTION_CANCEL) {
         int32_t id = AMotionEvent_getPointerId(e, index);
-        if (kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_CANCEL) g_touches.clear();
-        g_touches.erase(std::remove_if(g_touches.begin(), g_touches.end(), [&](const Touch& t) { return t.id == id; }),
-                        g_touches.end());
+        // Cancelled: the system took the gesture (a swipe from the edge) or, from Android 13 on, one finger of it (a
+        // palm: MotionEvent.FLAG_CANCELED, not in the NDK's headers).
+        constexpr int32_t kFlagCanceled = 0x20;
+        const bool cancelled = kind == AMOTION_EVENT_ACTION_CANCEL || (AMotionEvent_getFlags(e) & kFlagCanceled);
+        auto it = std::find_if(g_touches.begin(), g_touches.end(), [&](const Touch& t) { return t.id == id; });
+        if (it != g_touches.end()) {
+            Touch t = *it;
+            g_touches.erase(it);
+            t.moved = std::max(t.moved, std::hypot(AMotionEvent_getX(e, index) - t.x0, AMotionEvent_getY(e, index) - t.y0));
+            if (t.screen) touch_screen(t, false, cancelled);
+            else if (!cancelled) stick_tap(t);
+        }
+        if (kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_CANCEL) clear_touches();
     } else if (kind == AMOTION_EVENT_ACTION_MOVE) {
         for (size_t k = 0; k < AMotionEvent_getPointerCount(e); k++) {
             int32_t id = AMotionEvent_getPointerId(e, k);
@@ -222,6 +278,8 @@ int32_t on_input(android_app*, AInputEvent* e) {
                 if (t.id == id) {
                     t.x = AMotionEvent_getX(e, k);
                     t.y = AMotionEvent_getY(e, k);
+                    t.moved = std::max(t.moved, std::hypot(t.x - t.x0, t.y - t.y0));
+                    if (t.screen) touch_screen(t, true);
                 }
         }
     }
