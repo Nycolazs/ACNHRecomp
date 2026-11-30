@@ -565,14 +565,24 @@ bool take_kept(Host& h, const sockaddr_in& in) {
 
 namespace {
 
+// The sockets the game closes and the reports made for its errors (hostnet_report) have a limit each, by time: a long
+// session with many sockets still logs what a later error needs.
+int64_t log_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
+
+bool log_allowed(LogLimit& limit) {
+    static std::mutex& mu = *new std::mutex;
+    std::lock_guard lk(mu);
+    return limit.take(log_ms());
+}
+
 // A UDP socket's traffic, one line (two with a NAT check's answers); nothing when it carried none.
-void report_udp(UdpStats& u, const sockaddr_in& me, const char* when) {
+void report_udp(UdpStats& u, const sockaddr_in& me, const char* when, bool limited) {
     const uint16_t port = ntohs(me.sin_port);
     const uint32_t at = ntohl(me.sin_addr.s_addr);
     std::lock_guard lk(u.mu);
     if (u.peers.empty() && !u.first_error) return;
-    static std::atomic<int> reports{0};
-    if (reports++ >= 200) return;
+    static LogLimit closed{100, 10'000};
+    if (limited && !log_allowed(closed)) return;
     std::string who;
     for (const UdpStats::Peer& p : u.peers) {
         who += who.empty() ? "" : "; ";
@@ -607,6 +617,8 @@ void hostnet_release_kept() {
 }
 
 void hostnet_report() {
+    static LogLimit errors{10, 10'000};
+    if (!log_allowed(errors)) return;
     log("online: this device's address: %s", masked_address(ntohl(hostnet_local_ip())).c_str());
     std::vector<std::pair<std::shared_ptr<UdpStats>, sockaddr_in>> open;
     {
@@ -614,7 +626,7 @@ void hostnet_report() {
         for (const auto& h : g_socks)
             if (h && h->udp) open.emplace_back(h->udp, local_name(h->s));
     }
-    for (const auto& [udp, me] : open) report_udp(*udp, me, "still open");
+    for (const auto& [udp, me] : open) report_udp(*udp, me, "still open", false);
 }
 
 void hostnet_Close(CPU& c) {
@@ -633,7 +645,7 @@ void hostnet_Close(CPU& c) {
             sock_close(h->s);
         }
     }
-    if (h->udp) report_udp(*h->udp, me, "closed");
+    if (h->udp) report_udp(*h->udp, me, "closed", true);
     ret(c, 0);
 }
 

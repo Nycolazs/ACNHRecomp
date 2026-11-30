@@ -114,6 +114,11 @@ static void diag_test() {
     CHECK(online_problem("2306-0802") == OnlineProblem::Login && online_problem("2618-0513") == OnlineProblem::Peer);
     CHECK(online_problem("2618-0519") == OnlineProblem::Peer && online_problem("2306-0819") == OnlineProblem::Other);
 
+    LogLimit limit{3, 1000};  // 3 lines, then one a second
+    CHECK(limit.take(5000) && limit.take(5000) && limit.take(5999) && !limit.take(5999));
+    CHECK(limit.take(6000) && !limit.take(6000) && !limit.take(6999) && limit.take(7000));  // counted from the first
+    CHECK(limit.take(99999) && limit.take(99999) && limit.take(99999) && !limit.take(99999));  // full again, no more
+
     const uint32_t me = 0xC0A80105, out = 0xCB00712A;  // 192.168.1.5, 203.0.113.42
     uint8_t p[16];
     NatAnswers none;
@@ -342,6 +347,26 @@ static void release_test() {
     t.join();
 }
 
+// Many closed sockets use up their own lines in the log, not those of the report made when the game shows an error.
+static void report_limit_test() {
+    SockAddrIn nowhere = loopback(9);
+    for (int i = 0; i < 300; i++) {
+        const int fd = guest_socket();
+        guest(hostnet_SendTo, fd, "x", 1, 0, &nowhere, sizeof nowhere);
+        guest(hostnet_Close, fd);
+    }
+    const int fd = guest_socket();
+    guest(hostnet_SendTo, fd, "x", 1, 0, &nowhere, sizeof nowhere);
+    g_log.clear();
+    hostnet_report();
+    CHECK(has(g_log, "still open") && has(g_log, "1 sent, 0 received"));
+    for (int i = 0; i < 100; i++) hostnet_report();
+    g_log.clear();
+    hostnet_report();
+    CHECK(g_log.empty());  // limited too
+    guest(hostnet_Close, fd);
+}
+
 // Calls, closes, binds and reports at once: for ThreadSanitizer and AddressSanitizer.
 static void stress_test() {
     const int fixed = guest_socket();
@@ -510,6 +535,7 @@ int main() {
     guest(hostnet_Close, lone);
     guest(hostnet_Close, any);
     sock_close(peer);
+    report_limit_test();
     release_test();  // none is kept after it: there is room for the next ones
     reuse_test();
     shutdown_test();

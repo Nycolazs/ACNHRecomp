@@ -67,6 +67,24 @@ struct NatAnswers {
     }
 };
 
+// How often something may go in the log: `burst` times at once, and once more every `every_ms` after that.
+struct LogLimit {
+    int burst;
+    int64_t every_ms;
+    int left = burst;
+    int64_t since = 0;  // when the count last changed
+    bool take(int64_t now_ms) {
+        if (left < burst) {
+            const int64_t more = (now_ms - since) / every_ms;
+            if (more > 0) left = int(left + more < burst ? left + more : burst), since += more * every_ms;
+        }
+        if (left <= 0) return false;
+        if (left == burst) since = now_ms;
+        left--;
+        return true;
+    }
+};
+
 // An error code the game shows, "2618-0513": its two numbers, else "" when they are not a code's.
 inline std::string error_code_text(uint32_t category, uint32_t number) {
     if (category < 2000 || category > 9999 || number > 9999) return "";
