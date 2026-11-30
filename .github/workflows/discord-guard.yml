@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   guard:
-    if: github.repository == 'Nycolazs/ACNHRecomp'
+    # its name today, and the one it will have: anything else (a fork) has no server to guard
+    if: github.repository == 'Nycolazs/ACNHRecomp' || github.repository == 'Nycolazs/ProjectDodo'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
