@@ -717,7 +717,8 @@ static bool key_is_other_button(SDL_Scancode key) {
         case SDL_SCANCODE_PAGEDOWN: break;
         default: return false;
     }
-    if (g_text_field) return false;
+    // While the game types, the platforms give these keys no such button (their fixed list): ImGui keeps them then.
+    if (g_text_field || plat::keyboard_typing()) return false;
     auto set_to = [key](const char* name) { return SDL_GetScancodeFromName(config_get(name, "").c_str()) == key; };
     if (activates) return set_to("input.key.b") || set_to("input.key2.b");
     return set_to("input.key.a") || set_to("input.key2.a") || set_to("input.key.x") || set_to("input.key2.x");
