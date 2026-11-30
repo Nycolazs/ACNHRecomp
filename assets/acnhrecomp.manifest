@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!-- acnh.exe and the launcher (CMakeLists.txt / launcher.cmake): aware of each monitor's display scale, so Windows
-     never stretches their windows itself; at 100%, 150% or 200% the game draws the same picture at the screen's pixels. -->
+     never stretches their windows itself; at 100%, 150% or 200% the game draws the same picture at the screen's pixels.
+     activeCodePage UTF-8 (Windows 10 1903 and later): the narrow ("A") Windows calls and the C runtime take the UTF-8
+     strings the code uses everywhere, not the system's legacy code page, which has no Korean, Cyrillic or Greek on an
+     English or German system (an island or user name with them closed the game at boot). -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <asmv3:application>
     <asmv3:windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
     </asmv3:windowsSettings>
   </asmv3:application>
 </assembly>

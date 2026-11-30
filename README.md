@@ -526,13 +526,20 @@ uses [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) instead, with your own cop
 ## Controls
 
 Any controller that SDL3 recognises works: Xbox, PlayStation, Switch Pro Controller and Joy-Con, and generic
-gamepads.
+gamepads. On Windows one of them plays: the first one found, until a button of another is pressed and the first one
+does not react to it. Two copies of one controller (the real one and DS4Windows' virtual one, say) count as one, and the
+first of them plays. A button the virtual copy does not have set can still come from the real controller: hide the real
+one from games to use only the copy's settings.
 
 - **Confirm / cancel layout:** Nintendo (A on the right) or Xbox/PlayStation (confirm on the bottom).
 - **Button icons:** the game's own on-screen button prompts are redrawn for Xbox, PlayStation or Switch, or match
   the connected controller automatically. The icons are generated during setup from the game's own icon font
   (`tools/make_button_glyphs.py`), so no game artwork is shipped.
-- **Keyboard:** every key can be remapped on the Controls page.
+- **Keyboard:** every key can be remapped on the Controls page. Except on 2.0.7, a letter, digit, Space or punctuation
+  key set to a button has to be held for a moment (about 0.12 s, longer at a very low frame rate), so that typing a
+  name in the game presses no buttons. One exception: with the text already full, a held key still is one. The keys
+  set to the sticks act at once, and so do keys that do not type (Enter, Shift, Ctrl, Tab, the arrows): set one of these
+  as A to press it quickly.
 
 Default keyboard layout:
 
@@ -674,7 +681,24 @@ the previous one (where a crash or freeze shows up), your settings and the compu
 your home folder's path replaced by `~`. Attach it to a GitHub issue. If the game crashes before the settings screen
 opens, run `NX_REPORT=1 private/acnh/build/acnh` once after the crash.
 
+**Windows Defender removes `acnh.exe` or calls it a trojan.**
+The executables are not signed with a paid certificate and few people have run each new version, which is what
+Defender's guesses go by. Check first that the file is the release's: download the `.zip` only from this repository's
+[releases](https://github.com/Nycolazs/ACNHRecomp/releases) and compare its SHA-256 (`Get-FileHash <file>.zip` in
+PowerShell) with the one GitHub shows next to it. If they differ, delete the download and do not run it. If they match
+and it is the same version, restore that one file: Windows Security > Virus & threat protection > Protection history >
+the entry for `acnh.exe` > Actions > **Restore**. Leave Defender on and add no exclusion for the folder. Please also
+send the file to Microsoft as [incorrectly detected](https://www.microsoft.com/wdsi/filesubmission), which fixes it for
+everyone.
+
 **The picture tears in full screen.** Settings > Video > VSync (on by default).
+
+**The frame rate is an exact half or quarter of the one chosen.**
+The cause is not known yet. Compare each of these on its own and say in a GitHub issue which one changed it: Settings >
+Video > VSync off; a frame rate limit in the graphics driver or another program (Radeon Chill, RivaTuner) removed; and,
+with VSync on, `vsync_pacing = 0` under `[video]` in `config.ini` and a restart, which paces the game with a timer
+(remove the line afterwards). Attach a problem report of a run without any of them: its log has what was measured
+(`nvn/vk: slow presents`), and add your display's refresh rate.
 
 **Native 60 FPS at the normal game speed.** Run `tools/setup_60fps.sh` once: it downloads tmouh's
 [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) (CC BY-NC 4.0; its patches of main are in

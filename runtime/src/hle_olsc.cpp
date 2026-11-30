@@ -74,6 +74,13 @@ std::mutex g_state_lock;
 
 fs::path state_path() { return fs::u8path(saves::backups_folder()) / "island_backup.txt"; }
 
+// Never path::string(): on Windows it converts to the ANSI code page and throws for a character that has none there
+// (a Korean island name on an English system: the game closed at boot, at the first olsc command).
+std::string utf8(const fs::path& p) {
+    auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
 State load_state() {
     State s;
     std::ifstream in(state_path());
@@ -95,7 +102,8 @@ void save_state(const State& s) {
     const fs::path p = state_path();
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
-    const fs::path tmp = p.string() + ".new";  // not ".tmp": saves.cpp deletes those there as abandoned backups
+    fs::path tmp = p;
+    tmp += ".new";  // not ".tmp": saves.cpp deletes those there as abandoned backups
     {
         std::ofstream out(tmp, std::ios::trunc);
         out << "setting=" << s.setting << "\ncustom=" << s.custom << "\nbackup=" << s.backup << "\ntime=" << s.time
@@ -103,7 +111,7 @@ void save_state(const State& s) {
         if (!out) return;
     }
     fs::rename(tmp, p, ec);
-    if (ec) log("olsc: cannot write %s", p.string().c_str());
+    if (ec) log("olsc: cannot write %s", utf8(p).c_str());
 }
 
 void update_state(const std::function<void(State&)>& f) {

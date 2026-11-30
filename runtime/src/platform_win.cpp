@@ -106,19 +106,23 @@ int64_t current_thread_id() { return int64_t(GetCurrentThreadId()); }
 bool profile(const int64_t*, const uint64_t* const*, size_t, int, const std::string&) { return false; }
 
 // The display's vblank through DXGI: the output of the monitor that shows the window, looked up again every 2 s (the
-// window may move to another monitor; on a laptop with two GPUs the output belongs to whichever drives the panel).
+// window may move to another monitor; on a laptop with two GPUs the output belongs to whichever drives the panel) and
+// when SDL says that the window's display changed.
 uint64_t wait_vblank() {
     static IDXGIFactory1* factory = nullptr;
     static IDXGIOutput* output = nullptr;
     static HMONITOR monitor = nullptr;
-    static uint64_t checked = 0;
-    static bool failed = false;
-    if (failed) return 0;
+    static uint64_t checked = 0, generation = 0;
     const uint64_t now = monotonic_ns();
-    if (!output || now - checked > 2000000000ull) {
-        checked = now;
+    if (!output || now - checked > 2000000000ull || generation != display_generation()) {
+        checked = now, generation = display_generation();
+        if (factory && !factory->IsCurrent()) {  // monitors changed: this one still lists the earlier ones
+            factory->Release();
+            factory = nullptr;
+            monitor = nullptr;
+        }
         if (!factory && FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-            failed = true;
+            factory = nullptr;
             return 0;
         }
         HWND hwnd = static_cast<HWND>(sdl_native_window());
@@ -136,16 +140,21 @@ uint64_t wait_vblank() {
                 adapter->Release();
             }
             if (found) {
-                if (output) output->Release();
+                if (output) {
+                    output->Release();
+                    display_changed();  // seen here first: what was measured is another monitor's (hle_vi.cpp)
+                    generation = display_generation();
+                }
                 output = found, monitor = m;
             }
         }
-        if (!output) {
-            failed = true;
-            return 0;
-        }
+        if (!output) return 0;
     }
-    if (FAILED(output->WaitForVBlank())) return 0;
+    if (FAILED(output->WaitForVBlank())) {  // gone: looked up again at the next call
+        output->Release();
+        output = nullptr;
+        return 0;
+    }
     return monotonic_ns();
 }
 

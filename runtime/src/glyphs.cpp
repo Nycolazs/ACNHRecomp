@@ -52,8 +52,9 @@ std::string glyph_override(const std::string& romfs_path) {
             auto s = p.u8string();
             path.assign(s.begin(), s.end());
         } else if (logged != choice) {
+            auto s = p.u8string();  // not string(): Windows converts that to the ANSI code page and throws
             log("glyphs: no %s icons (%s missing: run tools/make_button_glyphs.py); the original ones are shown",
-                choice.c_str(), p.string().c_str());
+                choice.c_str(), std::string(s.begin(), s.end()).c_str());
         }
     }
     if (logged != choice && !path.empty()) log("glyphs: %s button icons <- %s", choice.c_str(), path.c_str());

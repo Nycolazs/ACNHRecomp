@@ -36,6 +36,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -56,6 +57,7 @@
 #include "ui/amiibo_importer.h"
 #include "ui/ui.h"
 #include "bug_report.h"
+#include "pad_keys.h"
 #include "platform.h"
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
@@ -103,6 +105,8 @@ SDL_Window* g_window = nullptr;
 SDL_MetalView g_view = nullptr;
 void* g_layer = nullptr;  // CAMetalLayer*
 std::atomic<bool> g_minimized{false};
+std::atomic<uint64_t> g_shown_count{0};  // window_shown_count
+bool g_occluded = false;
 std::atomic<uint32_t> g_pixel_w{0}, g_pixel_h{0};
 
 std::mutex g_pad_lock;
@@ -302,7 +306,9 @@ void release_window(void*) {}
 // The window is shown from the start here (the launcher's hand-over, NX_WINDOW_RECT, is Windows only).
 void picture_shown() {}
 uint64_t wait_vblank() { return 0; }  // no display vblank to wait on here: hle_vi.cpp keeps its timed tick
+uint64_t display_generation() { return 0; }
 uint64_t window_generation() { return 1; }
+uint64_t window_shown_count() { return g_shown_count; }
 bool window_minimized() { return g_minimized; }
 
 void window_size(uint32_t& w, uint32_t& h) {
@@ -451,6 +457,9 @@ static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPla
     g_gamepad = g_pads[0];
 }
 
+PadKeys g_keys;
+static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
+
 static void sample_input() {
     const InputOptions& opt = input_options();
     PadState players[kMaxPlayers];
@@ -459,14 +468,17 @@ static void sample_input() {
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
     // The keys also go to the game as a USB keyboard (hle_hid.cpp). While its text entry takes them, they type and
-    // only the arrows, Enter and Backspace stay on the pad (cursor, confirm, delete); otherwise a key that types
-    // drives the pad once held kTypeWaitMs, so the first letter typed in the text entry does not also press a button.
-    constexpr uint64_t kTypeWaitMs = 120;
-    static uint64_t down_since[SDL_SCANCODE_COUNT] = {};
+    // only the arrows, Enter and Backspace stay on the pad (cursor, confirm, delete); otherwise they drive the pad, a
+    // button with a key that types only once it cannot be a first letter typed there (pad_keys.h).
     uint8_t usb[32] = {};
     uint64_t mods = 0;
     const bool focused = g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     const bool typing = nx::plat::keyboard_typing();
+    g_keys.update(focused ? SDL_GetKeyboardState(nullptr) : nullptr, SDL_GetTicks(),
+                  {nx::g_frame, nx::plat::keyboard_state_known(), typing});
+    // The buttons of keys the settings screen acts on by itself are kept apart: it must not get both (ui_pad).
+    uint64_t ui_keys = 0;
+    auto press = [&](int key, uint64_t bit) { (nx::ui::ui_key_buttons(key) & bit ? ui_keys : p.buttons) |= bit; };
     // The settings screen's text fields: SDL only sends typed characters while text input is on.
     static bool text_on = false;
     if (g_window && nx::ui::ui_text_field() != text_on) {
@@ -475,43 +487,33 @@ static void sample_input() {
         else SDL_StopTextInput(g_window);
     }
     if (focused && typing) {
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        if (k[SDL_SCANCODE_UP]) p.buttons |= kUp;
-        if (k[SDL_SCANCODE_DOWN]) p.buttons |= kDown;
-        if (k[SDL_SCANCODE_LEFT]) p.buttons |= kLeft;
-        if (k[SDL_SCANCODE_RIGHT]) p.buttons |= kRight;
-        if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER]) p.buttons |= kPlus;
-        if (k[SDL_SCANCODE_BACKSPACE]) p.buttons |= kB;
-    } else if (focused && !nx::ui::ui_text_field()) {
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        const uint64_t now = SDL_GetTicks();
-        auto held = [&](int sc) {
-            return sc > 0 && k[sc] && (!nx::plat::key_types(sc) || nx::plat::keyboard_state_known() ||
-                                       now - down_since[sc] >= kTypeWaitMs);
+        static const std::pair<int, uint64_t> keys[] = {
+            {SDL_SCANCODE_UP, kUp},       {SDL_SCANCODE_DOWN, kDown},         {SDL_SCANCODE_LEFT, kLeft},
+            {SDL_SCANCODE_RIGHT, kRight}, {SDL_SCANCODE_RETURN, kPlus},       {SDL_SCANCODE_KP_ENTER, kPlus},
+            {SDL_SCANCODE_BACKSPACE, kB},
         };
-        auto key = [&](int i) { return held(opt.keys[i]) || held(opt.keys2[i]); };
-        if (key(2)) p.lx = -kStickMax;
-        if (key(3)) p.lx = kStickMax;
-        if (key(0)) p.ly = kStickMax;
-        if (key(1)) p.ly = -kStickMax;
-        if (key(6)) p.rx = -kStickMax;
-        if (key(7)) p.rx = kStickMax;
-        if (key(4)) p.ry = kStickMax;
-        if (key(5)) p.ry = -kStickMax;
+        for (auto [key, bits] : keys)
+            if (g_keys.button(key)) press(key, bits);
+    } else if (focused && !nx::ui::ui_text_field()) {
+        auto stick = [&](int i) { return g_keys.held(opt.keys[i]) || g_keys.held(opt.keys2[i]); };
+        if (stick(2)) p.lx = -kStickMax;
+        if (stick(3)) p.lx = kStickMax;
+        if (stick(0)) p.ly = kStickMax;
+        if (stick(1)) p.ly = -kStickMax;
+        if (stick(6)) p.rx = -kStickMax;
+        if (stick(7)) p.rx = kStickMax;
+        if (stick(4)) p.ry = kStickMax;
+        if (stick(5)) p.ry = -kStickMax;
         static const uint64_t bits[14] = {kA, kB, kX, kY, kL, kR, kZL, kZR, kPlus, kMinus, kUp, kDown, kLeft, kRight};
         for (int i = 0; i < 14; i++)
-            if (key(8 + i)) p.buttons |= bits[i];
-        if (k[SDL_SCANCODE_BACKSPACE] && opt.keys[17] == SDL_SCANCODE_ESCAPE) p.buttons |= kMinus;
+            for (int key : {int(opt.keys[8 + i]), int(opt.keys2[8 + i])})
+                if (g_keys.button(key)) press(key, bits[i]);
+        if (g_keys.button(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE)
+            press(SDL_SCANCODE_BACKSPACE, kMinus);
     }
     if (focused) {
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        const uint64_t now = SDL_GetTicks();
         for (int u = 4; u < 232; u++) {
-            if (!k[u]) {
-                down_since[u] = 0;
-                continue;
-            }
-            if (!down_since[u]) down_since[u] = now;
+            if (!g_keys.held(u)) continue;
             bool pad = typing && (u == SDL_SCANCODE_UP || u == SDL_SCANCODE_DOWN || u == SDL_SCANCODE_LEFT ||
                                   u == SDL_SCANCODE_RIGHT || u == SDL_SCANCODE_RETURN || u == SDL_SCANCODE_KP_ENTER ||
                                   u == SDL_SCANCODE_BACKSPACE);
@@ -526,7 +528,9 @@ static void sample_input() {
     if (focused && nx::ui::ui_visible()) nx::ui::amiibo_importer_poll();
     nx::nfp_host::poll();
     // The settings screen takes the input while it is open (and watches for its Minus + Plus combo).
-    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly);
+    ui_keys &= ~p.buttons;
+    p.buttons |= ui_keys;
+    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
     p.buttons = nx::ui::ui_filter_game_buttons(p.buttons, ui);
     if (ui) {
         for (PadState& q : players) q = PadState{};
@@ -552,13 +556,24 @@ static void sample_input() {
 
 std::atomic<float> g_volume{-1.0f};  // master volume 0..1 (-1: not read from config.ini yet; audio_cb applies it)
 
-// The refresh rate of the window's display, read on the main thread when the window is made and when it moves to
-// another display (nvn_vk.cpp presents each game frame for that many vsyncs).
+// The refresh rate of the window's display, read on the main thread when the window is made, when it moves (not only
+// on SDL's display change event) and when its display's mode changes (nvn_vk.cpp presents each game frame for that
+// many vsyncs).
 std::atomic<int> g_refresh_hz{60};
+bool g_refresh_logged = false;
 void update_refresh_hz() {
     if (!g_window) return;
-    if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window)); m && m->refresh_rate > 20)
-        g_refresh_hz = int(m->refresh_rate + 0.5f);
+    const SDL_DisplayID d = SDL_GetDisplayForWindow(g_window);
+    if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d); m && m->refresh_rate > 20) {
+        const int hz = int(m->refresh_rate + 0.5f);
+        static SDL_DisplayID last = 0;
+        if (std::exchange(last, d) != d) g_shown_count++;
+        if (g_refresh_hz.exchange(hz) != hz || !g_refresh_logged) {
+            const char* name = SDL_GetDisplayName(d);
+            nx::log("platform: the window is on display %u (%s) at %d Hz", unsigned(d), name ? name : "?", hz);
+            g_refresh_logged = true;
+        }
+    }
 }
 int display_refresh_hz() { return g_refresh_hz.load(); }
 
@@ -985,11 +1000,22 @@ int main(int argc, char** argv) {
             case SDL_EVENT_WINDOW_RESTORED:
             case SDL_EVENT_WINDOW_SHOWN:
                 g_minimized = false;
+                g_shown_count++;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                g_shown_count++;
+                break;
+            case SDL_EVENT_WINDOW_OCCLUDED:
+                g_occluded = true;
+                break;
+            case SDL_EVENT_WINDOW_EXPOSED:  // also each time it has to be drawn again
+                if (std::exchange(g_occluded, false)) g_shown_count++;
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 g_pixel_w = uint32_t(e.window.data1), g_pixel_h = uint32_t(e.window.data2);
                 break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_WINDOW_MOVED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
             case SDL_EVENT_WINDOW_RESIZED:

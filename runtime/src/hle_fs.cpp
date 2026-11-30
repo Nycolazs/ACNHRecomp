@@ -208,7 +208,7 @@ const std::vector<fs::path>& mod_roots() {
                 v.push_back(root);
                 log("fs: mod %s layered over the RomFS", name.c_str());
             } else {
-                log("fs: mod %s not installed (%s missing)", name.c_str(), root.string().c_str());
+                log("fs: mod %s not installed (%s missing)", name.c_str(), utf8(root).c_str());
             }
         }
         return v;
@@ -271,7 +271,7 @@ const Pak* in_pak(const fs::path& p, std::string& rel) {
 void mount(const std::string& name, const fs::path& p) {
     fs::create_directories(p);
     g_mounts[name] = p;
-    log("fs: mounted %s: -> %s", name.c_str(), p.string().c_str());
+    log("fs: mounted %s: -> %s", name.c_str(), utf8(p).c_str());
 }
 
 // ---- mounts ---------------------------------------------------------------------------------------------------
@@ -301,7 +301,7 @@ void EnsureSaveData(CPU& c) {
     std::error_code ec;
     fs::path p = save_dir_of(c.x[0]);
     fs::create_directories(p, ec);
-    log("fs: EnsureSaveData -> %s", p.string().c_str());
+    log("fs: EnsureSaveData -> %s", utf8(p).c_str());
     c.x[0] = kOk;
 }
 
@@ -814,7 +814,7 @@ void MountAddOnContent(CPU& c) {  // Result (const char* name, int index, void* 
         return;
     }
     g_mounts[cstr(c.x[0])] = p;
-    log("fs: mounted %s: -> %s (add-on %d)", cstr(c.x[0]).c_str(), p.string().c_str(), int(c.x[1]));
+    log("fs: mounted %s: -> %s (add-on %d)", cstr(c.x[0]).c_str(), utf8(p).c_str(), int(c.x[1]));
     c.x[0] = kOk;
 }
 

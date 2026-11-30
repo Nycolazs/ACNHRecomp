@@ -85,11 +85,15 @@ void* create_window();       // native window handle for the Vulkan surface (HWN
 // Blocks until the next vertical blank of the display that shows the window (Windows: DXGI), and returns its time
 // (monotonic_ns); 0 when there is none to wait on, at once.
 uint64_t wait_vblank();
+// Changes when the window is on another display, or its display's mode or refresh rate is another (where wait_vblank
+// has vblanks to wait on; else always the same).
+uint64_t display_generation();
 void release_window(void* w);  // done with a handle from create_window
 // The game's first frame with something on it was presented. A window held back until then (made hidden when the
 // launcher passes NX_WINDOW_RECT, so the boot's black frames never replace the launcher's screen) is shown.
 void picture_shown();
 uint64_t window_generation();  // changes when the OS replaced the window (Android: app back from the background)
+uint64_t window_shown_count();  // one more when the window is shown again, gets the focus or is on another display
 bool window_minimized();     // no surface to draw to (minimized / app in background)
 void window_size(uint32_t& w, uint32_t& h);  // client size in pixels
 void screen_size(uint32_t& w, uint32_t& h);  // the display's own size, landscape (Android; the window on PC)

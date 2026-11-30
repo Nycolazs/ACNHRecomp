@@ -18,8 +18,10 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -33,6 +35,8 @@
 
 #include "brand.h"
 #include "config.h"
+#include "pad_choice.h"
+#include "pad_keys.h"
 #include "platform.h"
 #include "platform_sdl.h"
 #include "sdl_audio_frame.h"
@@ -81,6 +85,8 @@ SDL_Window* g_window = nullptr;
 std::atomic<bool> g_held_back{false};  // made hidden, for picture_shown to show
 int g_held_x = 0, g_held_y = 0;        // where: a window made hidden was shown elsewhere than it was asked to be
 std::atomic<bool> g_minimized{false};
+std::atomic<uint64_t> g_shown_count{0};  // window_shown_count
+bool g_occluded = false;
 std::atomic<uint32_t> g_pixel_w{0}, g_pixel_h{0};
 
 std::mutex g_pad_lock;
@@ -174,6 +180,7 @@ void picture_shown() {
     });
 }
 uint64_t window_generation() { return 1; }
+uint64_t window_shown_count() { return g_shown_count; }
 bool window_minimized() { return g_minimized; }
 
 void window_size(uint32_t& w, uint32_t& h) {
@@ -219,67 +226,137 @@ const InputOptions& input_options() {
     return o;
 }
 
-SDL_Gamepad* g_gamepad = nullptr;
+SDL_Gamepad* g_gamepad = nullptr;  // the one that drives player 1 (sample_gamepads)
+
+static void read_gamepad(SDL_Gamepad* pad, const InputOptions& opt, PadState& p) {
+    // SDL names buttons by position (south/east/...). Console layout: the game's A is the east button, as on a
+    // Switch controller. Xbox layout: A is the bottom one (confirm where Xbox and PlayStation players expect it).
+    struct Map {
+        SDL_GamepadButton b;
+        uint64_t bit;
+    };
+    static const Map map[] = {
+        {SDL_GAMEPAD_BUTTON_NORTH, kX},          {SDL_GAMEPAD_BUTTON_WEST, kY},
+        {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, kL},  {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, kR},
+        {SDL_GAMEPAD_BUTTON_START, kPlus},       {SDL_GAMEPAD_BUTTON_BACK, kMinus},
+        {SDL_GAMEPAD_BUTTON_LEFT_STICK, kStickL}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, kStickR},
+        {SDL_GAMEPAD_BUTTON_DPAD_LEFT, kLeft},   {SDL_GAMEPAD_BUTTON_DPAD_UP, kUp},
+        {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, kRight}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, kDown},
+    };
+    for (const Map& m : map)
+        if (SDL_GetGamepadButton(pad, m.b)) p.buttons |= m.bit;
+    bool east = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST), south = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH);
+    if (opt.xbox_layout ? south : east) p.buttons |= kA;
+    if (opt.xbox_layout ? east : south) p.buttons |= kB;
+    if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000) p.buttons |= kZL;
+    if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000) p.buttons |= kZR;
+    auto axis = [&](SDL_GamepadAxis a, bool invert) {
+        int v = SDL_GetGamepadAxis(pad, a);
+        if (v > -opt.deadzone && v < opt.deadzone) return 0;
+        v = std::clamp(v, -kStickMax, kStickMax);
+        return invert ? -v : v;
+    };
+    p.lx = axis(SDL_GAMEPAD_AXIS_LEFTX, false);
+    p.ly = axis(SDL_GAMEPAD_AXIS_LEFTY, true);  // SDL: down is positive; Horizon: up is positive
+    p.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX, false);
+    p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
+}
+
+// Every controller is open, and one of them drives player 1 (pad_choice.h): the first of SDL's list, unless it does not
+// react and another one's button is pressed.
+static void sample_gamepads(const InputOptions& opt, PadState& p) {
+    static std::vector<SDL_Gamepad*> open;  // in SDL's order
+    struct Refused {
+        uint64_t next = 0, wait = 250'000'000;  // when it is tried again, and the time after that
+    };
+    static std::map<SDL_JoystickID, Refused> refused;
+    static std::set<SDL_JoystickID> unknown;  // logged
+    static PadChoice choice;
+    auto name = [](const char* n) { return n ? n : "?"; };
+    std::erase_if(open, [&](SDL_Gamepad* pad) {
+        if (SDL_GamepadConnected(pad)) return false;
+        nx::log("input: controller %s disconnected", name(SDL_GetGamepadName(pad)));
+        if (pad == g_gamepad) g_gamepad = nullptr;
+        SDL_CloseGamepad(pad);
+        return true;
+    });
+    static uint64_t next_scan = 0;  // new controllers: looked for 4 times a second, not on every loop
+    if (const uint64_t now = monotonic_ns(); now >= next_scan) {
+        next_scan = now + 250'000'000;
+        int n = 0;
+        SDL_JoystickID* ids = SDL_GetJoysticks(&n);
+        std::vector<SDL_Gamepad*> found;
+        for (int i = 0; ids && i < n; i++) {
+            const SDL_JoystickID id = ids[i];
+            const auto known = std::find_if(open.begin(), open.end(), [&](SDL_Gamepad* g) { return SDL_GetGamepadID(g) == id; });
+            if (known != open.end()) {
+                found.push_back(*known);
+                continue;
+            }
+            const unsigned vendor = SDL_GetJoystickVendorForID(id), product = SDL_GetJoystickProductForID(id);
+            if (!SDL_IsGamepad(id)) {
+                if (unknown.insert(id).second)
+                    nx::log("input: %s (%04x:%04x) is no controller SDL has a layout for", name(SDL_GetJoystickNameForID(id)),
+                            vendor, product);
+                continue;
+            }
+            Refused& r = refused[id];
+            if (now < r.next) continue;
+            if (SDL_Gamepad* pad = SDL_OpenGamepad(id)) {
+                refused.erase(id);
+                nx::log("input: controller %s (%04x:%04x)", name(SDL_GetGamepadName(pad)), vendor, product);
+                found.push_back(pad);
+                continue;
+            }
+            if (!r.next)
+                nx::log("input: %s (%04x:%04x) cannot be opened: %s", name(SDL_GetJoystickNameForID(id)), vendor, product,
+                        SDL_GetError());
+            r.wait = std::min<uint64_t>(r.wait * 2, 30'000'000'000);  // 0.5 s, 1 s, ... 30 s
+            r.next = now + r.wait;
+        }
+        std::erase_if(refused, [&](const auto& r) { return !ids || std::find(ids, ids + n, r.first) == ids + n; });
+        for (SDL_Gamepad* pad : open)  // not in the list any more, not yet closed above
+            if (std::find(found.begin(), found.end(), pad) == found.end()) found.push_back(pad);
+        open = std::move(found);
+        SDL_free(ids);
+    }
+    std::vector<PadChoice::Pad> pads;
+    std::vector<PadState> states(open.size());
+    for (size_t i = 0; i < open.size(); i++) {
+        read_gamepad(open[i], opt, states[i]);
+        pads.push_back({SDL_GetGamepadID(open[i]), states[i].buttons & ~uint64_t(kZL | kZR),
+                        SDL_GetGamepadAxis(open[i], SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
+                        SDL_GetGamepadAxis(open[i], SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)});
+    }
+    const uint32_t used = choice.choose(pads, SDL_GetTicks());
+    SDL_Gamepad* pad = nullptr;
+    for (size_t i = 0; i < open.size(); i++)
+        if (pads[i].id == used) pad = open[i], p = states[i];
+    if (pad && pad != g_gamepad && open.size() > 1) nx::log("input: player 1: %s", name(SDL_GetGamepadName(pad)));
+    g_gamepad = pad;  // rumble and the button icons go by it too
+}
+
+PadKeys g_keys;
+static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
 
 static void sample_input() {
     PadState p;
     const InputOptions& opt = input_options();
-    SDL_Gamepad*& pad = g_gamepad;
-    if (!pad) {
-        int n = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&n);
-        if (ids && n > 0) pad = SDL_OpenGamepad(ids[0]);
-        SDL_free(ids);
-        if (pad) nx::log("input: controller %s", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?");
-    }
-    if (pad && !SDL_GamepadConnected(pad)) {
-        SDL_CloseGamepad(pad);
-        pad = nullptr;
-    }
-    if (pad) {
-        // SDL names buttons by position (south/east/...). Console layout: the game's A is the east button, as on a
-        // Switch controller. Xbox layout: A is the bottom one (confirm where Xbox and PlayStation players expect it).
-        struct Map {
-            SDL_GamepadButton b;
-            uint64_t bit;
-        };
-        static const Map map[] = {
-            {SDL_GAMEPAD_BUTTON_NORTH, kX},          {SDL_GAMEPAD_BUTTON_WEST, kY},
-            {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, kL},  {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, kR},
-            {SDL_GAMEPAD_BUTTON_START, kPlus},       {SDL_GAMEPAD_BUTTON_BACK, kMinus},
-            {SDL_GAMEPAD_BUTTON_LEFT_STICK, kStickL}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, kStickR},
-            {SDL_GAMEPAD_BUTTON_DPAD_LEFT, kLeft},   {SDL_GAMEPAD_BUTTON_DPAD_UP, kUp},
-            {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, kRight}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, kDown},
-        };
-        for (const Map& m : map)
-            if (SDL_GetGamepadButton(pad, m.b)) p.buttons |= m.bit;
-        bool east = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST), south = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH);
-        if (opt.xbox_layout ? south : east) p.buttons |= kA;
-        if (opt.xbox_layout ? east : south) p.buttons |= kB;
-        if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000) p.buttons |= kZL;
-        if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000) p.buttons |= kZR;
-        auto axis = [&](SDL_GamepadAxis a, bool invert) {
-            int v = SDL_GetGamepadAxis(pad, a);
-            if (v > -opt.deadzone && v < opt.deadzone) return 0;
-            v = std::clamp(v, -kStickMax, kStickMax);
-            return invert ? -v : v;
-        };
-        p.lx = axis(SDL_GAMEPAD_AXIS_LEFTX, false);
-        p.ly = axis(SDL_GAMEPAD_AXIS_LEFTY, true);  // SDL: down is positive; Horizon: up is positive
-        p.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX, false);
-        p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
-    }
+    sample_gamepads(opt, p);
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
     // The keys also go to the game as a USB keyboard (hle_hid.cpp). While its text entry takes them, they type and
-    // only the arrows, Enter and Backspace stay on the pad (cursor, confirm, delete); otherwise a key that types
-    // drives the pad once held kTypeWaitMs, so the first letter typed in the text entry does not also press a button.
-    constexpr uint64_t kTypeWaitMs = 120;
-    static uint64_t down_since[SDL_SCANCODE_COUNT] = {};
+    // only the arrows, Enter and Backspace stay on the pad (cursor, confirm, delete); otherwise they drive the pad, a
+    // button with a key that types only once it cannot be a first letter typed there (pad_keys.h).
     uint8_t usb[32] = {};
     uint64_t mods = 0;
     const bool focused = g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     const bool typing = nx::plat::keyboard_typing();
+    g_keys.update(focused ? SDL_GetKeyboardState(nullptr) : nullptr, SDL_GetTicks(),
+                  {nx::g_frame, nx::plat::keyboard_state_known(), typing});
+    // The buttons of keys the settings screen acts on by itself are kept apart: it must not get both (ui_pad).
+    uint64_t ui_keys = 0;
+    auto press = [&](int key, uint64_t bit) { (nx::ui::ui_key_buttons(key) & bit ? ui_keys : p.buttons) |= bit; };
     // The settings screen's text fields: SDL only sends typed characters while text input is on.
     static bool text_on = false;
     if (g_window && nx::ui::ui_text_field() != text_on) {
@@ -288,43 +365,33 @@ static void sample_input() {
         else SDL_StopTextInput(g_window);
     }
     if (focused && typing) {
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        if (k[SDL_SCANCODE_UP]) p.buttons |= kUp;
-        if (k[SDL_SCANCODE_DOWN]) p.buttons |= kDown;
-        if (k[SDL_SCANCODE_LEFT]) p.buttons |= kLeft;
-        if (k[SDL_SCANCODE_RIGHT]) p.buttons |= kRight;
-        if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER]) p.buttons |= kPlus;
-        if (k[SDL_SCANCODE_BACKSPACE]) p.buttons |= kB;
-    } else if (focused && !nx::ui::ui_text_field()) {
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        const uint64_t now = SDL_GetTicks();
-        auto held = [&](int sc) {
-            return sc > 0 && k[sc] && (!nx::plat::key_types(sc) || nx::plat::keyboard_state_known() ||
-                                       now - down_since[sc] >= kTypeWaitMs);
+        static const std::pair<int, uint64_t> keys[] = {
+            {SDL_SCANCODE_UP, kUp},       {SDL_SCANCODE_DOWN, kDown},         {SDL_SCANCODE_LEFT, kLeft},
+            {SDL_SCANCODE_RIGHT, kRight}, {SDL_SCANCODE_RETURN, kPlus},       {SDL_SCANCODE_KP_ENTER, kPlus},
+            {SDL_SCANCODE_BACKSPACE, kB},
         };
-        auto key = [&](int i) { return held(opt.keys[i]) || held(opt.keys2[i]); };
-        if (key(2)) p.lx = -kStickMax;
-        if (key(3)) p.lx = kStickMax;
-        if (key(0)) p.ly = kStickMax;
-        if (key(1)) p.ly = -kStickMax;
-        if (key(6)) p.rx = -kStickMax;
-        if (key(7)) p.rx = kStickMax;
-        if (key(4)) p.ry = kStickMax;
-        if (key(5)) p.ry = -kStickMax;
+        for (auto [key, bits] : keys)
+            if (g_keys.button(key)) press(key, bits);
+    } else if (focused && !nx::ui::ui_text_field()) {
+        auto stick = [&](int i) { return g_keys.held(opt.keys[i]) || g_keys.held(opt.keys2[i]); };
+        if (stick(2)) p.lx = -kStickMax;
+        if (stick(3)) p.lx = kStickMax;
+        if (stick(0)) p.ly = kStickMax;
+        if (stick(1)) p.ly = -kStickMax;
+        if (stick(6)) p.rx = -kStickMax;
+        if (stick(7)) p.rx = kStickMax;
+        if (stick(4)) p.ry = kStickMax;
+        if (stick(5)) p.ry = -kStickMax;
         static const uint64_t bits[14] = {kA, kB, kX, kY, kL, kR, kZL, kZR, kPlus, kMinus, kUp, kDown, kLeft, kRight};
         for (int i = 0; i < 14; i++)
-            if (key(8 + i)) p.buttons |= bits[i];
-        if (k[SDL_SCANCODE_BACKSPACE] && opt.keys[17] == SDL_SCANCODE_ESCAPE) p.buttons |= kMinus;
+            for (int key : {int(opt.keys[8 + i]), int(opt.keys2[8 + i])})
+                if (g_keys.button(key)) press(key, bits[i]);
+        if (g_keys.button(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE)
+            press(SDL_SCANCODE_BACKSPACE, kMinus);
     }
     if (focused) {
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        const uint64_t now = SDL_GetTicks();
         for (int u = 4; u < 232; u++) {
-            if (!k[u]) {
-                down_since[u] = 0;
-                continue;
-            }
-            if (!down_since[u]) down_since[u] = now;
+            if (!g_keys.held(u)) continue;
             bool pad = typing && (u == SDL_SCANCODE_UP || u == SDL_SCANCODE_DOWN || u == SDL_SCANCODE_LEFT ||
                                   u == SDL_SCANCODE_RIGHT || u == SDL_SCANCODE_RETURN || u == SDL_SCANCODE_KP_ENTER ||
                                   u == SDL_SCANCODE_BACKSPACE);
@@ -339,7 +406,9 @@ static void sample_input() {
     if (focused && nx::ui::ui_visible()) nx::ui::amiibo_importer_poll();
     nx::nfp_host::poll();
     // The settings screen takes the input while it is open (and watches for its Minus + Plus combo).
-    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly);
+    ui_keys &= ~p.buttons;
+    p.buttons |= ui_keys;
+    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
     p.buttons = nx::ui::ui_filter_game_buttons(p.buttons, ui);
     if (ui) p = PadState{}, std::memset(usb, 0, sizeof usb), mods = 0;
     nx::plat::set_keyboard(mods, usb);
@@ -358,13 +427,34 @@ static void sample_input() {
 
 // ---- settings screen hooks (platform.h) --------------------------------------------------------------------------
 
-// The refresh rate of the window's display, read on the main thread when the window is made and when it moves to
-// another display (nvn_vk.cpp presents each game frame for that many vsyncs).
+// The refresh rate of the window's display, read on the main thread when the window is made, when it moves (not only
+// on SDL's display change event) and when its display's mode changes (nvn_vk.cpp presents each game frame for that
+// many vsyncs).
 std::atomic<int> g_refresh_hz{60};
+std::atomic<uint64_t> g_display_generation{0};
+void display_changed() { g_display_generation++; }
+uint64_t display_generation() { return g_display_generation; }
+
 void update_refresh_hz() {
     if (!g_window) return;
-    if (const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window)); m && m->refresh_rate > 20)
-        g_refresh_hz = int(m->refresh_rate + 0.5f);
+    struct Mode {
+        SDL_DisplayID display = 0;
+        int w = 0, h = 0;
+        float hz = 0;
+        bool operator==(const Mode&) const = default;
+    };
+    static Mode last;
+    const SDL_DisplayID d = SDL_GetDisplayForWindow(g_window);
+    const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(d);
+    if (!m || m->refresh_rate <= 20) return;
+    const Mode mode{d, m->w, m->h, m->refresh_rate};
+    if (mode == last) return;
+    g_refresh_hz = int(m->refresh_rate + 0.5f);
+    const char* name = SDL_GetDisplayName(d);
+    nx::log("platform: the window is on display %u (%s), %dx%d at %.2f Hz", unsigned(d), name ? name : "?", m->w, m->h,
+            m->refresh_rate);
+    if (last.display) display_changed(), g_shown_count++;
+    last = mode;
 }
 int display_refresh_hz() { return g_refresh_hz.load(); }
 
@@ -655,11 +745,22 @@ void sdl_main_loop() {
             case SDL_EVENT_WINDOW_RESTORED:
             case SDL_EVENT_WINDOW_SHOWN:
                 g_minimized = false;
+                g_shown_count++;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                g_shown_count++;
+                break;
+            case SDL_EVENT_WINDOW_OCCLUDED:
+                g_occluded = true;
+                break;
+            case SDL_EVENT_WINDOW_EXPOSED:  // also each time it has to be drawn again
+                if (std::exchange(g_occluded, false)) g_shown_count++;
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 g_pixel_w = uint32_t(e.window.data1), g_pixel_h = uint32_t(e.window.data2);
                 break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_WINDOW_MOVED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
             case SDL_EVENT_WINDOW_RESIZED:
