@@ -353,7 +353,7 @@ bool nav_card(const char* id, ImVec2 size, bool primary = false, bool home_actio
 
 void toast(const std::string& t) {
     g_toast = t;
-    g_toast_until = ImGui::GetTime() + 4.0;
+    g_toast_until = ImGui::GetTime() + std::clamp(double(t.size()) * 0.1, 4.0, 20.0);  // time to read a long one
 }
 
 // ---- persistence ----------------------------------------------------------------------------------------------
@@ -4208,6 +4208,14 @@ bool pages_draw(float scale, ImFont* title, ImFont* icons) {
     g_nav_section = 0;
     ribbon();
     float footer = ImGui::GetFrameHeight() + S(24);  // + the buttons' lip (button())
+    // A short notice goes in the footer, beside its buttons; a longer one above it, wrapped, in lines of its own that
+    // the page leaves free. As it is now: one set while the page is drawn shows from the next frame.
+    const std::string notice = ImGui::GetTime() < g_toast_until ? g_toast : "";
+    const float notice_w = ImGui::GetContentRegionAvail().x;
+    const bool notice_lines = ImGui::CalcTextSize(notice.c_str()).x > notice_w * 0.5f;
+    const float notice_h = !notice_lines ? 0.0f
+        : ImGui::CalcTextSize(notice.c_str(), nullptr, false, notice_w).y + ImGui::GetStyle().ItemSpacing.y;
+    footer += notice_h;
     const bool paper_page = g_page == Page::Settings || g_page == Page::Credits;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, paper_page ? col4(kPaper) : ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, S(22));
@@ -4238,7 +4246,9 @@ bool pages_draw(float scale, ImFont* title, ImFont* icons) {
         update_notice();
         ImGui::SetCursorPos(at);
     }
-    const float avail_h = ImGui::GetContentRegionAvail().y, top = ImGui::GetCursorPosY();
+    // As high as without a notice: the rows do not move away under the pointer when one shows (a page it leaves too
+    // little room for scrolls meanwhile).
+    const float avail_h = ImGui::GetContentRegionAvail().y + notice_h, top = ImGui::GetCursorPosY();
     if (center && content_h[pi] > 0 && content_h[pi] < avail_h)
         ImGui::SetCursorPosY(std::floor(top + (avail_h - content_h[pi]) * 0.4f));
     const float start = ImGui::GetCursorPosY();
@@ -4263,9 +4273,13 @@ bool pages_draw(float scale, ImFont* title, ImFont* icons) {
     ImGui::EndChild();
     g_nav_section = 2;
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (ImGui::GetTime() < g_toast_until) {  // a short confirmation, in place of the footer's own text
+    if (notice_lines) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col4(rgb(70, 140, 100)));
+        ImGui::TextWrapped("%s", notice.c_str());
+        ImGui::PopStyleColor();
+    } else if (!notice.empty()) {  // in place of the footer's own text
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(col4(rgb(70, 140, 100)), "%s", g_toast.c_str());
+        ImGui::TextColored(col4(rgb(70, 140, 100)), "%s", notice.c_str());
         ImGui::SameLine();
     }
     switch (g_page) {
