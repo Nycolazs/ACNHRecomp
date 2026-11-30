@@ -2,10 +2,10 @@
 // every library; Windows: a C initializer, before the C++ ones). The player is built for x86-64-v3, or for x86-64-v2 as
 // acnh_compat (CMake's NX_X86_LEVEL): on a CPU without that level it would stop at its first such instruction
 // (SIGILL, 0xc000001d) with no word why. Instead, <this executable>_compat beside it is started in its place when
-// there is one (the packages carry it), else it says what this CPU lacks. Built without the level's flags (CMake's
-// nx_add_cpu_guard), so this file runs on any x86-64. It uses no inline function or template with external linkage
-// (std::wstring, the UCRT's printf): the linker could take its copy from a file built for the level. The launcher
-// starts the right player itself (launcher/files.cpp).
+// there is one (the packages carry it) and the CPU has x86-64-v2, else it says what this CPU lacks. Built without the
+// level's flags (CMake's nx_add_cpu_guard), so this file runs on any x86-64. It uses no inline function or template
+// with external linkage (std::wstring, the UCRT's printf): the linker could take its copy from a file built for the
+// level. The launcher starts the right player itself (launcher/files.cpp).
 #if (defined(__x86_64__) || defined(_M_X64)) && defined(NX_X86_LEVEL_BUILT)
 
 #include "x86_level.h"
@@ -27,20 +27,21 @@ namespace {
 
 constexpr bool kHasCompat = NX_X86_LEVEL_BUILT > nx::x86::kV2;  // another player may run where this one cannot
 
-// What this CPU (capped by `cap`, NX_CPU_LEVEL) lacks for the level the player was built at, nullptr when nothing
-const char* lacking(const char* cap) {
-    if (nx::x86::detect(cap) >= NX_X86_LEVEL_BUILT) return nullptr;
-    const char* m = nx::x86::missing(NX_X86_LEVEL_BUILT);
-    return m ? m : nx::x86::name(NX_X86_LEVEL_BUILT);  // capped
+// What this CPU lacks for `level`; the level's name when NX_CPU_LEVEL caps it
+const char* lacking(int level) {
+    const char* m = nx::x86::missing(level);
+    return m ? m : nx::x86::name(level);
 }
 
 constexpr size_t kMessageSize = 512;  // more than the texts below and the longest name
-void message(const char* what, char (&out)[kMessageSize]) {
+void message(bool compat_runs, char (&out)[kMessageSize]) {  // this player does not run here; acnh_compat would
     const char* parts[] = {
-        "This processor lacks ", what, ", which this build of the game needs (", nx::x86::name(NX_X86_LEVEL_BUILT), ").",
-        kHasCompat ? " Start the game from the ACNHRecomp launcher: it picks the player made for this computer "
-                     "(acnh_compat)."
-                   : " The game runs on 64-bit processors with SSE4.2 (Intel Core 1st generation, AMD FX or newer).",
+        "This processor lacks ", lacking(compat_runs ? NX_X86_LEVEL_BUILT : nx::x86::kV2),
+        compat_runs ? ", which this build of the game needs (" : ", which Project Dodo needs",
+        compat_runs ? nx::x86::name(NX_X86_LEVEL_BUILT) : "",
+        compat_runs ? "). Start the game from the Project Dodo launcher: it picks the player made for this computer "
+                      "(acnh_compat)."
+                    : ": it runs on 64-bit processors with SSE4.2 (Intel Core 1st generation, AMD FX or newer).",
         "\n"};
     size_t n = 0;
     for (const char* p : parts)
@@ -52,12 +53,13 @@ void message(const char* what, char (&out)[kMessageSize]) {
 int __cdecl guard() {
     char cap[4];
     const DWORD len = GetEnvironmentVariableA("NX_CPU_LEVEL", cap, sizeof cap);
-    const char* what = lacking(len && len < sizeof cap ? cap : nullptr);
-    if (!what) return 0;
+    const int level = nx::x86::detect(len && len < sizeof cap ? cap : nullptr);
+    if (level >= NX_X86_LEVEL_BUILT) return 0;
+    const bool compat_runs = kHasCompat && level >= nx::x86::kV2;
     constexpr DWORD kMax = 32768;  // the longest path, and the longest command line
     static wchar_t exe[kMax], cmd[kMax];
     const DWORD n = GetModuleFileNameW(nullptr, exe, kMax - 8);
-    if (kHasCompat && n > 4 && n < kMax - 8 && lstrcmpiW(exe + n - 4, L".exe") == 0) {
+    if (compat_runs && n > 4 && n < kMax - 8 && lstrcmpiW(exe + n - 4, L".exe") == 0) {
         lstrcpyW(exe + n - 4, L"_compat.exe");
         lstrcpynW(cmd, GetCommandLineW(), kMax);  // CreateProcessW wants it writable
         STARTUPINFOW si{};
@@ -73,10 +75,10 @@ int __cdecl guard() {
         }
     }
     char m[kMessageSize];
-    message(what, m);
+    message(compat_runs, m);
     DWORD written;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), m, DWORD(lstrlenA(m)), &written, nullptr);
-    MessageBoxA(nullptr, m, "ACNHRecomp", MB_OK | MB_ICONERROR);
+    MessageBoxA(nullptr, m, "Project Dodo", MB_OK | MB_ICONERROR);
     ExitProcess(1);
 }
 }  // namespace
@@ -90,9 +92,10 @@ void guard(int, char** argv, char** envp) {
     const char* cap = nullptr;  // from envp: getenv has no environment yet
     for (char** e = envp; *e; e++)
         if (strncmp(*e, "NX_CPU_LEVEL=", 13) == 0) cap = *e + 13;
-    const char* what = lacking(cap);
-    if (!what) return;
-    if (kHasCompat) {
+    const int level = nx::x86::detect(cap);
+    if (level >= NX_X86_LEVEL_BUILT) return;
+    const bool compat_runs = kHasCompat && level >= nx::x86::kV2;
+    if (compat_runs) {
         char self[4096];
         const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 16);
         if (n > 0) {
@@ -101,7 +104,7 @@ void guard(int, char** argv, char** envp) {
         }
     }
     char m[kMessageSize];
-    message(what, m);
+    message(compat_runs, m);
     if (write(STDERR_FILENO, m, strlen(m)) < 0) _exit(1);
     _exit(1);
 }
