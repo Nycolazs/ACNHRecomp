@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import capstone
 
-from . import ehframe, nso
+from . import ehframe, jumptables, nso
 
 BRANCH_OUT = {"b", "bl", "cbz", "cbnz", "tbz", "tbnz"}
 COND_B = re.compile(r"^b\.(\w+)$")
@@ -123,12 +123,23 @@ class Analysis:
     plt: dict = field(default_factory=dict)  # stub addr -> import name
     got_imports: dict = field(default_factory=dict)  # got slot -> import name
     jump_tables: dict = field(default_factory=dict)  # br addr -> sorted target list
+    # br addr -> sorted targets it may have besides: every one its instructions can compute, for a table whose address
+    # is not known (jumptables.py). Only those in the function being emitted count; none becomes an entry.
+    jump_windows: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)  # addr -> symbol name
     unresolved_br: list = field(default_factory=list)
+    # br addr -> what is not known of its jump table, for the report; it may go elsewhere than its targets
+    jump_notes: dict = field(default_factory=dict)
+
+    def br_targets(self, f, a):
+        """The addresses f's br at a is known to go to, sorted: its table's, and its window's that f holds."""
+        window = self.jump_windows.get(a)
+        if not window:
+            return self.jump_tables.get(a, ())
+        return sorted({*self.jump_tables.get(a, ()), *(t for t in window if f.start <= t < f.end)})
 
     def function_at(self, addr):
-        starts = [f.start for f in self.functions]
-        i = bisect.bisect_right(starts, addr) - 1
+        i = bisect.bisect_right(self.functions, addr, key=lambda f: f.start) - 1
         return self.functions[i] if i >= 0 and addr < self.functions[i].end else None
 
 
@@ -197,12 +208,35 @@ def analyze(m, log=print, patched=()):
             fde_bounds[start] = end
     log(f"  seeds: {len(fdes)} FDE, {len(an.plt)} PLT stubs, {len(entries)} entries")
 
+    # The targets jumptables.py finds that this search does not, with the paths they open, until there is no other.
+    extra = {}
+    words = array("I", bytes(m.image[t0:t0 + (tn & ~3)]))
+    while True:
+        _fixpoint(an, entries, fdes, fde_bounds, extra, log)
+        while more := _more_targets(an, extra, words):
+            log(f"  jump tables: +{more} targets, {len(an.jump_notes)} with an unknown address")
+        if not _outside(an, entries):
+            break
+
+    an.unresolved_br = [a for a, (mn, _) in insns.items()
+                        if mn == "br" and a not in an.jump_tables and a not in an.jump_windows and not _in_plt(an, a)]
+    for a in an.unresolved_br:
+        f = an.function_at(a)
+        if f and jumptables.looks_like_one(a, f.start, words, t0):
+            an.jump_notes[a] = "looks like a jump table, but is not resolved"
+    return an
+
+
+def _fixpoint(an, entries, fdes, fde_bounds, extra, log):
+    """The functions and their jump tables (an.functions, an.jump_tables), from and into entries.
+    extra: br addr -> targets its table has too."""
+    insns = an.insns
     # Fixpoint: build ranges, resolve jump tables, promote out-of-range branch targets to entries.
     # The passes add the targets of the functions found in the one before: chains of out-of-line routines (a patch's
     # routines in unused space, branching on to the next and back into a function) take one pass per link.
     for it in range(400):
         an.functions = _ranges(an, sorted(entries), fdes, fde_bounds)
-        an.jump_tables = {}
+        an.jump_tables = dict(extra)
         new = set()
         for f in an.functions:
             if f.start in an.plt:
@@ -228,11 +262,7 @@ def analyze(m, log=print, patched=()):
         # Functions that share a tail share its jump tables (keyed by the br), and a table can reach back before
         # a later entry (ACNH main: the entry 0x3aeaf14 runs into br 0x3aeb000, whose case 0 is 0x3aeaf0c).
         # Such targets become entries, so the emitter can tail-call them.
-        for f in an.functions:
-            for a in range(f.start, f.end, 4):
-                for t in an.jump_tables.get(a, ()):
-                    if not (f.start <= t < f.end) and t in insns and t not in entries:
-                        new.add(t)
+        new |= _outside(an, entries)
         log(f"  pass {it}: {len(an.functions)} functions, {len(an.jump_tables)} jump tables, +{len(new)} entries")
         if not new:
             break
@@ -240,9 +270,39 @@ def analyze(m, log=print, patched=()):
     else:
         raise SystemExit("analysis: branch targets still growing after 400 passes")
 
-    an.unresolved_br = [a for a, (mn, _) in insns.items()
-                        if mn == "br" and a not in an.jump_tables and not _in_plt(an, a)]
-    return an
+
+def _outside(an, entries):
+    """The jump table targets outside a function that holds their br, which are no entries yet."""
+    brs = sorted(an.jump_tables)
+    return {t for f in an.functions for a in brs[bisect.bisect_left(brs, f.start):bisect.bisect_left(brs, f.end)]
+            for t in an.jump_tables[a] if not (f.start <= t < f.end) and t in an.insns and t not in entries}
+
+
+def _more_targets(an, extra, words):
+    """What jumptables.py finds for the functions as they are, into an.jump_tables (and extra, for the next
+    _fixpoint) and an.jump_windows: how many targets are new."""
+    t0 = an.module.text[0]
+    starts = [f.start for f in an.functions]
+    brs = [t0 + 4 * k for k, w in enumerate(words) if w & 0xFFFFFC1F == 0xD61F0000]
+    new = 0
+    for k, f in enumerate(an.functions):
+        own = brs[bisect.bisect_left(brs, f.start):bisect.bisect_left(brs, f.end)]
+        if not own or f.start in an.plt or f.end > t0 + 4 * len(words):
+            continue
+        roots = set(starts[k + 1:bisect.bisect_left(starts, f.end)])
+        found, windows, wide = jumptables.resolve(an, f, own, roots, words, t0)
+        for a, n in wide.items():
+            an.jump_notes[a] = f"its jump table's address is not known ({n} targets possible): some may be missing"
+        for a, ts in windows.items():
+            an.jump_notes[a] = f"its jump table's address is not known: all {len(ts)} targets possible are taken"
+        for into, got in ((an.jump_tables, found), (an.jump_windows, windows)):
+            for a, ts in got.items():
+                if fresh := ts - set(into.get(a, ())):
+                    new += len(fresh)
+                    into[a] = sorted(fresh.union(into.get(a, ())))
+                    if into is an.jump_tables:
+                        extra[a] = into[a]
+    return new
 
 
 def _in_plt(an, a):
@@ -356,25 +416,7 @@ def _jump_table(an, f, br):
     count = _bound(an, f, a_ld, idx)
 
     def entries(table):
-        """(targets, misses) of the table at `table`."""
-        # Without a bound, take every entry that lands on an instruction of this function (up to 256): a superset
-        # only adds labels, while a missing target would be a call into the middle of the function at run time.
-        limit = count if count is not None else 256
-        out = []
-        misses = 0
-        for k in range(limit):
-            p = table + k * size
-            if p + size > len(m.image):
-                break
-            v = int.from_bytes(m.image[p:p + size], "little", signed=signed)
-            t = anchor + (v << shift)
-            if not (f.start <= t < f.end) or t not in an.insns:
-                misses += 1
-                if count is None and misses > 4:
-                    break
-                continue
-            out.append(t)
-        return out, misses
+        return jumptables.read_entries(an, f, table, anchor, size, signed, shift, count)
 
     table = _const(an, f, a_ld, base_reg)
     if table is not None and m.in_image(table):

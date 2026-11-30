@@ -533,14 +533,14 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
         write_text(lvd / "new.part", "new" + std::to_string(x86_level));
         return gl::install_library(s(lv), "linux-x64", s(lvd / "new.part"), kId303, x86_level, err);
     };
-    CHECK(install(2) && level() == 2 && text(lvl) == "new2" && first_line(lvd / "rev.txt") == "4 x86-64-v2");
+    CHECK(install(2) && level() == 2 && text(lvl) == "new2" && first_line(lvd / "rev.txt") == "5 x86-64-v2");
     int rev = 0;
     std::ifstream(lvd / "rev.txt") >> rev;  // as ACNHRecomp 0.11 reads it
     CHECK(rev == 4 && gl::library_current(s(lv), "linux-x64", kId303, 2));
     write_text(lvd / "rev.txt", "4\n");  // its own v3 library, built over this one: cpu.txt stays
     CHECK(level() == 3);
     CHECK(install(2) && level() == 2);
-    CHECK(install(3) && level() == 3 && text(lvl) == "new3" && first_line(lvd / "rev.txt") == "4");
+    CHECK(install(3) && level() == 3 && text(lvl) == "new3" && first_line(lvd / "rev.txt") == "5");
     CHECK(first_line(lvd / "cpu.txt") == "x86-64-v3" && gl::library_current(s(lv), "linux-x64", kId303, 3));
     CHECK(install(2) && level() == 2);
     // the library cannot be replaced (the game has it open on Windows; here, what is linked is gone): it stays, as
@@ -566,7 +566,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     const fs::path arm = lv / "game" / "android-arm64";  // ARM: no level
     write_text(arm / "new.part", "arm");
     CHECK(gl::install_library(s(lv), "android-arm64", s(arm / "new.part"), kId303, 0, err));
-    CHECK(first_line(arm / "rev.txt") == "4" && !fs::exists(arm / "cpu.txt") && gl::library_x86_level(s(lv), "android-arm64") == 0);
+    CHECK(first_line(arm / "rev.txt") == "5" && !fs::exists(arm / "cpu.txt") && gl::library_x86_level(s(lv), "android-arm64") == 0);
 
     std::vector<std::string> p;
     std::string bad;
@@ -622,7 +622,7 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(fs::is_regular_file(lib) && fs::file_size(lib) > 1000);
     CHECK(first_line(dir / "abi.txt") == NX_GAME_ABI && std::string(gl::abi()) == NX_GAME_ABI);
     CHECK(first_line(dir / "build.txt") == kId303);
-    CHECK(first_line(dir / "rev.txt") == (gl::library_x86_level(s(out), target) == 2 ? "4 x86-64-v2" : "4"));
+    CHECK(first_line(dir / "rev.txt") == (gl::library_x86_level(s(out), target) == 2 ? "5 x86-64-v2" : "5"));
     CHECK(gl::library_current(s(out), target, kId303) && !gl::library_current(s(out), target, kId207));
     CHECK(!fs::exists(out / "gen") && !fs::exists(out / ".import" / ("build-" + target)));
     CHECK(!fs::exists(out / "game" / "windows-x64"));
@@ -756,7 +756,7 @@ EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzl
     CHECK(r.last.rc == 0 && r.last.platforms == 2);
     for (const std::string& p : o2.platforms) {
         CHECK(first_line(out2 / "game" / p / "cpu.txt") == "x86-64-v2" && gl::library_x86_level(s(out2), p) == 2);
-        CHECK(first_line(out2 / "game" / p / "rev.txt") == "4 x86-64-v2");
+        CHECK(first_line(out2 / "game" / p / "rev.txt") == "5 x86-64-v2");
         CHECK(gl::library_current(s(out2), p, kId303, 2) && !gl::library_current(s(out2), p, kId303, 3));
     }
     // one that does not say (every library before cpu.txt) is x86-64-v3
@@ -786,6 +786,31 @@ EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzl
     { std::ofstream(dir / "abi.txt") << "000000000000\n"; }
     CHECK(!gl::library_current(s(out), target, kId303));
     { std::ofstream(dir / "abi.txt") << NX_GAME_ABI << "\n"; }  // as built, for prepare_launcher_test
+
+    std::puts("a library older than the recompiler's fixes: the C++ is generated again, from the game folder alone");
+    const fs::path again = work / "out_again";
+    fs::remove_all(again);
+    fs::copy(out, again, fs::copy_options::recursive);
+    const fs::path again_dir = again / "game" / target;
+    prep::Options own = base_options(again, {}, tool);  // its own exefs/ and romfs.pak, and nothing else
+    own.out.clear(), own.in_place = true, own.skip_recompile = false;
+    own.platforms = o.platforms, own.zig = o.zig, own.cache = o.cache;
+    r = run_prep(own);
+    CHECK(r.last.rc == 0 && !r.stages.count(prep::Stage::Recompile));  // built by this one: kept
+    const std::string now_rev = first_line(again_dir / "rev.txt");
+    for (const char* abi : {NX_GAME_ABI, "7f5dbf0339d8"}) {  // of this runtime, and ACNHRecomp 0.11.0's
+        write_text(again_dir / "rev.txt", "4\n");
+        write_text(again_dir / "abi.txt", std::string(abi) + "\n");
+        CHECK(!gl::library_current(s(again), target, kId303));
+        r = run_prep(own);  // the synthetic main is no program: recompiling it is tried, and fails
+        CHECK(r.stages.count(prep::Stage::Recompile) && !r.stages.count(prep::Stage::Compile));
+        CHECK(r.last.rc == 1 && r.last.error.find("recompile: ") != std::string::npos);
+        CHECK(fs::is_regular_file(again_dir / t->lib_name));
+    }
+    write_text(again_dir / "rev.txt", now_rev + "\n");
+    write_text(again_dir / "abi.txt", std::string(NX_GAME_ABI) + "\n");
+    CHECK(gl::library_current(s(again), target, kId303));
+    fs::remove_all(again);
     return 0;
 }
 

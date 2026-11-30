@@ -162,6 +162,14 @@ RecompResult recompile(const RecompOptions& opt) {
                       an.jump_tables.size(), since());
         log(b);
     }
+    // The brs whose jump table is not known to be complete: a target it misses is fatal at run time ("call into the
+    // middle of a function"). Logged too: a prepared game folder keeps no report.txt.
+    std::vector<std::string> notes = {"  " + std::to_string(an.jump_notes.size()) + " br with a jump table not fully known"};
+    for (auto& [a, note] : an.jump_notes) {
+        const Function* f = an.function_at(a);
+        notes.push_back(cat("  ", name, "+", hxu(a).substr(2), " (function ", hxu(f->start).substr(2), "-", hxu(f->end).substr(2), "): ", note));
+    }
+    for (size_t k = 0; k < notes.size() && k < 200; k++) log(notes[k]);
     std::filesystem::create_directories(upath(opt.out_dir));
     std::set<uint64_t> hooks;
     if (!opt.hooks.empty() || !opt.hooks_text.empty()) {
@@ -359,7 +367,7 @@ RecompResult recompile(const RecompOptions& opt) {
         std::string r = cat("functions ", std::to_string(funcs.size()), ", handled ", std::to_string(handled), ", unhandled ",
                             std::to_string(total_unhandled), "\n");
         r += cat("jump tables ", std::to_string(an.jump_tables.size()), ", unresolved br (indirect tail calls) ",
-                 std::to_string(an.unresolved_br.size()), "\n\n");
+                 std::to_string(an.unresolved_br.size()), "\n", join(notes, "\n"), "\n\n");
         for (auto& [mn, n] : mc) {
             char b[64];
             std::snprintf(b, sizeof b, "%8llu ", (unsigned long long)n);

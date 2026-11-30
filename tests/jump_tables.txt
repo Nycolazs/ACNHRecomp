@@ -1,0 +1,712 @@
+# Made-up modules (no game code) whose jump tables the recompilers must find: prepare/recomp/recomp_test.cpp (C++) and
+# tests/jump_tables.py (Python) read them. Assembled by clang; numbers are hexadecimal, except the repeat counts.
+#   symbol <name> <address>      a function's symbol
+#   end <address>                the end of the text, which starts at 1000 (no unwind information: functions end at the
+#                                next entry, or here)
+#   <address>: <word> [x<n>] ..  an instruction, n times
+#   bytes | half <address> ..    read-only data: a table's entries, (target - anchor) / 4
+#   functions <addresses>        the functions there must be, and no others
+#   clobbers <function> ..       the registers of x19-x29 and sp that the function may leave changed (none: it keeps all)
+#   expect <br> table ..         the table is known and these are its targets, exactly
+#   expect <br> window ..        its address is not known: every address from the first of these to the end is a target
+#   expect <br> noted ..         its address is not known, and there would be too many: these are, and the report says so
+#   expect <br> unresolved       nothing is known of it, and the report says it looks like a jump table
+#   expect <br> call             a tail call: not resolved, and not in the report
+
+module issue107_exit
+# main+62140c as published in issue #107 (addresses less 0x620000: the bl, the tbz, the adr to the smaddl); the rest
+# is made up. The tbz leaves the loop: the epilogue is at its target, between the table's address and the load, and
+# nothing bounds the index.
+symbol f 1310
+end 1438
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: 00000000 x194  udf #0
+1310: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1314: a90167fa  stp x26, x25, [sp, #0x10]
+1318: a90257f6  stp x22, x21, [sp, #0x20]
+131c: a9034ff4  stp x20, x19, [sp, #0x30]
+1320: aa0003f3  mov x19, x0
+1324: 2a0103f5  mov w21, w1
+1328: aa0203f4  mov x20, x2
+132c: b000001a  adrp x26, 0x2000
+1330: 9100435a  add x26, x26, #0x10
+1334: b40003f3  cbz x19, out
+1338: 14000027  b head
+133c: 00000000 x29  udf #0
+13b0: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+13b4: a94257f6  ldp x22, x21, [sp, #0x20]
+13b8: a94167fa  ldp x26, x25, [sp, #0x10]
+13bc: a8c47bfd  ldp x29, x30, [sp], #0x40
+13c0: d65f03c0  ret
+13c4: 00000000 x4  udf #0
+13d4: aa1303e0  head: mov x0, x19
+13d8: d503201f  nop
+13dc: 97ffff09  bl next
+13e0: 3607fe80  tbz w0, #0x0, out
+13e4: b9400668  ldr w8, [x19, #0x4]
+13e8: b9400269  ldr w9, [x19]
+13ec: d503201f x5  nop
+1400: 1000008a  adr x10, c0
+1404: 38696b4b  ldrb w11, [x26, x9]
+1408: 8b0b094a  add x10, x10, x11, lsl #2
+140c: d61f0140  br: br x10
+1410: 9b35510a  c0: smaddl x10, w8, w21, x20
+1414: f900066a  str x10, [x19, #0x8]
+1418: 17ffffef  b head
+141c: b9001268  c1: str w8, [x19, #0x10]
+1420: 17ffffed  b head
+1424: 2a0803e0  c2: mov w0, w8
+1428: 97fffef6  bl next
+142c: 17ffffea  b head
+1430: 52800000  c3: mov w0, #0x0
+1434: 17ffffdf  b out
+bytes 2010 0 3 5 8
+functions 1000 1310
+clobbers 1310
+expect 140c table 1410 141c 1424 1430
+
+module issue107_loop
+# The same, the tbz being the loop's back edge: the epilogue of an early exit is before the loop.
+symbol f 1310
+end 1438
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: 00000000 x194  udf #0
+1310: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1314: a90167fa  stp x26, x25, [sp, #0x10]
+1318: a90257f6  stp x22, x21, [sp, #0x20]
+131c: a9034ff4  stp x20, x19, [sp, #0x30]
+1320: aa0003f3  mov x19, x0
+1324: 2a0103f5  mov w21, w1
+1328: aa0203f4  mov x20, x2
+132c: b000001a  adrp x26, 0x2000
+1330: 9100435a  add x26, x26, #0x10
+1334: b50003f3  cbnz x19, head
+1338: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+133c: a94257f6  ldp x22, x21, [sp, #0x20]
+1340: a94167fa  ldp x26, x25, [sp, #0x10]
+1344: a8c47bfd  ldp x29, x30, [sp], #0x40
+1348: d65f03c0  ret
+134c: 00000000 x25  udf #0
+13b0: 110006d6  head: add w22, w22, #0x1
+13b4: aa1303e0  mov x0, x19
+13b8: d503201f x9  nop
+13dc: 97ffff09  bl next
+13e0: 3607fe80  tbz w0, #0x0, head
+13e4: b9400668  ldr w8, [x19, #0x4]
+13e8: b9400269  ldr w9, [x19]
+13ec: d503201f x5  nop
+1400: 1000008a  adr x10, c0
+1404: 38696b4b  ldrb w11, [x26, x9]
+1408: 8b0b094a  add x10, x10, x11, lsl #2
+140c: d61f0140  br: br x10
+1410: 9b35510a  c0: smaddl x10, w8, w21, x20
+1414: f900066a  str x10, [x19, #0x8]
+1418: 17ffffe6  b head
+141c: b9001268  c1: str w8, [x19, #0x10]
+1420: 17ffffe4  b head
+1424: 2a0803e0  c2: mov w0, w8
+1428: 97fffef6  bl next
+142c: 17ffffe1  b head
+1430: 52800000  c3: mov w0, #0x0
+1434: 17ffffc1  b out
+bytes 2010 0 3 5 8
+functions 1000 1310
+clobbers 1310
+expect 140c table 1410 141c 1424 1430
+
+module issue107_bounded
+# issue107_exit with a range check (found before too): four entries, and no others.
+symbol f 1310
+end 1438
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: 00000000 x194  udf #0
+1310: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1314: a90167fa  stp x26, x25, [sp, #0x10]
+1318: a90257f6  stp x22, x21, [sp, #0x20]
+131c: a9034ff4  stp x20, x19, [sp, #0x30]
+1320: aa0003f3  mov x19, x0
+1324: 2a0103f5  mov w21, w1
+1328: aa0203f4  mov x20, x2
+132c: b000001a  adrp x26, 0x2000
+1330: 9100435a  add x26, x26, #0x10
+1334: b40003f3  cbz x19, out
+1338: 14000027  b head
+133c: 00000000 x29  udf #0
+13b0: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+13b4: a94257f6  ldp x22, x21, [sp, #0x20]
+13b8: a94167fa  ldp x26, x25, [sp, #0x10]
+13bc: a8c47bfd  ldp x29, x30, [sp], #0x40
+13c0: d65f03c0  ret
+13c4: 00000000 x4  udf #0
+13d4: aa1303e0  head: mov x0, x19
+13d8: d503201f  nop
+13dc: 97ffff09  bl next
+13e0: 3607fe80  tbz w0, #0x0, out
+13e4: b9400668  ldr w8, [x19, #0x4]
+13e8: b9400269  ldr w9, [x19]
+13ec: 71000d3f  cmp w9, #0x3
+13f0: 54ffff28  b.hi head
+13f4: d503201f x3  nop
+1400: 1000008a  adr x10, c0
+1404: 38696b4b  ldrb w11, [x26, x9]
+1408: 8b0b094a  add x10, x10, x11, lsl #2
+140c: d61f0140  br: br x10
+1410: 9b35510a  c0: smaddl x10, w8, w21, x20
+1414: f900066a  str x10, [x19, #0x8]
+1418: 17ffffef  b head
+141c: b9001268  c1: str w8, [x19, #0x10]
+1420: 17ffffed  b head
+1424: 2a0803e0  c2: mov w0, w8
+1428: 97fffef6  bl next
+142c: 17ffffea  b head
+1430: 52800000  c3: mov w0, #0x0
+1434: 17ffffdf  b out
+bytes 2010 0 3 5 8
+functions 1000 1310
+clobbers 1310
+expect 140c table 1410 141c 1424 1430
+
+module other_constant
+# Another constant is put in the register on a path that does not reach the load, after the table's address: its
+# bytes were read as the table's.
+symbol f 100c
+end 109c
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: b5000073  cbnz x19, head
+1034: 5280041a  mov w26, #0x20
+1038: 14000014  b out
+103c: aa1303e0  head: mov x0, x19
+1040: 97fffff0  bl next
+1044: 36000220  tbz w0, #0x0, out
+1048: b9400668  ldr w8, [x19, #0x4]
+104c: b9400269  ldr w9, [x19]
+1050: 1000008a  adr x10, c0
+1054: 38696b4b  ldrb w11, [x26, x9]
+1058: 8b0b094a  add x10, x10, x11, lsl #2
+105c: d61f0140  br: br x10
+1060: 9b35510a  c0: smaddl x10, w8, w21, x20
+1064: f900066a  str x10, [x19, #0x8]
+1068: 17fffff5  b head
+106c: b9001268  c1: str w8, [x19, #0x10]
+1070: 17fffff3  b head
+1074: 2a0803e0  c2: mov w0, w8
+1078: 97ffffe2  bl next
+107c: 17fffff0  b head
+1080: 52800000  c3: mov w0, #0x0
+1084: 14000001  b out
+1088: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+108c: a94257f6  ldp x22, x21, [sp, #0x20]
+1090: a94167fa  ldp x26, x25, [sp, #0x10]
+1094: a8c47bfd  ldp x29, x30, [sp], #0x40
+1098: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 100c
+expect 105c table 1060 106c 1074 1080
+
+module function_end
+# No value below six comes (an unreachable default): clang gives those entries its empty block at the function's
+# end. The table's own entries after them were not read.
+symbol f 100c
+end 1090
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: aa1303e0  head: mov x0, x19
+1034: 97fffff3  bl next
+1038: 36000220  tbz w0, #0x0, out
+103c: b9400668  ldr w8, [x19, #0x4]
+1040: b9400269  ldr w9, [x19]
+1044: 1000008a  adr x10, c0
+1048: 38696b4b  ldrb w11, [x26, x9]
+104c: 8b0b094a  add x10, x10, x11, lsl #2
+1050: d61f0140  br: br x10
+1054: 9b35510a  c0: smaddl x10, w8, w21, x20
+1058: f900066a  str x10, [x19, #0x8]
+105c: 17fffff5  b head
+1060: b9001268  c1: str w8, [x19, #0x10]
+1064: 17fffff3  b head
+1068: 2a0803e0  c2: mov w0, w8
+106c: 97ffffe5  bl next
+1070: 17fffff0  b head
+1074: 52800000  c3: mov w0, #0x0
+1078: 14000001  b out
+107c: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+1080: a94257f6  ldp x22, x21, [sp, #0x20]
+1084: a94167fa  ldp x26, x25, [sp, #0x10]
+1088: a8c47bfd  ldp x29, x30, [sp], #0x40
+108c: d65f03c0  ret
+bytes 2010 f f f f f f 0 3 5 8 f 0
+functions 1000 100c
+clobbers 100c
+expect 1050 table 1054 1060 1068 1074
+
+module check_passed_by
+# A range check on one path only: the other one gives the index up to three.
+symbol f 100c
+end 10a4
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: aa1303e0  head: mov x0, x19
+1034: 97fffff3  bl next
+1038: 360002c0  tbz w0, #0x0, out
+103c: b9400668  ldr w8, [x19, #0x4]
+1040: b9400269  ldr w9, [x19]
+1044: 36200068  tbz w8, #0x4, 0x1050
+1048: 12000529  and w9, w9, #0x3
+104c: 14000003  b go
+1050: 7100053f  cmp w9, #0x1
+1054: 54fffee8  b.hi head
+1058: 1000008a  go: adr x10, c0
+105c: 38696b4b  ldrb w11, [x26, x9]
+1060: 8b0b094a  add x10, x10, x11, lsl #2
+1064: d61f0140  br: br x10
+1068: 9b35510a  c0: smaddl x10, w8, w21, x20
+106c: f900066a  str x10, [x19, #0x8]
+1070: 17fffff0  b head
+1074: b9001268  c1: str w8, [x19, #0x10]
+1078: 17ffffee  b head
+107c: 2a0803e0  c2: mov w0, w8
+1080: 97ffffe0  bl next
+1084: 17ffffeb  b head
+1088: 52800000  c3: mov w0, #0x0
+108c: 14000001  b out
+1090: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+1094: a94257f6  ldp x22, x21, [sp, #0x20]
+1098: a94167fa  ldp x26, x25, [sp, #0x10]
+109c: a8c47bfd  ldp x29, x30, [sp], #0x40
+10a0: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 100c
+expect 1064 table 1068 1074 107c 1088
+
+module two_tables
+# Two constants reach the load: the targets of both tables.
+symbol f 100c
+end 109c
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: 36000041  tbz w1, #0x0, head
+1034: 9100835a  add x26, x26, #0x20
+1038: aa1303e0  head: mov x0, x19
+103c: 97fffff1  bl next
+1040: 36000240  tbz w0, #0x0, out
+1044: b9400668  ldr w8, [x19, #0x4]
+1048: b9400269  ldr w9, [x19]
+104c: 12000129  and w9, w9, #0x1
+1050: 1000008a  adr x10, c0
+1054: 38696b4b  ldrb w11, [x26, x9]
+1058: 8b0b094a  add x10, x10, x11, lsl #2
+105c: d61f0140  br: br x10
+1060: 9b35510a  c0: smaddl x10, w8, w21, x20
+1064: f900066a  str x10, [x19, #0x8]
+1068: 17fffff4  b head
+106c: b9001268  c1: str w8, [x19, #0x10]
+1070: 17fffff2  b head
+1074: 2a0803e0  c2: mov w0, w8
+1078: 97ffffe2  bl next
+107c: 17ffffef  b head
+1080: 52800000  c3: mov w0, #0x0
+1084: 14000001  b out
+1088: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+108c: a94257f6  ldp x22, x21, [sp, #0x20]
+1090: a94167fa  ldp x26, x25, [sp, #0x10]
+1094: a8c47bfd  ldp x29, x30, [sp], #0x40
+1098: d65f03c0  ret
+bytes 2010 0 5
+bytes 2030 3 8
+functions 1000 100c
+expect 105c table 1060 106c 1074 1080
+
+module unknown
+# The table's address comes from memory on one path: every address its entries can give in the function.
+symbol f 100c
+end 109c
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: 36000041  tbz w1, #0x0, head
+1034: f940127a  ldr x26, [x19, #0x20]
+1038: aa1303e0  head: mov x0, x19
+103c: 97fffff1  bl next
+1040: 36000240  tbz w0, #0x0, out
+1044: b9400668  ldr w8, [x19, #0x4]
+1048: b9400269  ldr w9, [x19]
+104c: 12000529  and w9, w9, #0x3
+1050: 1000008a  adr x10, c0
+1054: 38696b4b  ldrb w11, [x26, x9]
+1058: 8b0b094a  add x10, x10, x11, lsl #2
+105c: d61f0140  br: br x10
+1060: 9b35510a  c0: smaddl x10, w8, w21, x20
+1064: f900066a  str x10, [x19, #0x8]
+1068: 17fffff4  b head
+106c: b9001268  c1: str w8, [x19, #0x10]
+1070: 17fffff2  b head
+1074: 2a0803e0  c2: mov w0, w8
+1078: 97ffffe2  bl next
+107c: 17ffffef  b head
+1080: 52800000  c3: mov w0, #0x0
+1084: 14000001  b out
+1088: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+108c: a94257f6  ldp x22, x21, [sp, #0x20]
+1090: a94167fa  ldp x26, x25, [sp, #0x10]
+1094: a8c47bfd  ldp x29, x30, [sp], #0x40
+1098: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 100c
+clobbers 100c x19 x20 x21 x26 sp
+expect 105c window 1060 106c 1074 1080
+
+module not_constant
+# The table's address is always the same, but it is not in the read-only data: what is there can change.
+symbol f 100c
+end 1098
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: 91400b5a  add x26, x26, #0x2, lsl #12
+1034: aa1303e0  head: mov x0, x19
+1038: 97fffff2  bl next
+103c: 36000240  tbz w0, #0x0, out
+1040: b9400668  ldr w8, [x19, #0x4]
+1044: b9400269  ldr w9, [x19]
+1048: 12000529  and w9, w9, #0x3
+104c: 1000008a  adr x10, c0
+1050: 38696b4b  ldrb w11, [x26, x9]
+1054: 8b0b094a  add x10, x10, x11, lsl #2
+1058: d61f0140  br: br x10
+105c: 9b35510a  c0: smaddl x10, w8, w21, x20
+1060: f900066a  str x10, [x19, #0x8]
+1064: 17fffff4  b head
+1068: b9001268  c1: str w8, [x19, #0x10]
+106c: 17fffff2  b head
+1070: 2a0803e0  c2: mov w0, w8
+1074: 97ffffe3  bl next
+1078: 17ffffef  b head
+107c: 52800000  c3: mov w0, #0x0
+1080: 14000001  b out
+1084: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+1088: a94257f6  ldp x22, x21, [sp, #0x20]
+108c: a94167fa  ldp x26, x25, [sp, #0x10]
+1090: a8c47bfd  ldp x29, x30, [sp], #0x40
+1094: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 100c
+expect 1058 window 105c 1068 1070 107c
+
+module callee_changes
+# The loop calls code that changes x26 and does not restore it (outlined code): not known after the call.
+symbol f 1010
+end 1098
+1000: b9400000  next: ldr w0, [x0]
+1004: 9100075a  add x26, x26, #0x1
+1008: d65f03c0  ret
+100c: d503201f  nop
+1010: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1014: a90167fa  stp x26, x25, [sp, #0x10]
+1018: a90257f6  stp x22, x21, [sp, #0x20]
+101c: a9034ff4  stp x20, x19, [sp, #0x30]
+1020: aa0003f3  mov x19, x0
+1024: 2a0103f5  mov w21, w1
+1028: aa0203f4  mov x20, x2
+102c: b000001a  adrp x26, 0x2000
+1030: 9100435a  add x26, x26, #0x10
+1034: aa1303e0  head: mov x0, x19
+1038: 97fffff2  bl next
+103c: 36000240  tbz w0, #0x0, out
+1040: b9400668  ldr w8, [x19, #0x4]
+1044: b9400269  ldr w9, [x19]
+1048: 12000529  and w9, w9, #0x3
+104c: 1000008a  adr x10, c0
+1050: 38696b4b  ldrb w11, [x26, x9]
+1054: 8b0b094a  add x10, x10, x11, lsl #2
+1058: d61f0140  br: br x10
+105c: 9b35510a  c0: smaddl x10, w8, w21, x20
+1060: f900066a  str x10, [x19, #0x8]
+1064: 17fffff4  b head
+1068: b9001268  c1: str w8, [x19, #0x10]
+106c: 17fffff2  b head
+1070: 2a0803e0  c2: mov w0, w8
+1074: 97ffffe3  bl next
+1078: 17ffffef  b head
+107c: 52800000  c3: mov w0, #0x0
+1080: 14000001  b out
+1084: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+1088: a94257f6  ldp x22, x21, [sp, #0x20]
+108c: a94167fa  ldp x26, x25, [sp, #0x10]
+1090: a8c47bfd  ldp x29, x30, [sp], #0x40
+1094: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 1010
+clobbers 1000 x26
+clobbers 1010 x19 x20 x21 x26 sp
+expect 1058 window 105c 1068 1070 107c
+
+module caller_saved
+# The table's address is in x12, which the call in the loop may change.
+symbol f 100c
+end 1094
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000000c  adrp x12, 0x2000
+102c: 9100418c  add x12, x12, #0x10
+1030: aa1303e0  head: mov x0, x19
+1034: 97fffff3  bl next
+1038: 36000240  tbz w0, #0x0, out
+103c: b9400668  ldr w8, [x19, #0x4]
+1040: b9400269  ldr w9, [x19]
+1044: 12000529  and w9, w9, #0x3
+1048: 1000008a  adr x10, c0
+104c: 3869698b  ldrb w11, [x12, x9]
+1050: 8b0b094a  add x10, x10, x11, lsl #2
+1054: d61f0140  br: br x10
+1058: 9b35510a  c0: smaddl x10, w8, w21, x20
+105c: f900066a  str x10, [x19, #0x8]
+1060: 17fffff4  b head
+1064: b9001268  c1: str w8, [x19, #0x10]
+1068: 17fffff2  b head
+106c: 2a0803e0  c2: mov w0, w8
+1070: 97ffffe4  bl next
+1074: 17ffffef  b head
+1078: 52800000  c3: mov w0, #0x0
+107c: 14000001  b out
+1080: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+1084: a94257f6  ldp x22, x21, [sp, #0x20]
+1088: a94167fa  ldp x26, x25, [sp, #0x10]
+108c: a8c47bfd  ldp x29, x30, [sp], #0x40
+1090: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 100c
+expect 1054 window 1058 1064 106c 1078
+
+module entry_inside
+# An entry between the table's address and the load (a symbol): what calls it may have anything in x26. Its
+# window makes no entries.
+symbol f 100c
+symbol mid 1034
+end 109c
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: d503201f  nop
+1034: d503201f  mid: nop
+1038: aa1303e0  head: mov x0, x19
+103c: 97fffff1  bl next
+1040: 36000240  tbz w0, #0x0, out
+1044: b9400668  ldr w8, [x19, #0x4]
+1048: b9400269  ldr w9, [x19]
+104c: 12000529  and w9, w9, #0x3
+1050: 1000008a  adr x10, c0
+1054: 38696b4b  ldrb w11, [x26, x9]
+1058: 8b0b094a  add x10, x10, x11, lsl #2
+105c: d61f0140  br: br x10
+1060: 9b35510a  c0: smaddl x10, w8, w21, x20
+1064: f900066a  str x10, [x19, #0x8]
+1068: 17fffff4  b head
+106c: b9001268  c1: str w8, [x19, #0x10]
+1070: 17fffff2  b head
+1074: 2a0803e0  c2: mov w0, w8
+1078: 97ffffe2  bl next
+107c: 17ffffef  b head
+1080: 52800000  c3: mov w0, #0x0
+1084: 14000001  b out
+1088: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+108c: a94257f6  ldp x22, x21, [sp, #0x20]
+1090: a94167fa  ldp x26, x25, [sp, #0x10]
+1094: a8c47bfd  ldp x29, x30, [sp], #0x40
+1098: d65f03c0  ret
+bytes 2010 0 3 5 8
+functions 1000 100c 1034
+expect 105c window 1060 106c 1074 1080
+
+module wide
+# A halfword table whose address is not known, in a large function: too many targets possible; the known path's
+# table's are taken, and the report says what is not known.
+symbol f 100c
+end 154c
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: 36000041  tbz w1, #0x0, head
+1034: f940127a  ldr x26, [x19, #0x20]
+1038: aa1303e0  head: mov x0, x19
+103c: 97fffff1  bl next
+1040: 360027c0  tbz w0, #0x0, out
+1044: b9400668  ldr w8, [x19, #0x4]
+1048: b9400269  ldr w9, [x19]
+104c: 12000529  and w9, w9, #0x3
+1050: 1000008a  adr x10, c0
+1054: 78697b4b  ldrh w11, [x26, x9, lsl #1]
+1058: 8b0b094a  add x10, x10, x11, lsl #2
+105c: d61f0140  br: br x10
+1060: 9b35510a  c0: smaddl x10, w8, w21, x20
+1064: f900066a  str x10, [x19, #0x8]
+1068: 17fffff4  b head
+106c: b9001268  c1: str w8, [x19, #0x10]
+1070: 17fffff2  b head
+1074: 2a0803e0  c2: mov w0, w8
+1078: 97ffffe2  bl next
+107c: 17ffffef  b head
+1080: 52800000  c3: mov w0, #0x0
+1084: 1400012d  b out
+1088: d503201f x300  nop
+1538: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+153c: a94257f6  ldp x22, x21, [sp, #0x20]
+1540: a94167fa  ldp x26, x25, [sp, #0x10]
+1544: a8c47bfd  ldp x29, x30, [sp], #0x40
+1548: d65f03c0  ret
+half 2010 0 3 5 8
+functions 1000 100c
+clobbers 100c x19 x20 x21 x26 sp
+expect 105c noted 1060 106c 1074 1080
+
+module long
+# other_constant with a halfword table and a range check that gives it 300 entries: all of them are read.
+symbol f 100c
+end 10a4
+1000: b9400000  next: ldr w0, [x0]
+1004: d65f03c0  ret
+1008: d503201f  nop
+100c: a9bc7bfd  f: stp x29, x30, [sp, #-0x40]!
+1010: a90167fa  stp x26, x25, [sp, #0x10]
+1014: a90257f6  stp x22, x21, [sp, #0x20]
+1018: a9034ff4  stp x20, x19, [sp, #0x30]
+101c: aa0003f3  mov x19, x0
+1020: 2a0103f5  mov w21, w1
+1024: aa0203f4  mov x20, x2
+1028: b000001a  adrp x26, 0x2000
+102c: 9100435a  add x26, x26, #0x10
+1030: b5000073  cbnz x19, head
+1034: 5280041a  mov w26, #0x20
+1038: 14000016  b out
+103c: aa1303e0  head: mov x0, x19
+1040: 97fffff0  bl next
+1044: 36000260  tbz w0, #0x0, out
+1048: b9400668  ldr w8, [x19, #0x4]
+104c: b9400269  ldr w9, [x19]
+1050: 7104ad3f  cmp w9, #0x12b
+1054: 54ffff48  b.hi head
+1058: 1000008a  adr x10, c0
+105c: 78697b4b  ldrh w11, [x26, x9, lsl #1]
+1060: 8b0b094a  add x10, x10, x11, lsl #2
+1064: d61f0140  br: br x10
+1068: 9b35510a  c0: smaddl x10, w8, w21, x20
+106c: f900066a  str x10, [x19, #0x8]
+1070: 17fffff3  b head
+1074: b9001268  c1: str w8, [x19, #0x10]
+1078: 17fffff1  b head
+107c: 2a0803e0  c2: mov w0, w8
+1080: 97ffffe0  bl next
+1084: 17ffffee  b head
+1088: 52800000  c3: mov w0, #0x0
+108c: 14000001  b out
+1090: a9434ff4  out: ldp x20, x19, [sp, #0x30]
+1094: a94257f6  ldp x22, x21, [sp, #0x20]
+1098: a94167fa  ldp x26, x25, [sp, #0x10]
+109c: a8c47bfd  ldp x29, x30, [sp], #0x40
+10a0: d65f03c0  ret
+half 2010 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 5 8
+functions 1000 100c
+expect 1064 table 1068 1074 107c 1088
+
+module unresolved
+# A br to a loaded address (a tail call) and one that adds up a loaded offset in a way that is not known: only the
+# second one is noted.
+symbol f 1000
+symbol g 1008
+end 1018
+1000: f9400001  f: ldr x1, [x0]
+1004: d61f0020  br: br x1
+1008: f9400003  g: ldr x3, [x0]
+100c: 38616862  ldrb w2, [x3, x1]
+1010: 8b020c83  add x3, x4, x2, lsl #3
+1014: d61f0060  br2: br x3
+functions 1000 1008
+expect 1004 call
+expect 1014 unresolved

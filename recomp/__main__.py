@@ -7,7 +7,7 @@ Writes (all symbols are prefixed with the module name, so several modules link i
   funcs.h         NXB (the module's load address) and nx/cpu.h; each function declares the ones it calls
   table.cpp       nx::ModuleInfo: guest offset -> function, relocations, symbols, init arrays, segments
   code_NNN.cpp    the functions, a translation unit per FILE_SIZE bytes of the module's code
-  report.txt      coverage: unhandled instructions, unresolved indirect branches
+  report.txt      coverage: unhandled instructions, unresolved indirect branches, jump tables not fully known
   code_variant.cpp  with --variant: functions only the patched code has (routines put in unused space)
 
 --variant: a patch of the module in the IPS text form emulators read (.pchtxt: "@flag offset_shift", "@enabled"
@@ -31,6 +31,7 @@ import time
 from . import analysis, clobbers, emit, nso
 
 FILE_SIZE = 12000 * 4
+MAX_NOTES = 200  # lines of jump_notes printed
 
 
 @contextlib.contextmanager
@@ -48,6 +49,16 @@ def open_if_changed(path):
         pass
     with open(path, "w") as f:
         f.write(text)
+
+
+def jump_notes(an):
+    """The brs whose jump table is not known to be complete: a target it misses is fatal at run time ("call into the
+    middle of a function"). Printed too: a prepared game folder keeps no report.txt."""
+    out = [f"  {len(an.jump_notes)} br with a jump table not fully known"]
+    for a in sorted(an.jump_notes):
+        f = an.function_at(a)
+        out.append(f"  {an.module.name}+{a:x} (function {f.start:x}-{f.end:x}): {an.jump_notes[a]}")
+    return out
 
 
 def cstr(s):
@@ -74,6 +85,8 @@ def main():
     m = nso.load(args.nso, name)
     an = analysis.analyze(m)
     print(f"analysis: {len(an.functions)} functions, {len(an.jump_tables)} jump tables ({time.time() - t:.1f}s)")
+    notes = jump_notes(an)
+    print("\n".join(notes[:MAX_NOTES]))
 
     os.makedirs(args.out, exist_ok=True)
     e = emit.Emitter(an, prefix=name)
@@ -164,7 +177,8 @@ def main():
 
     with open(os.path.join(args.out, "report.txt"), "w") as out:
         out.write(f"functions {len(funcs)}, handled {e.handled}, unhandled {sum(e.unhandled.values())}\n")
-        out.write(f"jump tables {len(an.jump_tables)}, unresolved br (indirect tail calls) {len(an.unresolved_br)}\n\n")
+        out.write(f"jump tables {len(an.jump_tables)}, unresolved br (indirect tail calls) {len(an.unresolved_br)}\n")
+        out.write("\n".join(notes) + "\n\n")
         for mn, n in e.unhandled.most_common():
             out.write(f"{n:8} {mn}\n")
     print(f"done: {len(files)} files, handled {e.handled}, unhandled {sum(e.unhandled.values())} "

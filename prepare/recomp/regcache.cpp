@@ -389,7 +389,7 @@ bool terminal(sv stmt) {
 
 constexpr int FL = 32, VB = 33;
 
-// _kept: the registers (a clobbers mask) still equal to their locals after a call, nothing: none, flags included.
+// _kept: the registers (a clobbers mask) still equal to their locals after a call, nothing: none. Never the flags.
 // DIRECT (\w+_([0-9A-F]{8,})): a recompiled function's symbol.
 std::optional<uint64_t> kept_after(sv call, const Clobbers* clobbers) {
     sv name = call.substr(0, call.find_first_of("(<"));
@@ -434,7 +434,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
             if (!(k >> r & 1)) s += cat(" x", dec(r), " = c.x[", dec(r), "];");
         for (int r : vused)
             if (!(k >> (32 + r) & 1)) s += cat(" vr", dec(r), " = c.v[", dec(r), "];");
-        if (flags && !kept) s += cat(" fl_ = ", flags_init, ";");
+        if (flags) s += cat(" fl_ = ", flags_init, ";");  // always: an outlined callee may have set them
         return s;
     };
 
@@ -527,18 +527,13 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
     // forward may-dirty dataflow (bit masks: x0..x31, flags at 32, v0..v31 from 33), to a fixed point
     using Mask = std::bitset<VB + 32>;
     std::vector<Mask> din(n);
-    auto after = [&](sv call, Mask d) {  // the dirty mask after a call: only flags it does not sync stay
-        bool fl = d.test(FL) && kept_after(call, clobbers);
-        return d.reset().set(FL, fl);
-    };
     auto transfer = [&](size_t k, Mask d) {
         for (const Ev& e : info[k].ev) {
             if (e.kind == 1) d.set(e.val);
-            else if (!info[k].cond) d = after(sv(lines[k]).substr(e.pos, e.val - e.pos), d);
+            else if (!info[k].cond) d.reset();
         }
         return d;
     };
-    auto no_flags = [](Mask d) { return d.reset(FL); };
     for (bool changed = true; changed;) {
         changed = false;
         for (size_t k = 0; k < n; k++) {
@@ -601,13 +596,12 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
                 tail = true;
                 continue;
             }
-            auto kept = kept_after(call, clobbers);
-            out += cat("{ ", spill_of(kept ? no_flags(d) : d), call, fill(kept), " }");
-            if (!info[k].cond) d = after(call, d);
+            out += cat("{ ", spill_of(d), call, fill(kept_after(call, clobbers)), " }");
+            if (!info[k].cond) d.reset();
         }
         out.append(code, pos, std::string::npos);
         if (!tail && contains(out, "return;")) {  // re.sub(r"\breturn;", "{ <spill>return; }", code)
-            std::string rep = cat("{ ", spill_of(no_flags(d)), "return; }"), o2;
+            std::string rep = cat("{ ", spill_of(d), "return; }"), o2;
             size_t i = 0;
             while (i < out.size()) {
                 if (at(out, i, "return;") && bnd_before(out, i)) {

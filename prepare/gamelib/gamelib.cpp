@@ -549,14 +549,16 @@ const char* abi() { return GL_GAME_ABI; }
 const char* const kToolchainFault = "the toolchain files the preparation carries";
 
 // The revision written beside each library (rev.txt), and the first one that made each platform's right (the
-// Importer's numbering, kept: a library it built at revision 4 against this runtime is as good as one built here):
+// Importer's numbering, kept up to 4):
 //   2: Android's library lists the libraries it needs (before, the player could not load it: "cannot locate symbol")
 //   3: main with the native 60 FPS variant (3.0.2, 3.0.3) and ACNHRecomp 0.7's hooks (amiibo camp gate, the camera
 //      temporal AA reprojects with on 3.0.3): every platform's library is built again
 //   4: the recompiler keeps every jump table target when functions overlap a br (ACNHRecomp 8d0f374; the probable
 //      crash shooting a balloon at 60 FPS, ACNHRecomp #58): every platform's library is built again
-constexpr int kRevision = 4;
-static int first_good_revision(const std::string&) { return 4; }
+//   5: the recompiler finds jump tables it missed or cut short (perhaps the crash when K.K. plays, ACNHRecomp #107;
+//      not confirmed against the game's binary): every platform's library is built again, the Importer's too
+constexpr int kRevision = 5;
+static int first_good_revision(const std::string&) { return 5; }
 
 static bool x86_target(const Target& t) { return std::string(t.triple).rfind("x86_64", 0) == 0; }
 

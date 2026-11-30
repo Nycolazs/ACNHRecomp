@@ -1,9 +1,14 @@
 // Host test of the recompiler's analysis (recomp/analysis.cpp) on tiny hand-made modules (no game code): a function
-// whose FDE covers a jump table, with a second entry in its middle, before the table's br; and which functions change
+// whose FDE covers a jump table, with a second entry in its middle, before the table's br; the jump tables of
+// tests/jump_tables.txt (jumptables.cpp; tests/jump_tables.py checks the Python's); and which functions change
 // callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp).
-//   recomp_test
+//   recomp_test <jump_tables.txt>
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -121,19 +126,134 @@ void clobbers() {
     const rc::Clobbers want = {{0x18, 1ull << 19}, {0x20, 1ull << 19}, {0x44, 1ull << 31}}, got = rc::analyze_clobbers(an);
     check(got == want, "the functions that change x19 or SP, and only those");
 
-    // a call to breaks reloads x19, one to keeps does not; both reload x0 and leave the flags alone
+    // a call to breaks reloads x19, one to keeps does not; both reload x0 and the flags,
+    // which an outlined callee may have set (cmp; ret) for its caller's branch, and write them before the call
     auto after = [&](const char* callee) {
         auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    " + std::string(callee) + "(c);", "    return;", "}"}, 0, &got);
         const std::string& ln = r[r.size() - 3];
         return ln.substr(ln.find("(c);"));
     };
-    check(after("t_00000018") == "(c); x0 = c.x[0]; x19 = c.x[19]; }", "x19 is reloaded after " + after("t_00000018"));
-    check(after("t_00000000") == "(c); x0 = c.x[0]; }", "x19 is kept after " + after("t_00000000"));
+    const std::string fl = " fl_ = {c.nf, c.zf, c.cf, c.vf, uint8_t(c.nf != c.vf)}; }";
+    check(after("t_00000018") == "(c); x0 = c.x[0]; x19 = c.x[19];" + fl, "x19 is reloaded after " + after("t_00000018"));
+    check(after("t_00000000") == "(c); x0 = c.x[0];" + fl, "x19 is kept after " + after("t_00000000"));
+    const std::string spill = "c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; ";
+    for (const char* callee : {"t_00000000", "nx::call"}) {
+        auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    " + std::string(callee) + "(c);", "    return;", "}"}, 0, &got);
+        check(r[r.size() - 3].find(spill + callee) != std::string::npos, std::string("flags before the call: ") + callee);
+    }
+    auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    return;", "}"}, 0, &got);
+    check(r[r.size() - 2].find(spill + "return;") != std::string::npos, "flags before a return");
+}
+
+// A module of jump_tables.txt, and what must be found in it
+struct Case {
+    rc::Module m;
+    std::vector<uint64_t> functions;
+    rc::Clobbers clobbers;  // what they may change (0: nothing)
+    struct Expect {
+        uint64_t br;
+        std::string kind;
+        std::vector<uint64_t> targets;
+    };
+    std::vector<Expect> expect;
+};
+
+std::vector<Case> read_cases(const char* path) {
+    std::vector<Case> out;
+    std::ifstream in(path);
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream ls(line);
+        std::vector<std::string> w;
+        for (std::string s; ls >> s;) w.push_back(s);
+        if (w.empty() || w[0] == "#") continue;
+        auto hex = [&](size_t k) { return std::stoull(w.at(k), nullptr, 16); };
+        auto rest = [&](size_t k) {
+            std::vector<uint64_t> v;
+            for (; k < w.size(); k++) v.push_back(hex(k));
+            return v;
+        };
+        if (w[0] == "module") {
+            rc::Module& m = out.emplace_back().m;
+            m.name = w.at(1);
+            m.image.assign(0x4000, 0);
+            m.text[0] = 0x1000, m.ro[0] = 0x2000, m.ro[1] = 0x2000;
+            m.symbols.resize(1);
+            continue;
+        }
+        Case& c = out.at(out.size() - 1);
+        if (w[0] == "symbol") {
+            rc::Symbol s;
+            s.name = w.at(1), s.value = hex(2), s.shndx = 1;
+            c.m.symbols.push_back(s);
+        } else if (w[0] == "end") {
+            c.m.text[1] = hex(1) - 0x1000;
+        } else if (w[0] == "bytes" || w[0] == "half") {
+            size_t at = hex(1);
+            for (uint64_t v : rest(2)) {
+                c.m.image.at(at++) = uint8_t(v);
+                if (w[0] == "half") c.m.image.at(at++) = uint8_t(v >> 8);
+            }
+        } else if (w[0] == "functions") {
+            c.functions = rest(1);
+        } else if (w[0] == "clobbers") {
+            uint64_t& mask = c.clobbers[hex(1)];
+            for (size_t k = 2; k < w.size(); k++) mask |= 1ull << (w[k] == "sp" ? 31 : std::stoi(w[k].substr(1)));
+        } else if (w[0] == "expect") {
+            c.expect.push_back({hex(1), w.at(2), rest(3)});
+        } else {
+            const std::string& x = w.at(2);
+            const bool many = x[0] == 'x' && x.size() > 1 &&
+                              std::all_of(x.begin() + 1, x.end(), [](unsigned char ch) { return std::isdigit(ch); });
+            const int n = many ? std::stoi(x.substr(1)) : 1;
+            for (int k = 0; k < n; k++) put32(c.m.image, hex(0) + 4 * size_t(k), uint32_t(hex(1)));
+        }
+    }
+    return out;
+}
+
+void jump_tables(const char* path) {
+    const std::vector<Case> cases = read_cases(path);
+    check(!cases.empty(), std::string("modules in ") + path);
+    for (const Case& c : cases) {
+        rc::Analysis an;
+        rc::analyze(c.m, an, [](const std::string&) {});
+        std::vector<uint64_t> starts;
+        for (const rc::Function& f : an.functions) starts.push_back(f.start);
+        check(starts == c.functions, c.m.name + ": functions " + list(starts));
+        const rc::Clobbers changed = rc::analyze_clobbers(an);
+        for (auto& [f, mask] : c.clobbers) {
+            const uint64_t got = changed.count(f) ? changed.at(f) : 0;
+            check(got == mask, c.m.name + ": what " + list({f}) + " may change, as a mask " + list({got}));
+        }
+        for (const Case::Expect& e : c.expect) {
+            const std::vector<uint64_t> table = an.jump_tables[e.br], window = an.jump_windows[e.br];
+            const std::string note = an.jump_notes[e.br];
+            bool ok;
+            if (e.kind == "table") {
+                ok = table == e.targets && window.empty() && note.empty();
+            } else if (e.kind == "window") {
+                ok = note.find("all") != std::string::npos && window.size() == (0x1000 + c.m.text[1] - e.targets.at(0)) / 4 &&
+                     window.front() == e.targets[0] && window.back() == 0x1000 + c.m.text[1] - 4;
+            } else if (e.kind == "noted") {
+                ok = table == e.targets && window.empty() && note.find("missing") != std::string::npos;
+            } else {
+                ok = table.empty() && std::count(an.unresolved_br.begin(), an.unresolved_br.end(), e.br) == 1 &&
+                     (note.find("looks") != std::string::npos) == (e.kind == "unresolved");
+            }
+            check(ok, c.m.name + ": " + e.kind + ", table " + list(table) + ", window of " + std::to_string(window.size()) +
+                          (note.empty() ? "" : ", " + note));
+        }
+    }
 }
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::fprintf(stderr, "usage: recomp_test <jump_tables.txt>\n");
+        return 2;
+    }
+    jump_tables(argv[1]);
     clobbers();
     rc::Module m = overlapping_jump_table();
     rc::Analysis an;
