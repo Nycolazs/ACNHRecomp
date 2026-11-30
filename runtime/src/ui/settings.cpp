@@ -1247,15 +1247,15 @@ void page_video() {
               w);
     });
     // A custom driver without moving files by hand: picked here, copied into drivers/ and chosen.
-    static bool s_driver_pick = false;
+    static uint32_t s_driver_pick = 0;  // the request (plat::pick_result)
     row("video.gpu_driver.import", "video.gpu_driver.import.desc", [&](float w) {
-        ImGui::BeginDisabled(s_driver_pick);
-        if (theme_button(tr("video.gpu_driver.import.button"), ImVec2(w, 0))) s_driver_pick = true, plat::import_gpu_driver();
+        ImGui::BeginDisabled(s_driver_pick != 0);
+        if (theme_button(tr("video.gpu_driver.import.button"), ImVec2(w, 0))) s_driver_pick = plat::import_gpu_driver();
         ImGui::EndDisabled();
         page_nav_item();
     });
-    if (std::string answer; s_driver_pick && plat::pick_result(answer)) {
-        s_driver_pick = false;
+    if (std::string answer; s_driver_pick && plat::pick_result(s_driver_pick, answer)) {
+        s_driver_pick = 0;
         if (answer.rfind("ok:", 0) == 0) {
             store("video.gpu_driver", "custom");  // saved by store()
             toast(trf("video.gpu_driver.import.ok", answer.substr(3)));
@@ -1396,6 +1396,7 @@ void page_controls() {
 // Saves: what is there, backups, import/export (saves.h). Folder answers come from the platform's picker.
 enum class Pick { None, Import, Export };
 Pick g_pick = Pick::None;
+uint32_t g_pick_id = 0;  // its request (plat::pick_result)
 std::string g_confirm_import;  // a path waiting for the player's yes
 std::string g_confirm_restore;
 
@@ -1440,17 +1441,17 @@ void page_saves() {
     ImGui::TextColored(ImVec4(0.75f, 0.35f, 0.3f, 1), "%s", tr("saves.import.warning"));
     if (button(tr("saves.import"), bw)) {
         g_pick = Pick::Import;
-        plat::pick_path(false, tr("saves.pick_folder"));
+        g_pick_id = plat::pick_path(false, tr("saves.pick_folder"));
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!has);
     if (button(tr("saves.export"), bw)) {
         g_pick = Pick::Export;
-        plat::pick_path(false, tr("saves.pick_folder"));
+        g_pick_id = plat::pick_path(false, tr("saves.pick_folder"));
     }
     ImGui::EndDisabled();
     std::string picked;
-    if (g_pick != Pick::None && plat::pick_result(picked)) {
+    if (g_pick != Pick::None && plat::pick_result(g_pick_id, picked)) {
         Pick what = g_pick;
         g_pick = Pick::None;
         if (!picked.empty()) {

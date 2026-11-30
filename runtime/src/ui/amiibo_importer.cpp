@@ -19,7 +19,7 @@ namespace nx::ui {
 namespace {
 
 // The page is drawn on the render thread, the answer read on the host's main thread (amiibo_importer_poll).
-std::atomic<bool> g_tag_pick_pending{false};
+std::atomic<uint32_t> g_tag_pick{0};  // the pending request (plat::pick_result), 0: none
 std::mutex g_status_lock;
 std::string g_status;
 
@@ -37,10 +37,10 @@ std::string status() {
 }  // namespace
 
 void amiibo_importer_poll() {
-    if (!g_tag_pick_pending) return;
+    const uint32_t id = g_tag_pick;
     std::string picked;
-    if (!plat::pick_result(picked)) return;
-    g_tag_pick_pending = false;
+    if (!id || !plat::pick_result(id, picked)) return;
+    g_tag_pick = 0;
     if (picked.empty()) {
         nx::log("amiibo: file pick cancelled");
         set_status(tr("amiibo.cancelled"));
@@ -70,11 +70,12 @@ void settings_page_amiibo(float scale) {
     ImGui::Spacing();
 
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
+    ImGui::BeginDisabled(g_tag_pick != 0);  // one at a time: a double tap opened two pickers
     if (theme_button(tr("amiibo.choose"), ImVec2(bw, 0))) {
         nx::log("amiibo: choosing a .bin file");
-        g_tag_pick_pending = true;
-        plat::pick_file(tr("amiibo.pick_title"), "bin");
+        g_tag_pick = plat::pick_file(tr("amiibo.pick_title"), "bin");
     }
+    ImGui::EndDisabled();
     ImGui::PopStyleColor();
     settings_nav_item();
     ImGui::SameLine();

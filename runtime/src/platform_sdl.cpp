@@ -425,20 +425,24 @@ void open_path(const std::string& path) {
 namespace {
 std::mutex g_pick_lock;
 bool g_pick_done = false;
+uint32_t g_pick_id = 0;  // the latest request's: an older dialog's late answer is ignored
 std::string g_pick_path;
-void SDLCALL picked(void*, const char* const* list, int) {
+void SDLCALL picked(void* id, const char* const* list, int) {
     std::lock_guard lk(g_pick_lock);
+    if (uint32_t(reinterpret_cast<uintptr_t>(id)) != g_pick_id) return;
     g_pick_path = list && list[0] ? list[0] : "";
     g_pick_done = true;
 }
+uint32_t new_pick() {
+    std::lock_guard lk(g_pick_lock);
+    g_pick_done = false;
+    return ++g_pick_id;
+}
 }  // namespace
 
-void pick_path(bool zip, const std::string& title) {
-    {
-        std::lock_guard lk(g_pick_lock);
-        g_pick_done = false;
-    }
-    run_on_main([zip, title] {
+uint32_t pick_path(bool zip, const std::string& title) {
+    const uint32_t id = new_pick();
+    run_on_main([id, zip, title] {
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, g_window);
         SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str());
@@ -447,30 +451,32 @@ void pick_path(bool zip, const std::string& title) {
             SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, const_cast<SDL_DialogFileFilter*>(&filter));
             SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
         }
-        SDL_ShowFileDialogWithProperties(zip ? SDL_FILEDIALOG_OPENFILE : SDL_FILEDIALOG_OPENFOLDER, picked, nullptr, props);
+        SDL_ShowFileDialogWithProperties(zip ? SDL_FILEDIALOG_OPENFILE : SDL_FILEDIALOG_OPENFOLDER, picked,
+                                         reinterpret_cast<void*>(uintptr_t(id)), props);
         SDL_DestroyProperties(props);
     });
+    return id;
 }
 
-void pick_file(const std::string& title, const char* extension) {
-    {
-        std::lock_guard lk(g_pick_lock);
-        g_pick_done = false;
-    }
-    run_on_main([title, extension] {
+uint32_t pick_file(const std::string& title, const char* extension) {
+    const uint32_t id = new_pick();
+    run_on_main([id, title, extension] {
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, g_window);
         SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str());
         SDL_DialogFileFilter filter = {extension, extension};
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, &filter);
         SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
-        SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, picked, nullptr, props);
+        SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, picked, reinterpret_cast<void*>(uintptr_t(id)), props);
         SDL_DestroyProperties(props);
     });
+    return id;
 }
 
-bool pick_result(std::string& path) {
+bool pick_result(uint32_t id, std::string& path) {
     std::lock_guard lk(g_pick_lock);
+    path.clear();
+    if (id != g_pick_id) return true;  // another request replaced it
     if (!g_pick_done) return false;
     g_pick_done = false;
     path = g_pick_path;

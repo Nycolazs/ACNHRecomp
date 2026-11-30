@@ -979,10 +979,38 @@ void set_master_volume(float) {}
 // controller_name, controller_kind: platform_android_input.cpp (the controllers set_gamepads gets)
 void rumble(float, float, uint32_t) {}
 // The folder picker and "open folder" (the settings screen's Saves page) are android/java Picker: NativeActivity gets
-// no activity results, so the picked path comes back through a file in the app's own folder.
+// no activity results, so each request's answer comes back through a file of its own in the app's own folder,
+// pick/<this process>-<request>.txt. One request of each kind (a folder, a driver, a file) can be pending: a newer one
+// of the same kind replaces it. What an answer nobody waits for any more leaves (a replaced request's, or one from a
+// process Android ended while its picker was up) is deleted before the next request.
 namespace {
-std::string pick_answer_file() { return std::string(g_app ? g_app->activity->internalDataPath : "") + "/pick_result.txt"; }
-std::atomic<bool> g_picking{false};
+enum PickKind { kPickFolder, kPickDriver, kPickFile, kPickKinds };
+struct PickRequest {
+    uint32_t id = 0;  // 0: none
+    bool failed = false;  // its picker did not start: an empty answer, so the screen does not wait forever
+    uint64_t next_look = 0;
+    std::string base;  // its files: this and .txt (the answer)
+};
+std::mutex g_pick_lock;
+PickRequest g_picks[kPickKinds];
+
+std::string pick_dir() { return std::string(g_app ? g_app->activity->internalDataPath : "") + "/pick"; }
+
+// With g_pick_lock held: every file in pick/ but the pending requests'.
+void sweep_picks() {
+    const std::string dir = pick_dir();
+    mkdir(dir.c_str(), 0700);
+    std::remove((dir + "_result.txt").c_str());  // the one file every request shared, up to 0.11.0
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        const std::string path = dir + "/" + e->d_name;
+        bool pending = e->d_type == DT_DIR;  // "." and ".."
+        for (const PickRequest& r : g_picks) pending |= r.id && path.rfind(r.base + ".", 0) == 0;
+        if (!pending) std::remove(path.c_str());
+    }
+    closedir(d);
+}
 
 bool start_picker(const char* key, const std::string& value, const char* key2 = nullptr, const std::string& value2 = "") {
     JNIEnv* env = nullptr;
@@ -1006,28 +1034,28 @@ bool start_picker(const char* key, const std::string& value, const char* key2 = 
     return true;
 }
 
-void empty_answer() {
-    std::remove(pick_answer_file().c_str());
-    if (FILE* f = std::fopen(pick_answer_file().c_str(), "w")) std::fputs("\n", f), std::fclose(f);
-    g_picking = true;
+// Starts the picker with `key` = `value`; its request's id.
+uint32_t request_pick(PickKind kind, const char* key, const std::string& value) {
+    static const std::string process = std::to_string(getpid()) + "-" + std::to_string(monotonic_ns());
+    static uint32_t last = 0;
+    std::lock_guard lk(g_pick_lock);
+    PickRequest& r = g_picks[kind];
+    r = {};
+    r.id = ++last;
+    r.base = pick_dir() + "/" + process + "-" + std::to_string(r.id);
+    sweep_picks();
+    r.failed = !(key ? start_picker(key, value, "out", r.base + ".txt") : start_picker("out", r.base + ".txt"));
+    return r.id;
 }
 }  // namespace
 
 void open_path(const std::string& path) { start_picker("open", path); }
 
-void pick_path(bool, const std::string&) {
-    std::remove(pick_answer_file().c_str());
-    g_picking = start_picker("out", pick_answer_file());
-    if (!g_picking) empty_answer();  // no picker: an empty answer, so the screen does not wait forever
-}
+uint32_t pick_path(bool, const std::string&) { return request_pick(kPickFolder, nullptr, ""); }
 
 // A GPU driver (.so, or the .zip emulators' drivers come in) copied into the game folder's drivers/ by the picker
 // activity (Picker.java): pick_result then gives "ok:<file>", "error:<why>" or "" (cancelled).
-void import_gpu_driver() {
-    std::remove(pick_answer_file().c_str());
-    g_picking = start_picker("driver", g_root + "/drivers", "out", pick_answer_file());
-    if (!g_picking) empty_answer();
-}
+uint32_t import_gpu_driver() { return request_pick(kPickDriver, "driver", g_root + "/drivers"); }
 
 void wifi_multicast(bool on) {
     static std::mutex mu;
@@ -1076,25 +1104,32 @@ void wifi_multicast(bool on) {
 // A file (the Amiibo .bin): the picker activity copies it into the game folder's amiibo/ (or the app's own files/amiibo)
 // and answers its path, "error:<why>" or "" (cancelled). It answered "" at once before, without a dialog, and nothing
 // read that answer on this platform (android_main's loop now does): "Choose .bin" did nothing (Discord, 0.11.0).
-void pick_file(const std::string&, const char* extension) {
-    std::remove(pick_answer_file().c_str());
-    g_picking = start_picker("file", g_root + "/amiibo", "out", pick_answer_file());
-    nx::log("app: file picker (.%s) %s", extension ? extension : "", g_picking ? "started" : "did not start");
-    if (!g_picking) empty_answer();
+uint32_t pick_file(const std::string&, const char* extension) {
+    const uint32_t id = request_pick(kPickFile, "file", g_root + "/amiibo");
+    nx::log("app: file picker (.%s) requested (%u)", extension ? extension : "", id);
+    return id;
 }
 
-bool pick_result(std::string& path) {
+bool pick_result(uint32_t id, std::string& path) {
     path.clear();
-    if (!g_picking) return false;
-    FILE* f = std::fopen(pick_answer_file().c_str(), "r");
-    if (!f) return false;
-    char buf[4096];
-    size_t n = std::fread(buf, 1, sizeof buf - 1, f);
-    std::fclose(f);
-    std::remove(pick_answer_file().c_str());
-    g_picking = false;
-    path.assign(buf, n);
-    while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+    std::lock_guard lk(g_pick_lock);
+    auto r = std::find_if(std::begin(g_picks), std::end(g_picks), [id](const PickRequest& p) { return p.id == id; });
+    if (!id || r == std::end(g_picks)) return true;  // another request replaced it
+    if (!r->failed) {
+        // The settings screen asks every frame: the file is looked for 10 times a second.
+        const uint64_t now = monotonic_ns();
+        if (now < r->next_look) return false;
+        r->next_look = now + 90'000'000;
+        FILE* f = std::fopen((r->base + ".txt").c_str(), "r");
+        if (!f) return false;
+        char buf[4096];
+        size_t n = std::fread(buf, 1, sizeof buf, f);
+        std::fclose(f);
+        std::remove((r->base + ".txt").c_str());
+        path.assign(buf, n);
+        while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+    }
+    *r = {};
     return true;
 }
 
