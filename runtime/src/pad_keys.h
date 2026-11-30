@@ -9,8 +9,8 @@ namespace nx::plat {
 
 // A key that types may be the first letter of the game's text entry, which must not press a button of the pad too.
 // Unless the game reports its text entry (keyboard_state_known), the only sign of it is that the game turns a key
-// into a character; one it does not turn into one (a full text, say) looks like a key outside of it. So such a key is a
-// button only while it is held, after 120 ms and two frames presented since it was pressed (one whole frame in which
+// into a character; one it does not turn into one (a full text, say) looks like a key outside of it, and is a button
+// there too when held for long enough. So such a key is a button only while it is held, after 120 ms and two frames presented since it was pressed (one whole frame in which
 // the game could type it, also when a frame takes long), and not at all if the keys typed at any time since then:
 // that they no longer do may only be because this key gave no character. A key let go before is no button.
 //

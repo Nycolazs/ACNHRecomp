@@ -523,14 +523,16 @@ uses [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) instead, with your own cop
 Any controller that SDL3 recognises works: Xbox, PlayStation, Switch Pro Controller and Joy-Con, and generic
 gamepads. On Windows one of them plays: the first one found, until a button of another is pressed and the first one
 does not react to it. Two copies of one controller (the real one and DS4Windows' virtual one, say) count as one, and the
-first of them plays.
+first of them plays. A button the virtual copy does not have set can still come from the real controller: hide the real
+one from games to use only the copy's settings.
 
 - **Confirm / cancel layout:** Nintendo (A on the right) or Xbox/PlayStation (confirm on the bottom).
 - **Button icons:** the game's own on-screen button prompts are redrawn for Xbox, PlayStation or Switch, or match
   the connected controller automatically. The icons are generated during setup from the game's own icon font
   (`tools/make_button_glyphs.py`), so no game artwork is shipped.
 - **Keyboard:** every key can be remapped on the Controls page. Except on 2.0.7, a letter, digit, Space or punctuation
-  key set to a button has to be held for about 0.12 s, so that a name typed in the game presses no buttons. The keys
+  key set to a button has to be held for a moment (about 0.12 s, longer at a very low frame rate), so that typing a
+  name in the game presses no buttons. One exception: with the text already full, a held key still is one. The keys
   set to the sticks act at once, and so do keys that do not type (Enter, Shift, Ctrl, Tab, the arrows): set one of these
   as A to press it quickly.
 
