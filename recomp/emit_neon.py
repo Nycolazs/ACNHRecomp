@@ -70,7 +70,7 @@ class NeonOps:
         kind = "f" if fp else ("s" if signed else "u")
         d = self.regop(i, ops[0])
         if n > 1 and WHOLE.fullmatch(expr) and (bits * n == 128 or not fp):
-            t = {32: "float", 64: "double"}[bits] if fp else f"uint{bits}_t"
+            t = {32: "float", 64: "double"}.get(bits, f"uint{bits}_t") if fp else f"uint{bits}_t"
             a, b = self.regop(i, ops[1]).n, self.regop(i, ops[2]).n
             b = (f"nx::vget<{t}>(c.v[{b}])" if ops[2].vector_index == -1 else
                  f"c.v[{b}].{'f' if fp else 'u'}{bits}[{ops[2].vector_index}]")
@@ -105,7 +105,7 @@ class NeonOps:
                 return self.v_whole(d, bits, n, f"nx::vput(__builtin_convertvector(nx::vget<"
                                     f"{'int' if skind == 's' else 'uint'}32_t>(c.v[{m.n}]), nx::Vec<float>))")
             if not fp_from_int and WHOLE.fullmatch(expr):
-                t = {32: "float", 64: "double"}[bits] if fp else f"uint{bits}_t"
+                t = {32: "float", 64: "double"}.get(bits, f"uint{bits}_t") if fp else f"uint{bits}_t"
                 return self.v_whole(d, bits, n, "nx::vput(" + subst(expr, a=f"nx::vget<{t}>(c.v[{m.n}])") + ")")
         ty = {("f", 32): "float", ("f", 64): "double"}.get((kind, bits), f"{'int' if kind == 's' else 'uint'}{bits}_t")
         src = f"S.{skind}{bits}[k]" if ops[1].vector_index == -1 else f"S.{skind}{bits}[{ops[1].vector_index}]"
