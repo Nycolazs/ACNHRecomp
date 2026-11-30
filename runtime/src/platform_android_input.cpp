@@ -95,14 +95,33 @@ bool xbox_layout() {
     return xbox;
 }
 
+// Settings > Controls > Swap X and Y (input.swap_xy). Android names the face buttons by position as Xbox labels them,
+// BUTTON_X the left one and BUTTON_Y the top one, but that holds only where the system has a key layout for the
+// controller or its driver reports them the Xbox way. Linux's own codes call the top button BTN_X (BTN_NORTH) and the
+// left one BTN_Y (BTN_WEST), and Android's generic key layout turns those into BUTTON_X and BUTTON_Y: on a controller
+// whose driver follows them and that Android has no layout for, X and Y arrive swapped while A and B are right
+// (Discord, 0.10.0). Which controllers do differs between phones and Android versions, so the player chooses; the
+// desktop hosts have SDL's controller database for this.
+bool swap_xy() {
+    static uint64_t gen = ~0ull;
+    static bool swap = false;
+    if (uint64_t g = config_generation(); g != gen) {
+        gen = g;
+        swap = config_get_bool("input.swap_xy", false);
+    }
+    return swap;
+}
+
 uint64_t key_to_button(int32_t k) {
     switch (k) {
         // Android names the face buttons by position, as Xbox labels them: BUTTON_A is the bottom one, BUTTON_B the
         // right one. Console layout: bottom = Nintendo B, right = Nintendo A; Xbox layout: the other way round.
+        // BUTTON_X (left) is Nintendo Y and BUTTON_Y (top) Nintendo X with either layout, as on the desktop
+        // (platform_sdl.cpp: the Xbox layout moves A and B only); swap_xy above for controllers that say otherwise.
         case AKEYCODE_BUTTON_A: return xbox_layout() ? kA : kB;
         case AKEYCODE_BUTTON_B: return xbox_layout() ? kB : kA;
-        case AKEYCODE_BUTTON_X: return kY;
-        case AKEYCODE_BUTTON_Y: return kX;
+        case AKEYCODE_BUTTON_X: return swap_xy() ? kX : kY;
+        case AKEYCODE_BUTTON_Y: return swap_xy() ? kY : kX;
         case AKEYCODE_BUTTON_L1: return kL;
         case AKEYCODE_BUTTON_R1: return kR;
         case AKEYCODE_BUTTON_L2: return kZL;
@@ -136,8 +155,9 @@ int32_t on_input(android_app*, AInputEvent* e) {
     int32_t src = AInputEvent_getSource(e);
     if (type == AINPUT_EVENT_TYPE_KEY) {
         // The layout changed (the settings screen) while A or B was held: its release now names the other button.
-        static bool layout_was = xbox_layout();
+        static bool layout_was = xbox_layout(), swap_was = swap_xy();
         if (xbox_layout() != layout_was) layout_was = !layout_was, g_pad_buttons.buttons &= ~(kA | kB);
+        if (swap_xy() != swap_was) swap_was = !swap_was, g_pad_buttons.buttons &= ~(kX | kY);
         uint64_t b = key_to_button(AKeyEvent_getKeyCode(e));
         if (!b) return 0;
         g_gamepad = true;

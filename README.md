@@ -491,6 +491,7 @@ restart are marked on the screen. Environment variables set on the command line 
 | `audio.reverb` | `0`, `1` | `NX_AUDIO_REVERB` |
 | `audio.mute_background` | `0`, `1` | |
 | `input.layout` | `console`, `xbox` (`nintendo` is read as `console`) | |
+| `input.swap_xy` | `0`, `1` (Android: a controller whose X and Y arrive swapped) | |
 | `controls.glyphs` | `auto`, `switch`, `xbox`, `playstation` | |
 | `input.rumble` | `0`, `1` | |
 | `input.deadzone` | `5`-`50` (percent) | |
