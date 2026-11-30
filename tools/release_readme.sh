@@ -4,8 +4,10 @@
 # LICENSE-capstone*.txt (Capstone is built into the launcher and acnh_prepare; BSD 3-clause and LLVM's licence ask for
 # their notice in a binary distribution), SPEEDFIX.txt (tmouh's SpeedFix, built in with them: CC BY-NC 4.0 asks for its
 # attribution), OFL-*.txt, LICENSE-Lucide.txt and LICENSE-ProggyClean.txt (the fonts built into the launcher and acnh:
-# their licences ask for their text in the package) and, with <build>, LICENSE-mbedtls.txt (Mbed TLS is linked into acnh; Apache 2.0 asks for its licence
-# text in the package).
+# their licences ask for their text in the package), LICENSE-Ryubing.txt and LICENSE-Spv.Generator.txt (the shader
+# tool; third_party/licenses, from the commit tools/setup_acnh.py pins: change them with it) and, with <build>,
+# LICENSE-mbedtls.txt, LICENSE-zstd.txt (both linked into acnh) and LICENSE-imgui.txt (the launcher and acnh), from the
+# sources built.
 # usage: tools/release_readme.sh <folder> windows|macos|linux [<version>] [<build>]
 cd "$(dirname "$0")/.." || exit 1
 set -e
@@ -95,9 +97,11 @@ cp LICENSE "$DIR/LICENSE.txt"
 cp third_party/capstone/LICENSE.TXT "$DIR/LICENSE-capstone.txt"
 cp third_party/capstone/LICENSE_LLVM.TXT "$DIR/LICENSE-capstone-llvm.txt"
 cp prepare/recomp/acnh/SPEEDFIX.md "$DIR/SPEEDFIX.txt"
-cp assets/fonts/*.txt "$DIR/"
+cp assets/fonts/*.txt third_party/licenses/*.txt "$DIR/"
 if [ -n "$4" ]; then
   cp "$4/_deps/mbedtls-src/LICENSE" "$DIR/LICENSE-mbedtls.txt"
+  cp "$4/_deps/zstd-src/LICENSE" "$DIR/LICENSE-zstd.txt"
+  cp private/third_party/imgui/LICENSE.txt "$DIR/LICENSE-imgui.txt"  # where tools/package_release_*.sh fetch it
 fi
 {
   echo "Project Dodo release packages carry these libraries, unmodified, under their own licences:"
@@ -107,8 +111,9 @@ fi
   echo "SDL3: https://github.com/libsdl-org/SDL (zlib). Vulkan loader: https://github.com/KhronosGroup/Vulkan-Loader"
   echo "(Apache 2.0). MoltenVK: https://github.com/KhronosGroup/MoltenVK (Apache 2.0). libvpx: https://chromium.googlesource.com/webm/libvpx"
   echo "(BSD 3-clause). libvorbis and libogg: https://xiph.org (BSD 3-clause). Dear ImGui (in the launcher and the"
-  echo "settings screen): https://github.com/ocornut/imgui (MIT). Mbed TLS (linked into acnh, for Nextendo Online):"
-  echo "https://github.com/Mbed-TLS/mbedtls (Apache 2.0, text in LICENSE-mbedtls.txt)."
+  echo "settings screen): https://github.com/ocornut/imgui (MIT, LICENSE-imgui.txt). Mbed TLS (linked into acnh, for"
+  echo "Nextendo Online): https://github.com/Mbed-TLS/mbedtls (Apache 2.0, text in LICENSE-mbedtls.txt). Zstandard (linked"
+  echo "into acnh, for NookKit patches): https://github.com/facebook/zstd (BSD 3-clause, LICENSE-zstd.txt)."
   echo
   echo "Built into the launcher and acnh_prepare (the preparation of the game folder): Capstone 5.0.7, which the"
   echo "recompiler disassembles the game's code with (https://www.capstone-engine.org, BSD 3-clause, with LLVM's licence"
@@ -125,6 +130,7 @@ fi
   echo
   echo "The preparation's tools (tools/): zig 0.17.0 (https://ziglang.org, MIT; trimmed, its own licence and those of"
   echo "the C libraries' headers it carries are in tools/zig), which compiles the game's code; and the shader converter"
-  echo "(tools/shaders/spirv_harness): Ryujinx's shader translator (Ryubing, https://codeberg.org/Software_arch/Ryubing, MIT) with"
+  echo "(tools/shaders/spirv_harness): Ryujinx's shader translator (Ryubing, https://codeberg.org/Software_arch/Ryubing, MIT,"
+  echo "LICENSE-Ryubing.txt, which also covers a part of acnh; with its Spv.Generator, LICENSE-Spv.Generator.txt) with"
   echo "this project's extraction of the game's shaders, compiled ahead of time with .NET (https://dot.net, MIT)."
 } | sed "s/\$/${EOL%$'\n'}/" > "$DIR/THIRD-PARTY.txt"

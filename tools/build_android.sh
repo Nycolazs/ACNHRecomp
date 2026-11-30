@@ -161,6 +161,16 @@ cp "$TOOLS/zig/LICENSE" "$OUT/assets/licenses/LICENSE-zig.txt"
 cp "$TOOLS/zig-lib.zip" "$OUT/assets/zig-lib.zip"
 # The fonts built into libacnh.so (the menus'): their licences ask for their text in the package
 cp assets/fonts/*.txt "$OUT/assets/licenses/"
+# This project's and SuperMarioWonderRecomp's; the shader tool's (and a part of libacnh.so); what is linked into
+# libacnh.so (Dear ImGui, when it is, and zstd); libadrenotools' and its linkernsbypass'; the NDK's (libc++_shared.so)
+cp LICENSE "$OUT/assets/licenses/LICENSE.txt"
+cp third_party/licenses/*.txt "$OUT/assets/licenses/"
+IMGUI=private/third_party/imgui
+[ ! -f "$IMGUI/imgui.cpp" ] || cp "$IMGUI/LICENSE.txt" "$OUT/assets/licenses/LICENSE-imgui.txt"
+cp "$BUILD/_deps/zstd-src/LICENSE" "$OUT/assets/licenses/LICENSE-zstd.txt"
+cp "$BUILD/_deps/adrenotools-src/LICENSE" "$OUT/assets/licenses/LICENSE-adrenotools.txt"
+cp "$BUILD/_deps/adrenotools-src/lib/linkernsbypass/LICENSE" "$OUT/assets/licenses/LICENSE-linkernsbypass.txt"
+cp "$NDK/NOTICE.toolchain" "$OUT/assets/licenses/NOTICE-ndk-toolchain.txt"
 (cd "$OUT" && zip -q -r base.apk lib classes.dex && zip -q -r -0 base.apk assets)
 "$BT/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"
 KEY=private/android-debug.keystore
