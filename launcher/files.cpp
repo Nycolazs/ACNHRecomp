@@ -16,7 +16,7 @@
 #include "ini_key.h"
 #include "inputs.h"
 #include "ui/i18n.h"
-#include "x86_level.h"
+#include "library_level.h"
 
 namespace launcher {
 
@@ -580,14 +580,10 @@ fs::path game_library(const fs::path& f) {
 #endif
 }
 
-// x86-64: the level the folder's library for this computer was built at (game/<platform>/cpu.txt, gamelib.cpp); one
-// without it is from before the x86-64-v2 builds, at x86-64-v3. 0 on ARM.
+// x86-64: the level the folder's library for this computer was built at (library_level.h). 0 on ARM.
 int game_library_level(const fs::path& f) {
     if (nx::x86::host() == nx::x86::kNotX86) return 0;
-    std::string name;
-    std::ifstream(game_library(f).parent_path() / "cpu.txt") >> name;
-    const int level = nx::x86::parse(name.c_str());
-    return level ? level : nx::x86::kV3;
+    return nx::x86::library_level(game_library(f).parent_path());
 }
 
 const char* find_build(const std::string& folder, Build& out) {

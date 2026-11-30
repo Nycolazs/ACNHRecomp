@@ -3,7 +3,7 @@
 // module. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
 #include "gamelib.h"
 
-#include "x86_level.h"
+#include "library_level.h"
 
 #include <algorithm>
 #include <cctype>
@@ -568,10 +568,7 @@ int library_x86_level(const std::string& out, const std::string& target) {
     const Target* t = find_target(target);
     std::error_code ec;
     if (!t || !x86_target(*t) || !fs::exists(u8p(out) / "game" / t->name / t->lib_name, ec)) return 0;
-    std::string name;
-    std::ifstream(u8p(out) / "game" / t->name / "cpu.txt") >> name;
-    const int level = nx::x86::parse(name.c_str());
-    return level ? level : nx::x86::kV3;
+    return nx::x86::library_level(u8p(out) / "game" / t->name);
 }
 
 bool library_current(const std::string& out, const std::string& target, const std::string& build_id, int x86_level) {

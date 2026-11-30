@@ -12,7 +12,7 @@
 #include <string>
 
 #include "launcher.h"
-#include "x86_level.h"
+#include "library_level.h"
 
 namespace fs = std::filesystem;
 using namespace launcher;
@@ -70,21 +70,26 @@ int main(int argc, char** argv) {
             if (why && *why) std::printf("find_build: %s\n", why);
             const int host = nx::x86::host();
             // the folder's library: at this computer's level when it was prepared, above it with NX_CPU_LEVEL=2
-            std::string built;
-            for (const char* t : {"linux-x64", "windows-x64"}) std::ifstream(fs::path(with_lib) / "game" / t / "cpu.txt") >> built;
-            if (host && nx::x86::parse(built.c_str()) > host)
+            int built = 0;
+            for (const char* t : {"linux-x64", "windows-x64"})
+                if (const fs::path d = fs::path(with_lib) / "game" / t; fs::exists(d)) built = nx::x86::library_level(d);
+            if (host && built > host)
                 CHECK(why && std::string(why) == "launcher.reason.cpu_game_lib");
             else
                 CHECK(why && !*why && b.exe == player && fs::equivalent(b.data, with_lib));
-            // x86-64-v2 code is for any supported CPU; v3's, and one that does not say (before cpu.txt), needs AVX2
+            // x86-64-v2 code is for any supported CPU; any other needs AVX2: v3's, one that does not say (before
+            // cpu.txt), and a cpu.txt cut short
             for (const char* t : {"linux-x64", "windows-x64"}) {
                 if (!host || !fs::exists(fs::path(with_lib) / "game" / t)) continue;
                 const fs::path copy = fs::path(with_lib).parent_path() / "launcher_level";
                 copy_tree(with_lib, copy);
-                for (const char* level : {"x86-64-v2", "x86-64-v3", ""}) {
+                const std::pair<const char*, const char*> files[] = {{"x86-64-v2", "4 x86-64-v2"}, {"x86-64-v3", "4"},
+                    {"", "4"}, {"x86-64", "4 x86-64-v2"}};
+                for (const auto& [level, rev] : files) {
                     fs::remove(copy / "game" / t / "cpu.txt");
                     if (*level) std::ofstream(copy / "game" / t / "cpu.txt") << level << "\n";
-                    const bool runs = host >= nx::x86::kV3 || nx::x86::parse(level) == nx::x86::kV2;
+                    std::ofstream(copy / "game" / t / "rev.txt") << rev << "\n";
+                    const bool runs = host >= nx::x86::kV3 || std::string(rev) + level == "4 x86-64-v2x86-64-v2";
                     why = find_build(copy.string(), b);
                     CHECK(why && std::string(why) == (runs ? "" : "launcher.reason.cpu_game_lib"));
                 }

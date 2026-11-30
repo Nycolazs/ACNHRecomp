@@ -7,7 +7,6 @@
 #pragma once
 
 #include <cstdlib>
-#include <cstring>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #if defined(_MSC_VER)
@@ -112,15 +111,6 @@ static inline int host() { return kNotX86; }
 // "x86-64-v2" for 2 (what a game folder's game/<platform>/cpu.txt says), "" for other values
 static inline const char* name(int level) {
     return level == kV1 ? "x86-64" : level == kV2 ? "x86-64-v2" : level == kV3 ? "x86-64-v3" : "";
-}
-// The level a name gives, 0 when it is none of them
-static inline int parse(const char* s) {
-    if (!s) return 0;
-    for (int l = kV1; l <= kV3; l++)
-        if (std::strcmp(s, name(l)) == 0) return l;
-    if (std::strcmp(s, "v2") == 0) return kV2;
-    if (std::strcmp(s, "v3") == 0) return kV3;
-    return 0;
 }
 
 }  // namespace nx::x86
