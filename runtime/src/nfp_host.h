@@ -6,6 +6,7 @@
 #include <string>
 
 #include "amiibo_decode.h"
+#include "types/nfp.h"
 
 namespace nx {
 struct CPU;
@@ -22,11 +23,6 @@ void sync_activate_event_after_attach();
 // games match GetNpadId against the npad that asked for the scan (ACNH: DeviceNotFound 0x8073 when none does).
 constexpr uint32_t kVirtualNpadId = 0;
 constexpr uint64_t kVirtualDeviceHandle = kVirtualNpadId;
-
-constexpr uint32_t kApplicationAreaSize = uint32_t(amiibo::kApplicationAreaDataSize);
-constexpr size_t kNfpDataSize = 0x298;
-constexpr size_t kRegisterInfoSize = 0x100;
-constexpr size_t kRegisterInfoPrivateSize = 0x120;
 
 // Loads an NTAG215 Amiibo .bin dump. The NFP reader uses its clear UID/model ID; encrypted settings and app data are
 // not consumed by ACNHRecomp.

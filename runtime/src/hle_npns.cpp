@@ -32,11 +32,13 @@
 #include <mbedtls/base64.h>
 #include <mbedtls/ssl.h>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "ipc.h"
 #include "ldn_net.h"
 #include "nextendo.h"
+#include "types/npns.h"
 
 namespace nx {
 
@@ -46,8 +48,6 @@ bool nextendo_peer_pinned(const mbedtls_ssl_context* ssl, const std::string& hos
 
 namespace {
 
-constexpr size_t kRecordSize = 0x10a0;
-constexpr size_t kPayloadAt = 0xa0, kPayloadMax = kRecordSize - kPayloadAt;
 constexpr uint32_t kNothingToReceive = (3u << 9) | 154u;  // 0x69a: what the game's receive loop stops on
 
 struct Watched {
@@ -282,20 +282,21 @@ uint32_t receive(IpcCtx& c) {
     const std::string json = std::move(g_queue.front());
     g_queue.pop_front();
     if (g_queue.empty()) g_event->signaled = false;
-    if (!out.addr || out.size < kRecordSize) {
-        log("npns: receive buffer of %llu bytes, %zu expected", (unsigned long long)out.size, kRecordSize);
+    if (!out.addr || out.size < sizeof(NotificationData)) {
+        log("npns: receive buffer of %llu bytes, %zu expected", (unsigned long long)out.size,
+            sizeof(NotificationData));
         return kNothingToReceive;
     }
-    unsigned char b64[kPayloadMax];
+    unsigned char b64[sizeof NotificationData::payload];
     size_t len = 0;
     if (mbedtls_base64_encode(b64, sizeof b64, &len, reinterpret_cast<const unsigned char*>(json.data()),
                               json.size()) != 0)
         return kNothingToReceive;
-    auto* rec = reinterpret_cast<uint8_t*>(out.addr);  // the header the game filled (+0x0, +0x4) stays
-    std::memset(rec + 0x6, 0, kRecordSize - 0x6);
-    const uint16_t n = uint16_t(len);
-    std::memcpy(rec + 0x6, &n, 2);
-    std::memcpy(rec + kPayloadAt, b64, len);
+    auto* data = as<NotificationData>(out.addr);  // what the game filled stays
+    data->payload_length = uint16_t(len);
+    std::memset(data->_unk_8, 0, sizeof data->_unk_8);
+    std::memcpy(data->payload, b64, len);
+    std::memset(data->payload + len, 0, sizeof data->payload - len);
     return 0;
 }
 

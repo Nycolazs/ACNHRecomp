@@ -28,7 +28,11 @@ namespace nx {
 
 namespace {
 
-constexpr size_t kNiBssid = 0x20, kNiNodeCount = 0x67, kNiNodes = 0x68, kNodeIp = 0, kNodeMac = 4;
+static_assert(sizeof(ldn::NetworkInfo) == kInfoSize && sizeof(ldn::NodeInfo) == kNodeSize);
+
+// A packet's body as the NetworkInfo it carries (the types are packed: any buffer will do)
+ldn::NetworkInfo& info_of(std::vector<uint8_t>& body) { return *reinterpret_cast<ldn::NetworkInfo*>(body.data()); }
+
 // A virtual LAN may lose a search's first datagrams or answer late (a relay, a tunnel set up on first use): online.join's
 // addresses that have not answered are asked again every kScanMs, for kScanRounds rounds at most.
 constexpr int kScanRounds = 3;
@@ -53,19 +57,13 @@ std::thread g_udp_thread;
 std::atomic<bool> g_udp_stop{false};
 
 struct Found {
-    uint8_t info[kInfoSize];
+    ldn::NetworkInfo info;
     uint32_t from;  // where the answer came from: the host's address on a virtual LAN when its node says another
     uint16_t port;
 };
 std::mutex g_found_lock;
 std::vector<Found> g_found;
 bool g_scanning = false;
-
-uint32_t get32(const uint8_t* p) {
-    uint32_t v;
-    std::memcpy(&v, p, 4);
-    return v;
-}
 
 bool send_packet(Peer& p, uint8_t type, const void* data, size_t n) {
     const std::vector<uint8_t> f = lan_packet(type, data, n);
@@ -130,8 +128,8 @@ void udp_reader() {
                     log("ldn: Scan from %s ignored: not a local network's address", addr_text(from).c_str());
                 continue;
             }
-            uint8_t info[kInfoSize];
-            if (!ldn_link_info(info)) {
+            ldn::NetworkInfo info;
+            if (!ldn_link_info(&info)) {
                 // A station hears its own broadcast: only another computer's search is worth a line.
                 if (worth_logging(from_ip, kSeenClosed) && route_address(from_ip) != from_ip)
                     log("ldn: Scan from %s not answered: no island is open here", addr_text(from).c_str());
@@ -139,9 +137,9 @@ void udp_reader() {
             }
             // Before anyone joins, the host's node holds this computer's address towards the asker: on a virtual LAN
             // (Tailscale, ZeroTier) that is the virtual one, where the game's UDP must go, not the default route's.
-            if (!lan_bind_ip() && info[kNiNodeCount] == 1)
-                if (const uint32_t own = route_address(from_ip)) std::memcpy(info + kNiNodes + kNodeIp, &own, 4);
-            const std::vector<uint8_t> p = lan_packet(kScanResp, info, kInfoSize);
+            if (!lan_bind_ip() && info.ldn.node_count == 1)
+                if (const uint32_t own = route_address(from_ip)) info.ldn.nodes[0].ipv4_address = own;
+            const std::vector<uint8_t> p = lan_packet(kScanResp, &info, sizeof info);
             const bool sent = sendto(g_udp, reinterpret_cast<const char*>(p.data()), int(p.size()), 0,
                                      reinterpret_cast<const sockaddr*>(&from), sizeof from) == int(p.size());
             const int err = sent ? 0 : sock_error();
@@ -151,14 +149,14 @@ void udp_reader() {
                     log("ldn: Scan from %s: the answer was not sent (error %d)", addr_text(from).c_str(), err);
             } else if (worth_logging(from_ip, kSeenAnswered, &n))
                 log("ldn: Scan from %s answered, host node address %s (%u so far)", addr_text(from).c_str(),
-                    ip_text(get32(info + kNiNodes + kNodeIp)).c_str(), n);
+                    ip_text(info.ldn.nodes[0].ipv4_address).c_str(), n);
         } else if (type == kScanResp && body.size() == kInfoSize) {
             {
                 std::lock_guard lk(g_found_lock);
                 if (g_scanning && g_found.size() >= 64) continue;  // a flood of answers: the search keeps its first ones
                 if (g_scanning) {
                     Found f;
-                    std::memcpy(f.info, body.data(), kInfoSize);
+                    std::memcpy(&f.info, body.data(), sizeof f.info);
                     f.from = from_ip;
                     f.port = ntohs(from.sin_port);
                     g_found.push_back(f);
@@ -266,7 +264,8 @@ void host_accept() {
         socklen_t ml = sizeof me;
         const uint32_t own = getsockname(fd, reinterpret_cast<sockaddr*>(&me), &ml) ? 0 : ntohl(me.sin_addr.s_addr);
         const bool connect = lan_read(fd, type, body) && type == kConnect && body.size() == kNodeSize;
-        if (connect) node = ldn_link_add_node(body.data(), lan_bind_ip() ? 0 : own);
+        if (connect)
+            node = ldn_link_add_node(*reinterpret_cast<const ldn::NodeInfo*>(body.data()), lan_bind_ip() ? 0 : own);
         if (node < 1 || node >= kMaxNodes) {  // ldn_mitm closes the connection when it is full
             if (worth_logging(ntohl(peer.sin_addr.s_addr), kSeenTcpRefused)) {
                 if (connect) log("ldn: TCP connection from %s refused: the island is full or closed", who.c_str());
@@ -291,7 +290,8 @@ void station_reader() {
     uint8_t type;
     std::vector<uint8_t> body;
     while (lan_read(p.fd, type, body))
-        if (type == kSyncNetwork && body.size() == kInfoSize && ldn_info_valid(body.data())) ldn_link_set_info(body.data());
+        if (type == kSyncNetwork && body.size() == kInfoSize && ldn_info_valid(info_of(body)))
+            ldn_link_set_info(info_of(body));
     peer_ended(p);
     if (!g_stopping) {
         log("ldn: the link to the host ended");
@@ -309,10 +309,10 @@ LinkStatus link_status() {
 }
 
 void link_push_info() {
-    uint8_t info[kInfoSize];
-    if (!ldn_link_info(info)) return;
+    ldn::NetworkInfo info;
+    if (!ldn_link_info(&info)) return;
     for (int i = 1; i < kMaxNodes; i++)
-        if (g_peers[i].alive) send_packet(g_peers[i], kSyncNetwork, info, kInfoSize);
+        if (g_peers[i].alive) send_packet(g_peers[i], kSyncNetwork, &info, sizeof info);
 }
 
 void link_host_start() {
@@ -355,7 +355,7 @@ void link_stop() {
     g_stopping = false;
 }
 
-int link_scan(uint8_t* out, int max, const uint8_t* filter) {
+int link_scan(ldn::NetworkInfo* out, int max, const uint8_t* filter) {
     if (!udp_open()) return 0;
     {
         std::lock_guard lk(g_found_lock);
@@ -384,7 +384,7 @@ int link_scan(uint8_t* out, int max, const uint8_t* filter) {
         for (const sockaddr_in& a : join) {
             const uint32_t t = ntohl(a.sin_addr.s_addr);
             bool heard = false;
-            for (const Found& f : g_found) heard |= f.from == t || get32(f.info + kNiNodes + kNodeIp) == t;
+            for (const Found& f : g_found) heard |= f.from == t || f.info.ldn.nodes[0].ipv4_address == t;
             if (!heard) v.push_back(a);
         }
         return v;
@@ -407,14 +407,16 @@ int link_scan(uint8_t* out, int max, const uint8_t* filter) {
         for (size_t i = 0; i < g_found.size(); i++) {
             Found& f = g_found[i];
             bool seen = false;  // its answer to another round, or to the broadcast
-            for (size_t j = 0; j < i; j++) seen |= !std::memcmp(g_found[j].info + kNiBssid, f.info + kNiBssid, 6);
+            for (size_t j = 0; j < i; j++) seen |= !std::memcmp(g_found[j].info.common.bssid, f.info.common.bssid, 6);
             if (seen) continue;
-            const bool ours = !std::memcmp(f.info, filter, 8) && ldn_info_valid(f.info);  // not another game's, nonsense
+            // Not another game's (the filter starts with the local communication id), not nonsense
+            const bool ours = !std::memcmp(&f.info.network_id.intent_id.local_communication_id, filter, 8) &&
+                              ldn_info_valid(f.info);
             answers += (answers.empty() ? "" : ", ") + addr_text(ipv4(f.from, f.port));
             answers += ours ? " \"" + ldn_island_name(f.info) + "\"" : " (another game's)";
             if (!ours || count >= max) continue;
             kept.push_back(f);
-            std::memcpy(out + size_t(count++) * kInfoSize, f.info, kInfoSize);
+            out[count++] = f.info;
         }
         g_found = kept;  // for link_join
     }
@@ -423,16 +425,16 @@ int link_scan(uint8_t* out, int max, const uint8_t* filter) {
     return count;
 }
 
-int link_join(const uint8_t* bssid, uint8_t* node, uint8_t* info) {
+int link_join(const uint8_t* bssid, ldn::NodeInfo* node, ldn::NetworkInfo* info) {
     Found f;
     {
         std::lock_guard lk(g_found_lock);
         size_t i = 0;
-        while (i < g_found.size() && std::memcmp(g_found[i].info + kNiBssid, bssid, 6)) i++;
+        while (i < g_found.size() && std::memcmp(g_found[i].info.common.bssid, bssid, 6)) i++;
         if (i == g_found.size()) return -1;
         f = g_found[i];
     }
-    const uint32_t host = get32(f.info + kNiNodes + kNodeIp);
+    const uint32_t host = f.info.ldn.nodes[0].ipv4_address;
     g_stopping = false;
     Peer& p = g_peers[0];
     if (p.reader.joinable()) p.reader.join();
@@ -453,19 +455,20 @@ int link_join(const uint8_t* bssid, uint8_t* node, uint8_t* info) {
     const uint32_t own = lan_bind_ip() ? lan_bind_ip() : route_address(used);
     log("ldn: TCP connected to the host at %s, this computer %s", addr_text(ipv4(used, kLanPort)).c_str(),
         ip_text(own).c_str());
-    std::memcpy(node + kNodeIp, &own, 4);
+    node->ipv4_address = own;
     no_delay(fd);
     set_timeout(fd, kHandshakeMs);
     p.fd = fd;
     uint8_t type = 0;
     std::vector<uint8_t> body;
-    if (send_packet(p, kConnect, node, kNodeSize)) {
+    if (send_packet(p, kConnect, node, sizeof *node)) {
         while (lan_read(fd, type, body)) {  // the first SyncNetwork: nothing else comes before the reader starts
-            if (type != kSyncNetwork || body.size() != kInfoSize || !ldn_info_valid(body.data())) continue;
+            if (type != kSyncNetwork || body.size() != kInfoSize || !ldn_info_valid(info_of(body))) continue;
+            const ldn::NetworkInfo& got = info_of(body);
             for (int i = 1; i < kMaxNodes; i++) {
-                const uint8_t* n = body.data() + kNiNodes + size_t(i) * kNodeSize;
-                if (std::memcmp(n + kNodeMac, node + kNodeMac, 6) || get32(n + kNodeIp) != own) continue;
-                std::memcpy(info, body.data(), kInfoSize);
+                const ldn::NodeInfo& n = got.ldn.nodes[i];
+                if (std::memcmp(n.mac_address, node->mac_address, 6) || n.ipv4_address != own) continue;
+                *info = got;
                 set_timeout(fd, 0);
                 p.alive = true;
                 p.reader = std::thread(station_reader);

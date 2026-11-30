@@ -4,6 +4,7 @@
 #include <string>
 
 #include "ldn_lan.h"
+#include "types/ldn.h"
 
 namespace nx {
 
@@ -26,10 +27,10 @@ void vsock_reset();  // the session is over: no socket stays open for the next o
 void link_host_start();
 void link_stop();           // host or station: every connection ends (no lock of hle_ldn.cpp held)
 void link_push_info();      // host: the NetworkInfo to every station
-int link_scan(uint8_t* out, int max, const uint8_t* filter);  // NetworkInfos of hosts nearby: how many
+int link_scan(ldn::NetworkInfo* out, int max, const uint8_t* filter);  // hosts nearby: how many
 // Joins the host of the scanned network with this BSSID, as this node (its address filled in here): the node it got,
 // and the NetworkInfo; -1 on failure.
-int link_join(const uint8_t* bssid, uint8_t* node, uint8_t* info);
+int link_join(const uint8_t* bssid, ldn::NodeInfo* node, ldn::NetworkInfo* info);
 
 // What the settings screen shows.
 struct LinkStatus {
@@ -39,14 +40,14 @@ struct LinkStatus {
 LinkStatus link_status();
 
 // What the link asks hle_ldn.cpp.
-bool ldn_link_info(uint8_t* out);           // the hosted network's NetworkInfo
-// host: a station's NodeInfo (0x40) in a free slot: its number, or -1. own_ip: this computer's address on the station's
+bool ldn_link_info(ldn::NetworkInfo* out);  // the hosted network's
+// host: a station's node in a free slot: its number, or -1. own_ip: this computer's address on the station's
 // connection, which becomes the host's node address when it is the first station (0: keep it).
-int ldn_link_add_node(const uint8_t* node, uint32_t own_ip);
+int ldn_link_add_node(const ldn::NodeInfo& node, uint32_t own_ip);
 void ldn_link_remove_node(int node);
-void ldn_link_set_info(const uint8_t* info);  // station: the host's new NetworkInfo
-void ldn_link_lost();                         // station: the host is gone
+void ldn_link_set_info(const ldn::NetworkInfo& info);  // station: the host's new one
+void ldn_link_lost();                                  // station: the host is gone
 // A NetworkInfo from the network: whether its sizes and counts make sense (strings get terminated).
-bool ldn_info_valid(uint8_t* info);
+bool ldn_info_valid(ldn::NetworkInfo& info);
 
 }  // namespace nx

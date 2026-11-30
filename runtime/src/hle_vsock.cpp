@@ -18,6 +18,7 @@
 #include <vector>
 // The design follows MHGURecomp (morerokk, MIT): runtime/net/ldn.c and vsock.c, docs/STATUS.md "Local Play over IP".
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "hle_hostnet.h"
@@ -101,23 +102,21 @@ Sock* get(int fd) {
     return i >= 0 && i < kMaxSocks && g_socks[i].used ? &g_socks[i] : nullptr;
 }
 
-// SockAddr: length, family, port and address big-endian.
 bool read_addr(uint64_t a, uint64_t len, uint32_t& ip, uint16_t& port) {
-    if (!a || len < 8) return false;
-    const auto* b = reinterpret_cast<const uint8_t*>(a);
-    port = uint16_t(b[2] << 8 | b[3]);
-    ip = uint32_t(b[4]) << 24 | uint32_t(b[5]) << 16 | uint32_t(b[6]) << 8 | b[7];
+    if (!a || len < offsetof(SockAddrIn, _zero_8)) return false;
+    const auto* sa = as<const SockAddrIn>(a);
+    port = ntohs(sa->port);
+    ip = ntohl(sa->address);
     return true;
 }
 
 void write_addr(uint64_t a, uint64_t plen, uint32_t ip, uint16_t port) {
     if (!a) return;
-    const uint8_t b[16] = {16, 2, uint8_t(port >> 8), uint8_t(port), uint8_t(ip >> 24), uint8_t(ip >> 16),
-                           uint8_t(ip >> 8), uint8_t(ip)};
+    const SockAddrIn sa = {sizeof sa, kAfInet, htons(port), htonl(ip), {}};
     auto* len = reinterpret_cast<uint32_t*>(plen);
-    const uint32_t n = len ? *len : 16;
-    std::memcpy(reinterpret_cast<void*>(a), b, n < 16 ? n : 16);
-    if (len) *len = 16;
+    const uint32_t room = len ? *len : uint32_t(sizeof sa);
+    std::memcpy(reinterpret_cast<void*>(a), &sa, room < sizeof sa ? room : sizeof sa);
+    if (len) *len = sizeof sa;
 }
 
 void close_real(Sock& s) {  // g_mu held; its reader sees gen change and stops
@@ -378,11 +377,11 @@ void RecvFrom_(CPU& c) {
     ret(c, do_recv(int(c.x[0]), reinterpret_cast<void*>(c.x[1]), c.x[2], int(c.x[3]), c.x[4], c.x[5]));
 }
 
-// Poll(PollFd*, count, timeout ms): PollFd is the fd, then the events and the returned events (s16 each).
+// Poll(PollFd*, count, timeout ms)
 void Poll_(CPU& c) {
     if (hostnet_active() && !ldn_enabled()) return hostnet_Poll(c);
     if (!ldn_enabled()) return ret(c, fail(kENETDOWN));
-    auto* fds = reinterpret_cast<uint8_t*>(c.x[0]);
+    auto* fds = as<PollFd>(c.x[0]);
     const uint64_t n = c.x[1];
     const int timeout = int(c.x[2]);
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout > 0 ? timeout : 0);
@@ -390,13 +389,10 @@ void Poll_(CPU& c) {
     for (;;) {
         int ready = 0;
         for (uint64_t i = 0; i < n; i++) {
-            uint8_t* pf = fds + i * 8;
-            int32_t fd;
-            uint16_t ev, re = 0;
-            std::memcpy(&fd, pf, 4);
-            std::memcpy(&ev, pf + 4, 2);
-            if (fd >= 0) {
-                const Sock* s = get(fd);
+            const uint16_t ev = fds[i].events;
+            uint16_t re = 0;
+            if (fds[i].fd >= 0) {
+                const Sock* s = get(fds[i].fd);
                 if (!s) {
                     re = kPollNval;
                 } else {
@@ -404,7 +400,7 @@ void Poll_(CPU& c) {
                     re |= ev & kPollOut;
                 }
             }
-            std::memcpy(pf + 6, &re, 2);
+            fds[i].revents = re;
             if (re) ready++;
         }
         if (ready || timeout == 0) return ret(c, ready);

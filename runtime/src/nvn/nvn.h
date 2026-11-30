@@ -22,9 +22,11 @@
 #include <thread>
 #include <vector>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "vk_bridge.h"  // Vulkan headers without prototypes; the dispatch table is vk_gen.h
+#include "types/nvn.h"
 
 namespace nx::nvn {
 

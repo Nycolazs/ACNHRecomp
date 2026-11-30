@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "acnh_types.h"
 #include "config.h"
 #include "kernel.h"
 #include "nvn_shaders.h"
@@ -173,10 +174,10 @@ void lookat_update(CPU& c) {
     if (!temporal_on()) return;
     const uint64_t cam = c.x[0];
     if (cam < kHeapBase || cam >= kHeapBase + heap_size()) return;
-    const float* f = reinterpret_cast<const float*>(cam + 0x38);
+    const auto* camera = as<sead::LookAtCamera>(cam);
     std::lock_guard lk(g_cam_lock);
     LookAt& l = g_lookats[cam];
-    std::memcpy(l.pos, f, 12), std::memcpy(l.at, f + 3, 12), std::memcpy(l.up, f + 6, 12);
+    std::memcpy(l.pos, camera->pos, 12), std::memcpy(l.at, camera->at, 12), std::memcpy(l.up, camera->up, 12);
     l.lr = c.x[30] - kModuleBase, l.updates++, l.present = g_present.load(std::memory_order_relaxed);
 }
 
@@ -271,10 +272,10 @@ void temporal_projection(uint64_t object, float base_x, float base_y, float (&ou
     const float jx = g_jx.load(std::memory_order_relaxed), jy = g_jy.load(std::memory_order_relaxed);
     const float w = float(g_scene_w.load(std::memory_order_relaxed)), h = float(g_scene_h.load(std::memory_order_relaxed));
     out[0] = base_x - jx / w, out[1] = base_y + jy / h;
-    const float* f = reinterpret_cast<const float*>(object + 0x98);
+    const auto* proj = as<sead::PerspectiveProjection>(object);
     std::lock_guard lk(g_cam_lock);
     Proj& p = g_projs[object];
-    p.n = f[0], p.f = f[1], p.tan_half = f[5], p.aspect = f[6];
+    p.n = proj->near_z, p.f = proj->far_z, p.tan_half = proj->tan_half_fovy, p.aspect = proj->aspect;
     p.base_x = base_x, p.base_y = base_y, p.jx = jx, p.jy = jy;
     p.present = g_present.load(std::memory_order_relaxed), p.updates++;
 }

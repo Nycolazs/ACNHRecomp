@@ -7,6 +7,7 @@
 #include <mutex>
 #include <utility>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "kernel.h"
@@ -84,12 +85,12 @@ void write_be32(uint8_t* p, uint32_t v) {
     p[3] = uint8_t(v);
 }
 
-// nn::util::Date in guest memory: u16 year (native LE), u8 month, u8 day; plain stores year as BE u16.
-void write_guest_date(uint8_t* dest, const uint8_t* src) {
-    const uint16_t year = uint16_t(uint16_t(src[0]) << 8) | src[1];
-    st<uint16_t>(reinterpret_cast<uint64_t>(dest), year);
-    dest[2] = src[2];
-    dest[3] = src[3];
+uint16_t be16(const uint8_t* p) { return uint16_t(uint16_t(p[0]) << 8 | p[1]); }
+
+uint64_t be64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v = v << 8 | p[i];
+    return v;
 }
 
 }  // namespace
@@ -226,80 +227,60 @@ bool on_open_application_area(uint32_t access_id) {
 }
 
 void fill_tag_info(void* out) {
-    if (!out) return;
-    std::memset(out, 0, 0x58);
+    auto* t = static_cast<TagInfo*>(out);
+    if (!t) return;
+
+    std::memset(t, 0, sizeof *t);
     std::lock_guard lk(g_lock);
     if (!tag_data_ready_locked()) return;
-    auto* p = static_cast<uint8_t*>(out);
-    // nn::nfp::TagInfo (yuzu / Ryujinx): u8 uuid[10], u8 uuid_length, reserved[0x15], u32 protocol, u32 tag_type.
-    // ACNH (main_01D23A50) reads uuid_length at +0xA and formats that many uuid bytes.
-    const uint8_t len = g_decoded.uid_length;
-    std::memcpy(p, g_decoded.uid, len);
-    p[0xA] = len;
-    st<uint32_t>(reinterpret_cast<uint64_t>(p + 0x20), 1u);  // NfcProtocol TypeA
-    st<uint32_t>(reinterpret_cast<uint64_t>(p + 0x24), 2u);  // TagType Type2 (NTAG215)
+
+    std::memcpy(t->uuid, g_decoded.uid, g_decoded.uid_length);
+    t->uuid_length = g_decoded.uid_length;
+    t->protocol = 1;  // TypeA
+    t->tag_type = 2;  // Type2 (NTAG215)
 }
 
 void fill_model_info(void* out) {
-    if (!out) return;
-    std::memset(out, 0, 0x40);
+    auto* info = static_cast<ModelInfo*>(out);
+    if (!info) return;
+
+    *info = {};
     std::lock_guard lk(g_lock);
     if (!tag_data_ready_locked()) return;
+
     const amiibo::AmiiboModelInfo& m = g_decoded.model;
-    auto* p = static_cast<uint8_t*>(out);
-    // nn::nfp::ModelInfo (Switch SDK / Ryujinx): u16 characterId, u8 variant, u8 series, u16 modelNumber, u8 type.
-    // CharacterId ushort is byte-swapped so guest LE memory matches tag order (e.g. 0x0267 -> bytes 02 67).
-    const uint16_t character_id_field = uint16_t((m.character_id >> 8) | (m.character_id << 8));
-    st<uint16_t>(reinterpret_cast<uint64_t>(p), character_id_field);
-    p[2] = m.character_variant;
-    p[3] = m.series;
-    st<uint16_t>(reinterpret_cast<uint64_t>(p + 4), m.model_number);
-    p[6] = m.amiibo_type;
+    info->character_id[0] = uint8_t(m.character_id >> 8);  // e.g. 0x0267: 02 67
+    info->character_id[1] = uint8_t(m.character_id);
+    info->character_variant = m.character_variant;
+    info->series = m.series;
+    info->model_number = m.model_number;
+    info->type = m.amiibo_type;
     if (nfp_trace_enabled())
         log("nfp: ModelInfo char=0x%04X series=%u model=%u type=%u", m.character_id, m.series, m.model_number,
             m.amiibo_type);
 }
 
+// The Mii, the date, the nickname and the font region are all in the tag's encrypted part, which stays zero without
+// the keys (PlainData)
 void fill_register_info(void* out) {
-    if (!out) return;
-    std::memset(out, 0, kRegisterInfoSize);
-    std::lock_guard lk(g_lock);
-    if (!tag_data_ready_locked()) return;
-    const uint8_t* pl = g_decoded.plain.data();
-    auto* p = static_cast<uint8_t*>(out);
-    // nn::nfp::RegisterInfo: CharInfo 0x60, Date firstWriteDate, ArrayString name, fontRegion.
-    std::memcpy(p, pl + 0x30, 0x60);
-    write_guest_date(p + 0x60, pl + 0x54);
-    std::memcpy(p + 0x64, pl + 0x70, 0x14);
-    p[0x78] = pl[0x84];
+    if (out) *static_cast<RegisterInfo*>(out) = {};
 }
 
 void fill_register_info_private(void* out) {
-    if (!out) return;
-    std::memset(out, 0, kRegisterInfoPrivateSize);
-    std::lock_guard lk(g_lock);
-    if (!tag_data_ready_locked()) return;
-    const uint8_t* pl = g_decoded.plain.data();
-    auto* p = static_cast<uint8_t*>(out);
-    std::memcpy(p, pl + 0x30, 0x60);
-    write_guest_date(p + 0x60, pl + 0x54);
-    std::memcpy(p + 0x64, pl + 0x70, 0x14);
-    p[0x78] = pl[0x84];
-    std::memcpy(p + kRegisterInfoSize, pl + 0x90, kRegisterInfoPrivateSize - kRegisterInfoSize);
+    if (out) std::memset(out, 0, kRegisterInfoPrivateSize);
 }
 
 void fill_common_info(void* out) {
-    if (!out) return;
-    std::memset(out, 0, 0x40);
+    auto* info = static_cast<CommonInfo*>(out);
+    if (!info) return;
+
+    *info = {};
     std::lock_guard lk(g_lock);
     if (!tag_data_ready_locked()) return;
-    const uint8_t* pl = g_decoded.plain.data();
-    auto* p = static_cast<uint8_t*>(out);
-    // nn::nfp::CommonInfo: last_write_date, write_counter u16, version, pad, application_area_size.
-    write_guest_date(p, pl + 0x58);
-    st<uint16_t>(reinterpret_cast<uint64_t>(p + 4), uint16_t(uint16_t(pl[0x29]) << 8) | pl[0x2A]);
-    st<uint16_t>(reinterpret_cast<uint64_t>(p + 6), 1);  // version (Ryujinx VirtualAmiibo default)
-    st<uint32_t>(reinterpret_cast<uint64_t>(p + 8), kApplicationAreaSize);
+
+    info->write_counter = be16(g_decoded.plain.write_counter);  // the date is encrypted
+    info->version = 1;  // Ryujinx VirtualAmiibo's default
+    info->application_area_size = kApplicationAreaSize;
 }
 
 bool tag_has_application_area() {
@@ -308,52 +289,48 @@ bool tag_has_application_area() {
 }
 
 void fill_admin_info(void* out) {
-    if (!out) return;
-    std::memset(out, 0, 0x20);
+    auto* info = static_cast<AdminInfo*>(out);
+    if (!info) return;
+
+    *info = {};
     std::lock_guard lk(g_lock);
     if (!tag_data_ready_locked()) return;
-    auto* p = static_cast<uint8_t*>(out);
-    uint64_t program_id = 0;
-    const uint8_t* pid = g_decoded.plain.data() + 0xAC;
-    for (int i = 0; i < 8; i++) program_id = (program_id << 8) | pid[i];
-    st<uint64_t>(reinterpret_cast<uint64_t>(p), program_id);
-    st<uint32_t>(reinterpret_cast<uint64_t>(p + 8), g_decoded.application_area_id);
-    uint8_t flags = uint8_t((g_decoded.plain[0x2C] >> 4) & 0x0F);
+
+    info->application_id = be64(g_decoded.plain.title_id);
+    info->access_id = g_decoded.application_area_id;
+
+    uint8_t flags = uint8_t(g_decoded.plain.flags >> 4);
     if (flags == 0) flags = 0x02;
     if (g_decoded.app_area_initialized) flags |= 0x01;
-    p[0x0E] = flags;
-    p[0x0F] = 0x02;
-    p[0x10] = g_decoded.plain[0x2E];
+    info->flags = flags;
+    info->_unk_f = 0x02;
 }
 
 void fill_nfp_data(void* out) {
-    if (!out) return;
-    std::memset(out, 0, kNfpDataSize);
+    auto* data = static_cast<NfpData*>(out);
+    if (!data) return;
+
+    *data = {};
     std::lock_guard lk(g_lock);
     if (!tag_data_ready_locked()) return;
-    const uint8_t* pl = g_decoded.plain.data();
-    auto* nd = static_cast<uint8_t*>(out);
-    nd[0] = 0xA5;
-    write_be16(nd + 0x2, uint16_t(uint16_t(pl[0x29]) << 8) | pl[0x2A]);
-    write_be32(nd + 0x4, uint32_t(uint32_t(pl[0x2B]) << 24) | (uint32_t(pl[0x2C] & 0x0F) << 20));
-    write_guest_date(nd + 0x40, pl + 0x58);
-    write_be16(nd + 0x44, uint16_t(uint16_t(pl[0x29]) << 8) | pl[0x2A]);
-    nd[0x46] = 0;
-    nd[0x47] = 0;
-    st<uint32_t>(reinterpret_cast<uint64_t>(nd + 0x48), kApplicationAreaSize);
-    std::memcpy(nd + 0x80, pl + 0x30, 0x60);
-    write_guest_date(nd + 0xE8, pl + 0x54);
-    std::memcpy(nd + 0xEC, pl + 0x70, 0x14);
-    nd[0x102] = pl[0x84];
-    std::memcpy(nd + 0x180, pl + 0xAC, 8);
-    write_be32(nd + 0x188, g_decoded.application_area_id);
-    uint8_t admin_flags = uint8_t((pl[0x2C] >> 4) & 0x0F);
+
+    const amiibo::PlainData& pl = g_decoded.plain;
+    data->magic = 0xA5;
+    std::memcpy(data->tag_write_counter, pl.write_counter, sizeof pl.write_counter);
+    write_be32(data->version_and_flags, uint32_t(pl.version) << 24 | uint32_t(pl.flags & 0x0F) << 20);
+    std::memcpy(data->write_counter, pl.write_counter, sizeof pl.write_counter);  // the dates are encrypted
+    data->application_area_size = kApplicationAreaSize;
+    std::memcpy(data->mii, pl.mii, sizeof pl.mii);
+    std::memcpy(data->nickname, pl.nickname, sizeof pl.nickname);
+    std::memcpy(data->application_id, pl.title_id, sizeof pl.title_id);
+    write_be32(data->access_id, g_decoded.application_area_id);
+
+    uint8_t admin_flags = uint8_t(pl.flags >> 4);
     if (admin_flags == 0) admin_flags = 0x02;
     if (g_decoded.app_area_initialized) admin_flags |= 0x01;
-    nd[0x18E] = admin_flags;
-    nd[0x18F] = 0x02;
-    nd[0x190] = pl[0x2E];
-    std::memcpy(nd + 0x1C0, g_decoded.application_area.data(), kApplicationAreaSize);
+    data->flags = admin_flags;
+    data->_unk_18f = 0x02;
+    std::memcpy(data->application_area, g_decoded.application_area.data(), kApplicationAreaSize);
 }
 
 bool read_application_area(void* out, uint32_t size) {

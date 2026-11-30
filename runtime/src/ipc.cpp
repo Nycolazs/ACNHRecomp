@@ -5,6 +5,10 @@
 #include <mutex>
 #include <unordered_map>
 
+#include <nx/guest.h>
+
+#include "types/cmif.h"
+
 namespace nx {
 
 namespace {
@@ -192,12 +196,12 @@ uint32_t ipc_request(CPU& c, uint32_t handle, uint64_t buf, uint64_t) {
     std::shared_ptr<Service> target = sess->svc;
     uint32_t domain_cmd = 0, domain_obj = 0;
     if (sess->domain && (ctx.type == 4 || ctx.type == 6)) {
-        domain_cmd = ld<uint8_t>(raw);
-        uint32_t nobj = ld<uint8_t>(raw + 1);
-        uint32_t dsize = ld<uint16_t>(raw + 2);
-        domain_obj = ld<uint32_t>(raw + 4);
-        for (uint32_t i = 0; i < nobj; i++) ctx.in_objects.push_back(ld<uint32_t>(raw + 16 + dsize + 4 * i));
-        raw += 16;
+        const auto* h = as<DomainInHeader>(raw);
+        domain_cmd = h->type;
+        domain_obj = h->object_id;
+        raw += sizeof *h;
+        for (uint32_t i = 0; i < h->object_count; i++)  // after the data, whose size need not be a multiple of 4
+            ctx.in_objects.push_back(ld<uint32_t>(raw + h->data_size + 4 * i));
         if (domain_cmd == 2) {  // close object
             sess->dom->objects.erase(domain_obj);
             goto respond_empty;
@@ -210,9 +214,10 @@ uint32_t ipc_request(CPU& c, uint32_t handle, uint64_t buf, uint64_t) {
         target = it->second;
     }
     {
-        uint32_t magic = ld<uint32_t>(raw);
-        ctx.cmd = ld<uint32_t>(raw + 8);
-        ctx.in = reinterpret_cast<const uint8_t*>(raw + 16);
+        const auto* h = as<CmifInHeader>(raw);
+        const uint32_t magic = h->magic;
+        ctx.cmd = h->command_id;
+        ctx.in = reinterpret_cast<const uint8_t*>(h + 1);
         ctx.in_size = ndata * 4 > 32 ? ndata * 4 - 32 : 0;
         if (magic != kSFCI) {
             log("ipc: %s bad magic %08x (data_start %zu, ndata %u)", target->name.c_str(), magic, data_start, ndata);
@@ -287,15 +292,13 @@ uint32_t ipc_request(CPU& c, uint32_t handle, uint64_t buf, uint64_t) {
         uint64_t rawo = (buf + q * 4 + 15) & ~15ull;
         uint64_t o = rawo;
         if (sess->domain && (ctx.type == 4 || ctx.type == 6)) {
-            st<uint32_t>(o, uint32_t(out_obj_ids.size()));
-            o += 16;
+            as<DomainOutHeader>(o)->object_count = uint32_t(out_obj_ids.size());
+            o += sizeof(DomainOutHeader);
         }
-        st<uint32_t>(o, kSFCO);
-        st<uint32_t>(o + 4, 0);
-        st<uint32_t>(o + 8, rc);
-        st<uint32_t>(o + 12, 0);
-        std::memcpy(reinterpret_cast<void*>(o + 16), ctx.out.data(), ctx.out.size());
-        uint64_t end = o + 16 + ((ctx.out.size() + 3) & ~size_t(3));
+        *as<CmifOutHeader>(o) = {.magic = kSFCO, .result = rc};
+        o += sizeof(CmifOutHeader);
+        std::memcpy(reinterpret_cast<void*>(o), ctx.out.data(), ctx.out.size());
+        uint64_t end = o + ((ctx.out.size() + 3) & ~size_t(3));
         for (uint32_t id : out_obj_ids) {
             st<uint32_t>(end, id);
             end += 4;

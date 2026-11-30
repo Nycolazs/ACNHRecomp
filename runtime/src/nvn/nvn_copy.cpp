@@ -28,7 +28,7 @@ namespace {
 
 struct CopyInfo {
     ViewInfo src_view, dst_view;
-    int32_t src[6] = {}, dst[6] = {};
+    CopyRegion src, dst;
     uint32_t flags = 0;
 };
 
@@ -36,10 +36,8 @@ void CopyTextureToTexture(CPU& c) {
     CopyInfo info;
     info.src_view = read_view(c, c.x[2]);
     info.dst_view = read_view(c, c.x[5]);
-    for (int k = 0; k < 6; k++) {
-        info.src[k] = c.x[3] ? ld<int32_t>(c.x[3] + 4ull * k) : 0;
-        info.dst[k] = c.x[6] ? ld<int32_t>(c.x[6] + 4ull * k) : 0;
-    }
+    if (c.x[3]) info.src = *as<CopyRegion>(c.x[3]);
+    if (c.x[6]) info.dst = *as<CopyRegion>(c.x[6]);
     info.flags = uint32_t(c.x[7]);
     Cmd cmd{Cmd::CopyTextureToTexture};
     cmd.a[0] = c.x[1], cmd.a[1] = c.x[4];
@@ -71,14 +69,14 @@ uint64_t g_same_image = 0, g_same_overlap = 0;
 
 struct BufferCopyInfo {
     ViewInfo view;
-    int32_t region[6] = {};
+    CopyRegion region;
     uint32_t flags = 0;
 };
 
 void CopyBufferToTexture(CPU& c) {
     BufferCopyInfo info;
     info.view = read_view(c, c.x[3]);
-    for (int k = 0; k < 6; k++) info.region[k] = c.x[4] ? ld<int32_t>(c.x[4] + 4ull * k) : 0;
+    if (c.x[4]) info.region = *as<CopyRegion>(c.x[4]);
     info.flags = uint32_t(c.x[5]);
     Cmd cmd{Cmd::CopyBufferToTexture};
     cmd.a[0] = c.x[1], cmd.a[1] = c.x[2];
@@ -93,7 +91,7 @@ void CopyBufferToTexture(CPU& c) {
 void CopyTextureToBuffer(CPU& c) {
     BufferCopyInfo info;
     info.view = read_view(c, c.x[2]);
-    for (int k = 0; k < 6; k++) info.region[k] = c.x[3] ? ld<int32_t>(c.x[3] + 4ull * k) : 0;
+    if (c.x[3]) info.region = *as<CopyRegion>(c.x[3]);
     info.flags = uint32_t(c.x[5]);
     Cmd cmd{Cmd::CopyTextureToBuffer};
     cmd.a[0] = c.x[1], cmd.a[1] = c.x[4];
@@ -134,9 +132,10 @@ void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     uint32_t host = vk_block_bytes(dst->format);
     if (!bytes || (host && host != bytes * bw * bh) || dst->aspect != VK_IMAGE_ASPECT_COLOR_BIT)
         return skip("format stored differently on the host");
-    int32_t x = info.region[0], y = info.region[1], w = std::max(info.region[3], 1), h = std::max(info.region[4], 1);
+    int32_t x = info.region.x, y = info.region.y;
+    int32_t w = std::max(info.region.width, 1), h = std::max(info.region.height, 1);
     bool is3d = dst->view_type == VK_IMAGE_VIEW_TYPE_3D;
-    int32_t depth = std::max(info.region[5], 1);
+    int32_t depth = std::max(info.region.depth, 1);
     uint64_t rows = (uint64_t(h) + bh - 1) / bh, row = (uint64_t(w) + bw - 1) / bw * bytes;
     uint64_t size = row * rows * uint64_t(depth);
     if (size > (256ull << 20)) return skip("implausible size");
@@ -146,13 +145,14 @@ void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     // game's region went past the image's edge, which is undefined and hung the GPU on an Adreno 650.
     if (x < 0 || y < 0 || uint64_t(x) + uint64_t(w) > std::max(1u, dst->width >> level) ||
         uint64_t(y) + uint64_t(h) > std::max(1u, dst->height >> level) ||
-        (is3d && uint64_t(std::max(info.region[2], 0)) + uint64_t(depth) > std::max(1u, dst->depth >> level)))
+        (is3d && uint64_t(std::max(info.region.z, 0)) + uint64_t(depth) > std::max(1u, dst->depth >> level)))
         return skip("region past the image's edge");
-    uint32_t layer = is3d ? 0 : std::min<uint32_t>(uint32_t(std::max(info.region[2], 0)) + info.view.min_layer, dst->layers - 1);
+    uint32_t layer = is3d ? 0 : std::min<uint32_t>(uint32_t(std::max(info.region.z, 0)) + info.view.min_layer,
+                                                   dst->layers - 1);
     VkBufferImageCopy r{};
     r.bufferOffset = u.offset;
     r.imageSubresource = {dst->aspect, level, layer, is3d ? 1u : std::min<uint32_t>(uint32_t(depth), dst->layers - layer)};
-    r.imageOffset = {x, y, is3d ? info.region[2] : 0};
+    r.imageOffset = {x, y, is3d ? info.region.z : 0};
     r.imageExtent = {uint32_t(w), uint32_t(h), is3d ? uint32_t(depth) : 1u};
     if (to_buffer) {
         transition(cb, *dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -200,10 +200,10 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
         uint32_t count = is3d ? 1 : std::clamp<uint32_t>(uint32_t(std::max(depth, 1)), 1, img.layers - layer);
         return VkImageSubresourceLayers{aspect, level, layer, count};
     };
-    VkImageSubresourceLayers ss = sub(*src, sl, info.src[2], info.src[5], info.src_view.min_layer, s3d);
-    VkImageSubresourceLayers ds = sub(*dst, dl, info.dst[2], info.dst[5], info.dst_view.min_layer, d3d);
-    int32_t sw = std::max(info.src[3], 1), sh = std::max(info.src[4], 1);
-    int32_t dw = std::max(info.dst[3], 1), dh = std::max(info.dst[4], 1);
+    VkImageSubresourceLayers ss = sub(*src, sl, info.src.z, info.src.depth, info.src_view.min_layer, s3d);
+    VkImageSubresourceLayers ds = sub(*dst, dl, info.dst.z, info.dst.depth, info.dst_view.min_layer, d3d);
+    int32_t sw = std::max(info.src.width, 1), sh = std::max(info.src.height, 1);
+    int32_t dw = std::max(info.dst.width, 1), dh = std::max(info.dst.height, 1);
     // Resized screen targets (nvn_ultrawide.cpp): the guest's regions, scaled to each image (a blit when the two
     // scales differ).
     auto scale = [](const GpuImage& img, uint32_t level, int32_t& x, int32_t& y, int32_t& w, int32_t& h) {
@@ -212,8 +212,8 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
         uw_span(y, h, std::max(1u, img.height >> level), img.sy);
         w = std::max(w, 1), h = std::max(h, 1);
     };
-    scale(*src, sl, info.src[0], info.src[1], sw, sh);
-    scale(*dst, dl, info.dst[0], info.dst[1], dw, dh);
+    scale(*src, sl, info.src.x, info.src.y, sw, sh);
+    scale(*dst, dl, info.dst.x, info.dst.y, dw, dh);
     // Both rectangles inside their images: scaled, a region at the edge of a resized target came out as one texel
     // past it (uw_span gives width 0 there, made 1 above), and a copy or blit outside an image is undefined: on an
     // Adreno 650 it can hang the GPU. Clamped; nothing left: dropped.
@@ -226,7 +226,7 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     };
     {
         const int32_t sw0 = sw, sh0 = sh, dw0 = dw, dh0 = dh;
-        bool ok = inside(*src, sl, info.src[0], info.src[1], sw, sh) && inside(*dst, dl, info.dst[0], info.dst[1], dw, dh);
+        bool ok = inside(*src, sl, info.src.x, info.src.y, sw, sh) && inside(*dst, dl, info.dst.x, info.dst.y, dw, dh);
         // An unscaled copy keeps one size for both sides.
         if (ok && sw0 == dw0 && sh0 == dh0) sw = dw = std::min(sw, dw), sh = dh = std::min(sh, dh);
         if (!ok || sw != sw0 || sh != sh0 || dw != dw0 || dh != dh0) {
@@ -242,9 +242,9 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
         // One subresource and layer range, and the rectangles (and 3D slices) meet: Vulkan forbids it, dropped.
         bool overlap = ss.mipLevel == ds.mipLevel &&
                        ranges_meet(ss.baseArrayLayer, ss.layerCount, ds.baseArrayLayer, ds.layerCount) &&
-                       ranges_meet(info.src[0], sw, info.dst[0], dw) && ranges_meet(info.src[1], sh, info.dst[1], dh) &&
-                       (!s3d || ranges_meet(info.src[2], std::max(info.src[5], 1), info.dst[2],
-                                            std::max(info.dst[5], 1)));
+                       ranges_meet(info.src.x, sw, info.dst.x, dw) && ranges_meet(info.src.y, sh, info.dst.y, dh) &&
+                       (!s3d || ranges_meet(info.src.z, std::max(info.src.depth, 1), info.dst.z,
+                                            std::max(info.dst.depth, 1)));
         g_same_image++, g_same_overlap += overlap;
         if (g_same_image == 1 || g_same_image % 1000 == 0 || (overlap && g_same_overlap <= 5))
             log("nvn: %llu copies within one image (%llu overlapping, dropped); this one %llx level %u -> %u, "
@@ -258,14 +258,14 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     if (trace_cubes && (dst->view_type == VK_IMAGE_VIEW_TYPE_CUBE || dst->view_type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) &&
         cube_logs++ < 400)
         log("cubes: copy %llx -> %llx level %u layer %u+%u (z %d depth %d view layer %u) %dx%d", (unsigned long long)c.a[0],
-            (unsigned long long)c.a[1], ds.mipLevel, ds.baseArrayLayer, ds.layerCount, info.dst[2], info.dst[5],
-            info.dst_view.min_layer, info.dst[3], info.dst[4]);
+            (unsigned long long)c.a[1], ds.mipLevel, ds.baseArrayLayer, ds.layerCount, info.dst.z, info.dst.depth,
+            info.dst_view.min_layer, info.dst.width, info.dst.height);
     static int logged_3d = 0;
     static const bool trace_3d = std::getenv("NX_TRACE_3D") != nullptr;
     if (trace_3d && (s3d || d3d) && logged_3d++ < 24)
         log("nvn: copy %llx -> %llx with a 3D image: formats %d -> %d, %dx%d z %d depth %d layer %u+%u -> %dx%d z %d depth %d "
             "layer %u+%u", (unsigned long long)c.a[0], (unsigned long long)c.a[1], int(src->format), int(dst->format), sw,
-            sh, info.src[2], info.src[5], ss.baseArrayLayer, ss.layerCount, dw, dh, info.dst[2], info.dst[5],
+            sh, info.src.z, info.src.depth, ss.baseArrayLayer, ss.layerCount, dw, dh, info.dst.z, info.dst.depth,
             ds.baseArrayLayer, ds.layerCount);
     VkImageLayout sly = same ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     VkImageLayout dly = same ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -276,19 +276,19 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     if (src->format == dst->format && sw == dw && sh == dh && !mirror && ss.layerCount == ds.layerCount) {
         VkImageCopy r{};
         r.srcSubresource = ss, r.dstSubresource = ds;
-        r.srcOffset = {info.src[0], info.src[1], s3d ? info.src[2] : 0};
-        r.dstOffset = {info.dst[0], info.dst[1], d3d ? info.dst[2] : 0};
-        r.extent = {uint32_t(sw), uint32_t(sh), s3d ? uint32_t(std::max(info.src[5], 1)) : 1u};
+        r.srcOffset = {info.src.x, info.src.y, s3d ? info.src.z : 0};
+        r.dstOffset = {info.dst.x, info.dst.y, d3d ? info.dst.z : 0};
+        r.extent = {uint32_t(sw), uint32_t(sh), s3d ? uint32_t(std::max(info.src.depth, 1)) : 1u};
         p_vkCmdCopyImage(cb, src->image, sly, dst->image, dly, 1, &r);
     } else if (!compressed(src->format) && !compressed(dst->format) && src->aspect == dst->aspect) {
         VkImageBlit b{};
         b.srcSubresource = ss, b.dstSubresource = ds;
         ds.layerCount = ss.layerCount = std::min(ss.layerCount, ds.layerCount);
         b.srcSubresource.layerCount = b.dstSubresource.layerCount = ss.layerCount;
-        b.srcOffsets[0] = {info.src[0], info.src[1], 0};
-        b.srcOffsets[1] = {info.src[0] + sw, info.src[1] + sh, 1};
-        b.dstOffsets[0] = {info.dst[0], info.dst[1], 0};
-        b.dstOffsets[1] = {info.dst[0] + dw, info.dst[1] + dh, 1};
+        b.srcOffsets[0] = {info.src.x, info.src.y, 0};
+        b.srcOffsets[1] = {info.src.x + sw, info.src.y + sh, 1};
+        b.dstOffsets[0] = {info.dst.x, info.dst.y, 0};
+        b.dstOffsets[1] = {info.dst.x + dw, info.dst.y + dh, 1};
         if (info.flags & 4) std::swap(b.dstOffsets[0].x, b.dstOffsets[1].x);
         if (info.flags & 8) std::swap(b.dstOffsets[0].y, b.dstOffsets[1].y);
         bool linear = (info.flags & 1) && src->aspect == VK_IMAGE_ASPECT_COLOR_BIT;

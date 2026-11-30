@@ -18,6 +18,8 @@
 #include <atomic>
 #include <vector>
 #include <map>
+
+#include <nx/guest.h>
 #ifdef __linux__
 #include <dirent.h>
 #include <unistd.h>
@@ -27,6 +29,7 @@
 #include "nvn_ultrawide.h"
 #include "nvn_vk.h"
 #include "platform.h"
+#include "types/wonder.h"
 
 namespace nx {
 void svc_profile_mark(int role);
@@ -175,7 +178,7 @@ void QueueSubmitCommands(CPU& c) {  // (NVNqueue*, int count, const NVNcommandHa
             std::string hs;
             for (uint32_t k = 0; k < uint32_t(c.x[1]) && k < 8; k++) {
                 char b[24];
-                std::snprintf(b, sizeof b, " %llx", (unsigned long long)ld<uint64_t>(c.x[2] + 8 * k));
+                std::snprintf(b, sizeof b, " %llx", (unsigned long long)as<uint64_t>(c.x[2])[k]);
                 hs += b;
             }
             log("submit: queue %llx, %u lists:%s (lr %s)", (unsigned long long)c.x[0], uint32_t(c.x[1]), hs.c_str(),
@@ -224,24 +227,24 @@ void QueueSubmitCommands(CPU& c) {  // (NVNqueue*, int count, const NVNcommandHa
                 if (!line.empty()) log("submit: %*s%s", depth * 2, "", line.c_str());
             };
             for (uint32_t k = 0; k < uint32_t(c.x[1]) && k < 2; k++)
-                if (auto l = command_list(ld<uint64_t>(c.x[2] + 8 * k))) outline(*l, 0);
+                if (auto l = command_list(as<uint64_t>(c.x[2])[k])) outline(*l, 0);
         }
     }
     std::vector<std::shared_ptr<CmdList>> lists;
     static uint64_t submitted = 0, missing = 0;
     for (uint32_t k = 0; k < uint32_t(c.x[1]); k++) {
         submitted++;
-        if (auto l = command_list(ld<uint64_t>(c.x[2] + 8 * k)))
+        if (auto l = command_list(as<uint64_t>(c.x[2])[k]))
             lists.push_back(std::move(l));
         else if (++missing <= 5)
-            log("nvn: submitted handle %llx is unknown", (unsigned long long)ld<uint64_t>(c.x[2] + 8 * k));
+            log("nvn: submitted handle %llx is unknown", (unsigned long long)as<uint64_t>(c.x[2])[k]);
     }
     static const bool trace_lists = std::getenv("NX_NVN_LISTS") != nullptr;
     if (trace_lists && g_presents > 900 && g_presents < 905)
         for (uint32_t k = 0; k < uint32_t(c.x[1]); k++) {
-            auto l = command_list(ld<uint64_t>(c.x[2] + 8 * k));
+            auto l = command_list(as<uint64_t>(c.x[2])[k]);
             log("nvn list: submit %llx handle %llu (%zu cmds)", (unsigned long long)c.x[0],
-                (unsigned long long)ld<uint64_t>(c.x[2] + 8 * k), l ? l->cmds.size() : 0);
+                (unsigned long long)as<uint64_t>(c.x[2])[k], l ? l->cmds.size() : 0);
         }
     if ((submitted & 1023) == 0) log("nvn: %llu handles submitted, %llu unknown", (unsigned long long)submitted, (unsigned long long)missing);
     // NX_DEFERRED_SNAPSHOT=1: read the Deferred arrays here; by default they are read when the submit is replayed.
@@ -456,14 +459,14 @@ static void cpu_log_tick() {
 static void cpu_log_tick() {}
 #endif
 
-// Wonder's sead::GameFramework::procFrame_ override (main+e15ec) picks the interval every frame from the main
-// thread's last frame time, fw[0x118] (GetSystemTick ticks from the end of the previous present wait to the end of
-// this frame's calc and draw recording): 2 when it reaches 15.83 ms, locked after 3 slow frames, back to 1 after 15
-// fast ones (docs/nvn/DEBUG.md #43). From that call site (lr main+e16ac, x19 = the framework): a histogram of that
-// time every 600 frames, and NX_MAX_INTERVAL=1 clamps the game's own maximum to 1 (fields 0x24c/0x264/0x268).
+// Wonder's sead::GameFramework::procFrame_ override (main+e15ec) picks the interval every frame from frame_ticks: 2
+// when it reaches 15.83 ms, locked after 3 slow frames, back to 1 after 15 fast ones (docs/nvn/DEBUG.md #43). From
+// that call site (lr main+e16ac, x19 = the framework): a histogram of that time every 600 frames, and
+// NX_MAX_INTERVAL=1 clamps the game's own maximum to 1.
 void frame_time_probe(CPU& c) {
     const LoadedModule* m = module_at(c.x[30]);
     if (!m || c.x[30] - m->base != 0xe16ac || !c.x[19]) return;
+    auto* fw = as<WonderFramework>(c.x[19]);
     plat::perf_hint_thread();  // the game's main thread makes the frame too (ADPF, PLAN.md R2)
     plat::frame_thread_tick(1);
     {
@@ -483,18 +486,16 @@ void frame_time_probe(CPU& c) {
     }();
     if (cap30) {
         c.x[1] = 2;
-        st<uint32_t>(c.x[19] + 0x264, 2);
-        st<uint32_t>(c.x[19] + 0x268, 2);
+        fw->intervals[0] = fw->intervals[1] = 2;
     }
     static const char* max_env = std::getenv("NX_MAX_INTERVAL");
-    static uint32_t game_max = 0;  // the game's own maximum (fw[0x24c]), restored when the governor lets go
-    if (!game_max) game_max = ld<uint32_t>(c.x[19] + 0x24c);
+    static uint32_t game_max = 0;  // the game's own maximum, restored when the governor lets go
+    if (!game_max) game_max = fw->max_interval;
     uint32_t max = cap30 ? 0 : max_env && std::atoi(max_env) >= 1 ? uint32_t(std::atoi(max_env)) : governor_max(plat::monotonic_ns());
-    if (!max && !max_env && game_max) st<uint32_t>(c.x[19] + 0x24c, game_max);
+    if (!max && !max_env && game_max) fw->max_interval = game_max;
     if (max >= 1) {
-        st<uint32_t>(c.x[19] + 0x24c, max);
-        if (ld<uint32_t>(c.x[19] + 0x268) > max) st<uint32_t>(c.x[19] + 0x268, max);
-        if (ld<uint32_t>(c.x[19] + 0x264) > max) st<uint32_t>(c.x[19] + 0x264, max);
+        fw->max_interval = max;
+        for (uint32_t& interval : fw->intervals) interval = std::min(interval, max);
         if (int(c.x[1]) > int(max)) c.x[1] = max;
     }
     // NX_FW_PROBE=1: which words of the framework object count with the frames (study fps-unlock-1710).
@@ -504,7 +505,7 @@ void frame_time_probe(CPU& c) {
         static uint32_t changed[0xc0] = {}, sum[0xc0] = {};
         static int n = 0;
         for (int k = 0; k < 0xc0; k++) {
-            uint32_t v = ld<uint32_t>(c.x[19] + 4 * k);
+            uint32_t v = reinterpret_cast<const uint32_t*>(fw)[k];
             if (v != prev[k]) changed[k]++, sum[k] += v - prev[k];
             prev[k] = v;
         }
@@ -519,13 +520,13 @@ void frame_time_probe(CPU& c) {
         ivsum += uint32_t(c.x[1]);
         if (n % 300 == 0)
             log("fwprobe: %.2f s wall, %d frames, interval sum %llu, step %u", double(plat::monotonic_ns() - t0) / 1e9, n,
-                (unsigned long long)ivsum, ld<uint32_t>(c.x[19] + 0x260));
+                (unsigned long long)ivsum, fw->step);
     }
     // NX_CPU_LOG=1: process CPU use per 300 frames, total and by thread (Linux /proc), for the low-end study.
     static const bool cpulog = std::getenv("NX_CPU_LOG") != nullptr;
     if (cpulog) cpu_log_tick();
     static uint64_t bins[5] = {}, frames = 0;
-    double ms = double(ld<uint64_t>(c.x[19] + 0x118)) / 19200.0;
+    double ms = double(fw->frame_ticks) / 19200.0;
     // A main-thread frame over 33 ms: what it waited on (PHASE3.md I1), its CPU time, faults and switches since the
     // last call, and how much of it a memory-guard read covered (PHASE4.md H0). NX_HITCH_LINES lines at most (300).
     static int hitches = 0;

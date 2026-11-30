@@ -22,9 +22,11 @@
 #include <unistd.h>
 #endif
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "platform.h"
+#include "types/fs.h"
 #include "users.h"
 
 namespace fs = std::filesystem;
@@ -286,7 +288,7 @@ void MountRom(CPU& c) {
 
 // The save folder of the account::Uid at a guest address: user/save for the first user, user/save_<uid> for the others.
 fs::path save_dir_of(uint64_t uid_addr) {
-    uint64_t lo = ld<uint64_t>(uid_addr), hi = ld<uint64_t>(uid_addr + 8);
+    auto [lo, hi] = *as<Uid>(uid_addr);
     user_opened(lo, hi);
     return data_root() / "user" / user_save_dir(lo, hi);
 }
@@ -320,7 +322,7 @@ void Commit(CPU& c) {  // (const char* mount[, const CommitOption&])
 
 void CommitMultiple(CPU& c) {  // (const char* const* mounts, int count)
     std::string names;
-    for (int k = 0; k < int(c.x[1]) && k < 8; k++) names += (k ? ", " : "") + cstr(ld<uint64_t>(c.x[0] + 8ull * k));
+    for (int k = 0; k < int(c.x[1]) && k < 8; k++) names += (k ? ", " : "") + cstr(as<uint64_t>(c.x[0])[k]);
     log("fs: save: Commit(%s)", names.c_str());
     c.x[0] = kOk;
 }
@@ -718,11 +720,11 @@ void ReadDirectory(CPU& c) {  // (s64* out_count, DirectoryEntry* entries, Direc
     int64_t n = 0, max = int64_t(c.x[3]);
     for (; n < max && d.pos < d.entries.size(); n++, d.pos++) {
         const auto& e = d.entries[d.pos];
-        uint64_t out = c.x[1] + uint64_t(n) * 0x310;
-        std::memset(reinterpret_cast<void*>(out), 0, 0x310);
-        std::memcpy(reinterpret_cast<void*>(out), e.name.c_str(), std::min<size_t>(e.name.size(), 0x300));
-        st<int8_t>(out + 0x304, e.dir ? 0 : 1);
-        st<int64_t>(out + 0x308, e.size);
+        DirectoryEntry& out = as<DirectoryEntry>(c.x[1])[n];
+        std::memset(&out, 0, sizeof out);
+        std::memcpy(out.name, e.name.c_str(), std::min<size_t>(e.name.size(), 0x300));
+        out.type = e.dir ? 0 : 1;
+        out.size = e.size;
     }
     st<int64_t>(c.x[0], n);
     c.x[0] = kOk;
@@ -789,7 +791,7 @@ void CountAddOnContent(CPU& c) {  // int ()
 void ListAddOnContent(CPU& c) {  // int (int* out, int offset, int count)
     auto v = aoc_indexes();
     int off = int(c.x[1]), n = int(c.x[2]), k = 0;
-    for (int i = std::max(off, 0); i < int(v.size()) && k < n; i++, k++) st<int32_t>(c.x[0] + 4 * k, v[i]);
+    for (int i = std::max(off, 0); i < int(v.size()) && k < n; i++, k++) as<int32_t>(c.x[0])[k] = v[i];
     c.x[0] = uint64_t(k);
 }
 

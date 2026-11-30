@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "ldn_net.h"
+#include "types/ldn.h"
 
 namespace nx {
 
@@ -71,12 +72,12 @@ bool lan_private_ip(uint32_t ip) {
 }
 
 // The island's name in the advertise data: UTF-16 at +0x1C, 10 characters at most (seen in the game's data), to UTF-8.
-std::string ldn_island_name(const uint8_t* info) {
-    constexpr size_t kAdv = 0x26C, kName = 0x1C;
+std::string ldn_island_name(const ldn::NetworkInfo& info) {
+    constexpr size_t kName = 0x1C;
     std::string out;
     for (size_t i = 0; i < 10; i++) {
         uint16_t c;
-        std::memcpy(&c, info + kAdv + kName + i * 2, 2);
+        std::memcpy(&c, info.ldn.advertise_data + kName + i * 2, 2);
         if (!c) break;
         if (c < 0x80) {
             if (c >= 0x20) out += char(c);
@@ -153,7 +154,7 @@ AddressResult check_address(std::string item) {
             }
             if (lan_parse(in, size_t(n), type, body) && type == kScanResp && body.size() == kInfoSize) {
                 r.check = AddressCheck::Found;
-                r.island = ldn_island_name(body.data());
+                r.island = ldn_island_name(*reinterpret_cast<const ldn::NetworkInfo*>(body.data()));
                 from = addr_text(src);
                 break;
             }

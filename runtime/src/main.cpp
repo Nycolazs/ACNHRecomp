@@ -9,10 +9,12 @@
 #include <vector>
 
 #include <nx/game.h>
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "kernel.h"
 #include "platform.h"
+#include "types/module.h"
 
 #ifdef NX_GAME_DYNAMIC
 // Android: the modules' tables are in lib<game>_game.so, loaded by the platform before boot (platform_android.cpp).
@@ -75,13 +77,9 @@ NX_GAME_API void msr(CPU& c, uint32_t sysreg, uint64_t value) {
 // DT_INIT sat at +0x30 in SDK 9 and 16 modules; SDK 20 moved it (ACNH: main +0x10, sdk +0x400, subsdk0 +0x20), so it
 // is read from the module's .dynamic: the MOD0 header (offset at image +4) gives .dynamic relative to itself.
 static uint64_t dt_init(const ModuleInfo& m) {
-    uint64_t mod0 = m.base + ld<uint32_t>(m.base + 4);
-    uint64_t dyn = mod0 + int64_t(ld<int32_t>(mod0 + 4));
-    for (uint64_t p = dyn;; p += 16) {
-        int64_t tag = ld<int64_t>(p);
-        if (tag == 0) break;
-        if (tag == 12) return m.base + ld<uint64_t>(p + 8);  // DT_INIT
-    }
+    uint64_t mod0 = m.base + as<ModuleStart>(m.base)->mod0_offset;
+    for (auto* d = as<Dynamic>(mod0 + int64_t(as<Mod0>(mod0)->dynamic_offset)); d->tag; d++)
+        if (d->tag == 12) return m.base + d->value;  // DT_INIT
     return m.base + 0x30;
 }
 
@@ -127,7 +125,7 @@ static bool tdata_range(const ModuleInfo& m, uint64_t& start, uint64_t& end) {
         }
     }
     if (hi < lo || (hi - lo) / 8 + 1 < 15) return false;
-    start = ld<uint64_t>(lo + 13 * 8), end = ld<uint64_t>(lo + 14 * 8);
+    start = as<uint64_t>(lo)[13], end = as<uint64_t>(lo)[14];
     return start <= end && end - start <= 0x1000 && start >= m.base && end <= m.base + 0x10000000;
 }
 

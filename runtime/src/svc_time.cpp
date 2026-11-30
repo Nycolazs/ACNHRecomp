@@ -2,9 +2,13 @@
 #include <atomic>
 #include <ctime>
 
+#include <nx/guest.h>
+
 #include "game_clock.h"
 #include "ipc.h"
 #include "nextendo.h"
+#include "types/calendar.h"
+#include "types/clock.h"
 
 namespace nx {
 
@@ -56,22 +60,12 @@ std::atomic<bool> g_time_shm_live{false};  // set on the game's thread, read fro
 std::shared_ptr<KSharedMemory> time_shared_memory() {
     static std::shared_ptr<KSharedMemory> shm = [] {
         auto s = make_shared_memory("time", 0x1000);
-        uint64_t p = s->host;
-        // LockFreeAtomicType<SteadyClockContext> at 0x0: u32 counter, pad, value[2] {u64 internal_offset; uuid}
-        for (int k = 0; k < 2; k++) {
-            st<uint64_t>(p + 0x8 + k * 0x18, 0);
-            st<uint64_t>(p + 0x10 + k * 0x18, kSourceLo);
-            st<uint64_t>(p + 0x18 + k * 0x18, kSourceHi);
-        }
-        // Local (0x38) and network (0x80) system clocks: {s64 offset; {s64 time_point; uuid}}
-        for (uint64_t base : {0x38ull, 0x80ull})
-            for (int k = 0; k < 2; k++) {
-                uint64_t v = p + base + 8 + k * 0x20;
-                st<int64_t>(v, (base == 0x80 ? network_now() : unix_now()) - steady_seconds());
-                st<int64_t>(v + 8, 0);
-                st<uint64_t>(v + 16, kSourceLo);
-                st<uint64_t>(v + 24, kSourceHi);
-            }
+        auto* shm = as<TimeSharedMemory>(s->host);
+        for (auto& v : shm->steady.value) v = {0, kSourceLo, kSourceHi};
+
+        for (auto* clock : {&shm->local, &shm->network})
+            for (auto& v : clock->value)
+                v = {(clock == &shm->network ? network_now() : unix_now()) - steady_seconds(), 0, kSourceLo, kSourceHi};
         g_time_shm_live = true;
         return s;
     }();
@@ -109,21 +103,14 @@ void push_calendar(IpcCtx& c, int64_t t) {
     time_t lt = time_t(t - offset);
     std::tm tm{};
     utc_tm(lt, tm);
-    // CalendarTime {s16 year; s8 month, day, hour, minute, second; pad}
-    c.push<int16_t>(int16_t(tm.tm_year + 1900));
-    c.push<int8_t>(int8_t(tm.tm_mon + 1));
-    c.push<int8_t>(int8_t(tm.tm_mday));
-    c.push<int8_t>(int8_t(tm.tm_hour));
-    c.push<int8_t>(int8_t(tm.tm_min));
-    c.push<int8_t>(int8_t(tm.tm_sec));
-    c.push<int8_t>(0);
-    // CalendarAdditionalInfo {u32 day_of_week; u32 day_of_year; char tz_name[8]; u32 is_dst; s32 utc_offset}
-    c.push<uint32_t>(uint32_t(tm.tm_wday));
-    c.push<uint32_t>(uint32_t(tm.tm_yday));
-    char name[8] = "UTC";
-    for (char ch : name) c.push<char>(ch);
-    c.push<uint32_t>(0);
-    c.push<int32_t>(int32_t(-offset));
+    c.push(calendar_time(tm));
+    c.push(CalendarAdditionalInfo{
+        .day_of_week = tm.tm_wday,
+        .day_of_year = tm.tm_yday,
+        .time_zone = "UTC",
+        .is_dst = 0,
+        .utc_offset = int32_t(-offset),
+    });
 }
 
 std::shared_ptr<Service> time_zone() {
@@ -136,13 +123,14 @@ std::shared_ptr<Service> time_zone() {
     s->cmds[100] = [](IpcCtx& c) { push_calendar(c, c.arg<int64_t>(0)); return 0u; };  // ToCalendarTime (rule in buffer)
     s->cmds[101] = [](IpcCtx& c) { push_calendar(c, c.arg<int64_t>(0)); return 0u; };  // ToCalendarTimeWithMyRule
     s->cmds[201] = [](IpcCtx& c) {  // ToPosixTimeWithMyRule(CalendarTime) -> count, times in buffer
+        const auto calendar = c.arg<CalendarTime>(0);
         std::tm tm{};
-        tm.tm_year = c.arg<int16_t>(0) - 1900;
-        tm.tm_mon = c.arg<int8_t>(2) - 1;
-        tm.tm_mday = c.arg<int8_t>(3);
-        tm.tm_hour = c.arg<int8_t>(4);
-        tm.tm_min = c.arg<int8_t>(5);
-        tm.tm_sec = c.arg<int8_t>(6);
+        tm.tm_year = calendar.year - 1900;
+        tm.tm_mon = calendar.month - 1;
+        tm.tm_mday = calendar.day;
+        tm.tm_hour = calendar.hour;
+        tm.tm_min = calendar.minute;
+        tm.tm_sec = calendar.second;
         long offset = utc_offset_west();
         int64_t t = utc_from_tm(tm) + offset;
         Buffer out = c.out_buf(0);
@@ -176,10 +164,9 @@ ServiceRegistrar r_time_s("time:s", [] { auto s = std::make_shared<Service>("tim
 
 void nx_time_refresh_shared_clocks() {
     if (!g_time_shm_live) return;
-    const uint64_t p = time_shared_memory()->host;
-    for (uint64_t base : {0x38ull, 0x80ull})
-        for (int k = 0; k < 2; k++)
-            st<int64_t>(p + base + 8 + k * 0x20, (base == 0x80 ? network_now() : unix_now()) - steady_seconds());
+    auto* shm = as<TimeSharedMemory>(time_shared_memory()->host);
+    for (auto* clock : {&shm->local, &shm->network})
+        for (auto& v : clock->value) v.offset = (clock == &shm->network ? network_now() : unix_now()) - steady_seconds();
 }
 
 }  // namespace nx

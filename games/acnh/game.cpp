@@ -8,7 +8,10 @@
 #include <cstring>
 
 #include <nx/game.h>
+#include <nx/guest.h>
 #include <nx/runtime.h>
+
+#include "acnh_types.h"
 
 namespace nx {
 
@@ -66,9 +69,8 @@ const BudgetTable* budget_build() {
         if (!m) return static_cast<const BudgetTable*>(nullptr);
         uint64_t base = m->base;
         for (const BudgetTable& b : kBudgetTables) {
-            if (b.offset + 8 * 6 > m->size) continue;  // a smaller main (1.0.0 ends before 3.0.2's table)
-            bool same = true;
-            for (int k = 0; k < 6 && same; k++) same = ld<uint64_t>(base + b.offset + 8 * k) == b.values[k];
+            if (b.offset + sizeof b.values > m->size) continue;  // a smaller main (1.0.0 ends before 3.0.2's table)
+            bool same = std::memcmp(as<void>(base + b.offset), b.values, sizeof b.values) == 0;
             if (same && b.code_at) same = ld<uint32_t>(base + b.code_at) == b.code_word;
             if (same) return &b;
         }
@@ -78,9 +80,9 @@ const BudgetTable* budget_build() {
 }
 
 void widen_sys_budget(const BudgetTable& b) {
-    uint64_t t = main_base() + b.offset;
-    st<uint64_t>(t, b.values[0] + kSysExtra);
-    st<uint64_t>(t + 8 * 5, b.values[5] - kSysExtra);
+    auto* table = as<uint64_t>(main_base() + b.offset);
+    table[0] = b.values[0] + kSysExtra;
+    table[5] = b.values[5] - kSysExtra;
     log("acnh %s: cSys budget %#llx -> %#llx (from cOthers)", b.version, (unsigned long long)b.values[0],
         (unsigned long long)(b.values[0] + kSysExtra));
 }
@@ -121,7 +123,7 @@ void bind_clears(const BudgetTable& b) {
 // (cbz x8 at main+6d659c, x8 = g): a half-built singleton counts as no singleton, as the game's own physics step
 // already does (main+3e01a98 tests g+8).
 static void phive_half_built(CPU& c) {
-    if (c.x[8] && ld<uint64_t>(c.x[8] + 8) == 0) {
+    if (c.x[8] && !as<acnh::Phive>(c.x[8])->system) {
         c.x[8] = 0;
         static std::atomic<int> seen{0};
         if (seen++ < 4) log("acnh: a job worker woke while the Phive singleton is half built: its Havok setup waits");

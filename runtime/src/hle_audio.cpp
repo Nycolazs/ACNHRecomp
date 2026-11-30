@@ -18,10 +18,13 @@
 #include <thread>
 #include <vector>
 
+#include <nx/guest.h>
+
 #include "audio_mix_ring.h"
 #include "config.h"
 #include "kernel.h"
 #include "platform.h"
+#include "types/audio.h"
 
 namespace nx {
 
@@ -111,16 +114,16 @@ void player() {
             if (!ready()) continue;
             buf = g_out.queued.front();
             g_out.queued.pop_front();
-            size = ld<uint64_t>(buf + 16);
+            size = as<AudioOutBuffer>(buf)->size;
         }
         bool mix = renderer_running();
         if (mix) {
-            const int16_t* pcm = reinterpret_cast<const int16_t*>(ld<uint64_t>(buf));
+            const int16_t* pcm = as<AudioOutBuffer>(buf)->data;
             std::lock_guard lk(g_out_mix_lock);
             for (uint64_t k = 0; k < size / 2; k++) g_out_mix.push(int16_t(float(pcm[k]) * g_out_volume));
         }
         if (!mix && device) {
-            const void* send = reinterpret_cast<const void*>(ld<uint64_t>(buf));
+            const void* send = as<AudioOutBuffer>(buf)->data;
             size_t send_size = size;
             if (active_output_channels() == 6) {  // the game's AudioOut buffer is stereo; the device is 6ch
                 const int16_t* src = static_cast<const int16_t*>(send);
@@ -153,11 +156,7 @@ void player() {
     }
 }
 
-void InitializeAudioOutParameter(CPU& c) {  // {u32 sample_rate; u16 channels; u16 reserved}
-    st<uint32_t>(c.x[0], 0);
-    st<uint16_t>(c.x[0] + 4, 0);
-    st<uint16_t>(c.x[0] + 6, 0);
-}
+void InitializeAudioOutParameter(CPU& c) { *as<AudioOutParameter>(c.x[0]) = {}; }
 
 void OpenDefaultAudioOut(CPU& c) {  // (AudioOut*, os::SystemEvent*, const AudioOutParameter&)
     uint64_t out = c.x[0], sysev = c.x[1];
@@ -180,8 +179,9 @@ void OpenDefaultAudioOut(CPU& c) {  // (AudioOut*, os::SystemEvent*, const Audio
     call(c, attach);
     for (int k = 0; k < 8; k++) c.x[k] = saved[k];
     }
-    log("audio: AudioOut opened (%u Hz, %u channels asked; %d output channels)", ld<uint32_t>(c.x[2]),
-        ld<uint16_t>(c.x[2] + 4), active_output_channels());
+    const auto* asked = as<AudioOutParameter>(c.x[2]);
+    log("audio: AudioOut opened (%u Hz, %u channels asked; %d output channels)", asked->sample_rate,
+        asked->channel_count, active_output_channels());
     {
         std::lock_guard lk(g_out.lock);
         g_out.queued.clear(), g_out.released.clear();
@@ -224,21 +224,19 @@ void GetAudioOutSampleRate(CPU& c) { c.x[0] = 48000; }
 void GetAudioOutChannelCount(CPU& c) { c.x[0] = active_output_channels(); }
 void GetAudioOutSampleFormat(CPU& c) { c.x[0] = 2; }  // SampleFormat_PcmInt16
 void SetAudioOutVolume(CPU& c) { g_out_volume = std::clamp(c.v[0].f32[0], 0.0f, 2.0f); }
-void GetAudioOutBufferDataSize(CPU& c) { c.x[0] = ld<uint64_t>(c.x[0] + 16); }
+void GetAudioOutBufferDataSize(CPU& c) { c.x[0] = as<AudioOutBuffer>(c.x[0])->size; }
 
 void SetAudioOutBufferInfo(CPU& c) {  // (AudioOutBuffer*, void* data, size_t capacity, size_t size)
-    st<uint64_t>(c.x[0], c.x[1]);
-    st<uint64_t>(c.x[0] + 8, c.x[2]);
-    st<uint64_t>(c.x[0] + 16, c.x[3]);
+    *as<AudioOutBuffer>(c.x[0]) = {as<const int16_t>(c.x[1]), c.x[2], c.x[3]};
 }
 
-void GetAudioOutBufferDataPointer(CPU& c) { c.x[0] = ld<uint64_t>(c.x[0]); }
+void GetAudioOutBufferDataPointer(CPU& c) { c.x[0] = uint64_t(as<AudioOutBuffer>(c.x[0])->data); }
 
 void AppendAudioOutBuffer(CPU& c) {  // (AudioOut*, AudioOutBuffer*)
     static uint64_t appended = 0;
     if (appended++ % 500 == 0)
         log("audio: AudioOut buffer %llu appended (%llu bytes)", (unsigned long long)appended,
-            (unsigned long long)ld<uint64_t>(c.x[1] + 16));
+            (unsigned long long)as<AudioOutBuffer>(c.x[1])->size);
     std::lock_guard lk(g_out.lock);
     g_out_appended++;
     g_out.queued.push_back(c.x[1]);
@@ -423,27 +421,31 @@ void render_block_done(void* ctx) {
     g_render.free.push_back(int((static_cast<int16_t*>(ctx) - g_render.blocks[0]) / (kFrame * 6)));
 }
 
-void capture_device_sink(uint64_t proc) {  // proc: nn::audio::dsp::CommandListProcessor after Process
-    uint64_t cmd = ld<uint64_t>(proc) + 0x20;  // the list header, then the commands (+8 is the cursor: at the end)
-    uint32_t count = ld<uint32_t>(proc + 0x1c), samples = ld<uint32_t>(proc + 0x20), rate = ld<uint32_t>(proc + 0x28);
+void capture_device_sink(uint64_t address) {  // after Process
+    const auto* proc = as<CommandListProcessor>(address);
+    uint64_t cmd = proc->list + 0x20;
+    uint32_t count = proc->command_count, samples = proc->sample_count, rate = proc->sample_rate;
     uint32_t frames = rate == 48000 ? samples : kFrame;  // other rates: the upsampler's 48 kHz buffers
     bool downmixed = false;
-    for (uint32_t i = 0; i < count && ld<uint32_t>(cmd) == 0xcafebabe; i++, cmd += ld<int16_t>(cmd + 6)) {
-        if (!ld<uint8_t>(cmd + 4)) continue;
-        uint8_t id = ld<uint8_t>(cmd + 5);
-        if (id == device_sink_id() - (kCmdDeviceSink - kCmdDownMix6chTo2ch)) downmixed = true;
-        if (id != device_sink_id()) continue;
-        uint64_t buffers = ld<uint64_t>(cmd + 0x128);
-        uint32_t inputs = ld<uint32_t>(cmd + 0x130);
+    for (uint32_t i = 0; i < count; i++, cmd += as<CommandHeader>(cmd)->size) {
+        const auto* header = as<CommandHeader>(cmd);
+        if (header->magic != 0xcafebabe) break;
+        if (!header->enabled) continue;
+        if (header->id == device_sink_id() - (kCmdDeviceSink - kCmdDownMix6chTo2ch)) downmixed = true;
+        if (header->id != device_sink_id()) continue;
+
+        const auto* sink = as<DeviceSinkCommand>(cmd);
+        uint64_t buffers = sink->buffers;
+        uint32_t inputs = sink->input_count;
         static bool once = false;
         if (!once) {
             once = true;
-            log("audio: device sink '%s', %u inputs%s, %u samples at %u Hz", reinterpret_cast<const char*>(cmd + 0x20),
-                inputs, downmixed ? " (downmixed to stereo)" : "", samples, rate);
+            log("audio: device sink '%s', %u inputs%s, %u samples at %u Hz", sink->name, inputs,
+                downmixed ? " (downmixed to stereo)" : "", samples, rate);
         }
         if (!buffers || !inputs || frames != kFrame) continue;
         auto ch = [&](uint32_t k) {
-            return reinterpret_cast<const int32_t*>(buffers + uint64_t(ld<int16_t>(cmd + 0x134 + 2 * k)) * frames * 4);
+            return reinterpret_cast<const int32_t*>(buffers + uint64_t(sink->inputs[k]) * frames * 4);
         };
         const int32_t* l = ch(0);
         const int32_t* r = inputs > 1 ? ch(1) : l;
@@ -674,13 +676,14 @@ void start_render_thread(CPU& c) {
 void OpenAudioRenderer(CPU& c) {
     static uint64_t real = find_symbol(
         "_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleEPNS_2os11SystemEventERKNS0_22AudioRendererParameterEPvm");
-    uint64_t handle = c.x[0], sysev = c.x[1];
+    uint64_t handle = c.x[0];
+    auto* sysev = as<SystemEvent>(c.x[1]);
     call(c, real);
-    if (c.x[0] == 0 && ld<uint32_t>(sysev + 0x14) == 0) {
+    if (c.x[0] == 0 && sysev->readable_handle == 0) {
         auto r = std::make_shared<KEvent>(), w = std::make_shared<KEvent>();
         r->state = w->state = g_audio_frame;
-        st<uint32_t>(sysev + 0x14, handle_add(r));
-        st<uint32_t>(sysev + 0x18, handle_add(w));
+        sysev->readable_handle = handle_add(r);
+        sysev->writable_handle = handle_add(w);
     }
     uint64_t rc = c.x[0];
     uint64_t impl = rc == 0 ? find_renderer(handle) : 0;
@@ -707,10 +710,10 @@ void OpenAudioRenderer(CPU& c) {
         if ((w & 0xFFC003E0) == 0x29400000)  // ldp wT1, wT2, [x0, #imm7 * 4]
             mode_off = uint64_t(int64_t(int32_t(w << 10) >> 25) * 4);
     }
+    auto* mode = as<RenderMode>(system + mode_off);
     log("audio: execution mode %u, rendering device %u (render system +%#llx) -> 1, 1",
-        ld<uint32_t>(system + mode_off), ld<uint32_t>(system + mode_off + 4), (unsigned long long)mode_off);
-    st<uint32_t>(system + mode_off, 1);
-    st<uint32_t>(system + mode_off + 4, 1);
+        mode->execution_mode, mode->rendering_device, (unsigned long long)mode_off);
+    *mode = {.execution_mode = 1, .rendering_device = 1};
     {
         std::lock_guard lk(g_renderers_lock);
         g_renderers.push_back(impl);

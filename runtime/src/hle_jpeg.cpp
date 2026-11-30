@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <cstdint>
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "nvn/nvn.h"
+#include "types/image.h"
 
 namespace nx {
 
@@ -26,9 +28,10 @@ uint64_t picture_bytes(int32_t width, int32_t height, int32_t align) {
 // Result SetPixelData(JpegEncoder*, const void* pixels, PixelFormat, const Dimension& {width, height}, int lineAlignment)
 void SetPixelData(CPU& c) {
     static const uint64_t real = find_symbol("_ZN2nn5image11JpegEncoder12SetPixelDataEPKvNS0_11PixelFormatERKNS0_9DimensionEi");
-    const uint64_t pixels = c.x[1], dim = c.x[3];
+    const uint64_t pixels = c.x[1];
+    const auto* dim = as<Dimension>(c.x[3]);
     const int32_t align = int32_t(c.x[4]);
-    const int32_t width = dim ? ld<int32_t>(dim) : 0, height = dim ? ld<int32_t>(dim + 4) : 0;
+    const int32_t width = dim ? dim->width : 0, height = dim ? dim->height : 0;
     if (pixels && width > 0 && height > 0 && width <= 8192 && height <= 8192) {
         const uint64_t size = picture_bytes(width, height, align);
         nvn::wait_submits_so_far(nvn::kWaitFinish);

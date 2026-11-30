@@ -33,12 +33,14 @@
 #include <windows.h>  // SRWLOCK: Mbed TLS's mutexes (tls_ready)
 #endif
 
+#include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "config.h"
 #include "hle_hostnet.h"
 #include "ldn_net.h"
 #include "nextendo.h"
+#include "types/ssl.h"
 
 namespace nx {
 
@@ -358,8 +360,7 @@ void ConnectionCreate(CPU& c) {
         std::lock_guard lk(g_mu);
         g_conns[id] = std::make_shared<Conn>();
     }
-    st<uint64_t>(obj, id);
-    st<uint64_t>(obj + 8, ld<uint64_t>(ctx));
+    *as<Connection>(obj) = {id, ld<uint64_t>(ctx)};
     c.x[0] = kOk;
 }
 
