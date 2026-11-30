@@ -29,7 +29,6 @@ void set_status(std::string text) {
 }
 
 std::string status() {
-    if (nfp_host::has_tag()) set_status(trf("amiibo.loaded", nfp_host::tag_path()));
     std::lock_guard lk(g_status_lock);
     return g_status;
 }
