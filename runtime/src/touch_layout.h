@@ -29,6 +29,9 @@ bool touch_stick_hidden();
 // half: on by default if so (Settings > Controls > Right stick, input.touch_rstick). A layout the player made, larger
 // controls or a narrow screen may leave it none.
 bool touch_right_stick_fits(float aspect);
+// Whether it is on unless the player chose: it fits, or the player moved a group over it, or it, in the layout editor
+// (input.touch_rstick_kept, never the setting itself; touch_layout_reset takes it away).
+bool touch_right_stick_default(float aspect);
 // Settings > Controls > Touch the game's screen (input.touch_screen; ACNH only), and whether a touch at (x, y) may go
 // there: on no drawn control, and not so close to a button that the thumb meant it.
 bool touch_screen_enabled();
@@ -44,6 +47,7 @@ float touch_stick_zone(float aspect);
 const char* touch_group(size_t index);
 const char* touch_label(size_t index);  // "A", "ZR", "+"; "" for the d-pad and the gear
 void touch_layout_move(const char* group, float dx, float dy, float aspect);
+void touch_layout_reset();  // every group back; the player's Right stick setting stays
 // The button under (x, y) (0..1 across the screen; aspect = width / height), kTouchRightStick if only the right stick
 // is, or 0.
 uint64_t touch_hit(float x, float y, float aspect);

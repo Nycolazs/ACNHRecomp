@@ -245,6 +245,10 @@ bool touch_right_stick_fits(float aspect) {
     return g_right_stick_fits.load(std::memory_order_relaxed);
 }
 
+bool touch_right_stick_default(float aspect) {
+    return touch_right_stick_fits(aspect) || config_get_bool("input.touch_rstick_kept", false);
+}
+
 // NX_TOUCH_OPACITY (10..100, default 85): the drawn buttons' brightness relative to the original look.
 float touch_opacity_scale() {
     static const int env = env_int("NX_TOUCH_OPACITY", 0);
@@ -257,8 +261,8 @@ const TouchButton* touch_buttons(size_t& count, float aspect) {
     static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
     if (acnh) {
         const TouchButton* b = acnh_buttons(aspect);
-        const bool fits = g_right_stick_fits.load(std::memory_order_relaxed);
-        count = config_get_bool("input.touch_rstick", fits) ? kAcnhCount : kAcnhRightStick;  // it is the last one
+        const bool on = config_get_bool("input.touch_rstick", touch_right_stick_default(aspect));
+        count = on ? kAcnhCount : kAcnhRightStick;  // it is the last one
         return b;
     }
     count = wonder ? wonder_buttons().size() : 0;
@@ -334,10 +338,7 @@ const char* touch_label(size_t index) {
 
 void touch_layout_move(const char* group, float dx, float dy, float aspect) {
     if (!(aspect > 0.5f && aspect < 5.0f)) aspect = kAcnhAspect;
-    // A right stick shown by default stays while a group moves over it (touch_right_stick_fits).
-    size_t n = 0;
-    touch_buttons(n, aspect);
-    if (n == kAcnhCount) config_set("input.touch_rstick", "1");
+    const bool shown = touch_right_stick_default(aspect);
     std::vector<Offset> offsets = parse_layout(config_get("input.touch_layout", ""));
     bool found = false;
     for (Offset& o : offsets)
@@ -353,6 +354,15 @@ void touch_layout_move(const char* group, float dx, float dy, float aspect) {
         all += item;
     }
     config_set("input.touch_layout", all);
+    // A right stick shown by default does not vanish when it no longer fits; back where it does, nothing is kept.
+    if (!shown) return;
+    const std::string kept = touch_right_stick_fits(aspect) ? "" : "1";
+    if (config_get("input.touch_rstick_kept", "") != kept) config_set("input.touch_rstick_kept", kept);
+}
+
+void touch_layout_reset() {
+    config_set("input.touch_layout", "");
+    if (!config_get("input.touch_rstick_kept", "").empty()) config_set("input.touch_rstick_kept", "");
 }
 
 uint64_t touch_hit(float x, float y, float aspect) {

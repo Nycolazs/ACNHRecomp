@@ -522,7 +522,7 @@ void touch_layout_editor() {
     }
     ImGui::Dummy(ImVec2(0, 4.0f * g_scale));
     if (button(tr("controls.touch_layout.reset"))) {
-        config_set("input.touch_layout", "");
+        plat::touch_layout_reset();
         save_settings();
     }
     ImGui::SameLine();
@@ -1344,7 +1344,7 @@ void page_controls() {
     if (plat::touch_group(0)) {
         row("controls.touch_rstick", "controls.touch_rstick.desc", [&](float w) {
             const ImVec2 d = ImGui::GetIO().DisplaySize;
-            toggle("input.touch_rstick", plat::touch_right_stick_fits(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
+            toggle("input.touch_rstick", plat::touch_right_stick_default(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
         });
         row("controls.touch_screen", "controls.touch_screen.desc", [&](float w) { toggle("input.touch_screen", true, w); });
         if (plat::touch_screen_enabled())

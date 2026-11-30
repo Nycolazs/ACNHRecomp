@@ -32,7 +32,7 @@ int config_get_int(const std::string& key, int fallback) {
 }
 bool config_get_bool(const std::string& key, bool fallback) {
     auto it = g_config.find(key);
-    return it == g_config.end() ? fallback : it->second == "1" || it->second == "true";
+    return it == g_config.end() || it->second.empty() ? fallback : it->second == "1" || it->second == "true";
 }
 void config_set(const std::string& key, const std::string& value) { g_config[key] = value; }
 }  // namespace nx
@@ -150,8 +150,43 @@ int main() {
     touch_layout_move("RSTICK", 5.0f, 0.9f, a);  // not off the screen
     moved = right_stick(touch_buttons(n, a), 16);
     CHECK(moved && (1 - moved->x) * a - moved->r >= -1e-4f && moved->y + moved->r <= 1 + 1e-4f);
-    unset("input.touch_layout");
+    touch_layout_reset();
+
+    // Its edits never write the player's setting. Reset takes away what they kept, so larger controls leave the right
+    // stick out again, and with it none of the left half; a choice the player made stays, on or off.
+    auto count = [&] { touch_buttons(n, a); return n; };
+    CHECK(nx::config_get("input.touch_rstick", "unset") == "unset");
+    CHECK(!touch_right_stick_default(1.1f) && touch_right_stick_default(a));
+    for (const char* group : {"L", "FACE", "RSTICK"}) {
+        touch_layout_move(group, -0.3f, 0.0f, a);
+        CHECK(count() == 16);  // in view while it is arranged
+        touch_layout_reset();
+        set("input.touch_size", "150");
+        CHECK(count() == 15);
+        check_hits(a, true);
+        unset("input.touch_size");
+        CHECK(count() == 16);
+    }
+    touch_layout_move("L", 0.01f, 0.0f, a);  // not near it: nothing is kept, with no reset either
+    set("input.touch_size", "150");
+    CHECK(count() == 15);
+    unset("input.touch_size");
+    touch_layout_move("FACE", -0.3f, 0.0f, a);  // over it and back
+    CHECK(touch_right_stick_default(a) && !touch_right_stick_fits(a));
+    touch_layout_move("FACE", 0.3f, 0.0f, a);
+    CHECK(nx::config_get("input.touch_rstick_kept", "").empty());
+    touch_layout_reset();
+    for (const char* chosen : {"0", "1"}) {
+        set("input.touch_rstick", chosen);
+        touch_layout_move("FACE", -0.3f, 0.0f, a);
+        touch_layout_reset();
+        CHECK(nx::config_get("input.touch_rstick", "") == chosen);
+        set("input.touch_size", "150");
+        CHECK(count() == (*chosen == '1' ? 16u : 15u));
+        unset("input.touch_size");
+    }
     unset("input.touch_rstick");
+    CHECK(count() == 16);
 
     // A touch on no control. The stick's half is all of it, as before; beyond it, the game's screen, but nothing just
     // beside a button, the middle of the diamond included. Touch the game's screen off: nothing there, as before.
