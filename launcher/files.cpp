@@ -16,6 +16,7 @@
 #include "ini_key.h"
 #include "inputs.h"
 #include "ui/i18n.h"
+#include "x86_level.h"
 
 namespace launcher {
 
@@ -551,16 +552,21 @@ std::string own_dir() {
     return dir;
 }
 
+// x86-64: acnh where the CPU has x86-64-v3 (AVX2, FMA, ...), else acnh_compat, built for x86-64-v2 (cpu_check.cpp);
+// either one when the other is not there (a build folder has acnh only, built at the level CMake was given).
 std::string player_beside() {
 #if defined(_WIN32)
-    const char* exe = "acnh.exe";
+    const char* names[] = {"acnh.exe", "acnh_compat.exe"};
 #else
-    const char* exe = "acnh";
+    const char* names[] = {"acnh", "acnh_compat"};
 #endif
+    if (nx::x86::host() == nx::x86::kV1 || nx::x86::host() == nx::x86::kV2) std::swap(names[0], names[1]);
     const std::string base = own_dir();
+    if (base.empty()) return "";
     std::error_code ec;
-    if (base.empty() || !fs::is_regular_file(u8(base) / exe, ec)) return "";
-    return str(u8(base) / exe);
+    for (const char* exe : names)
+        if (fs::is_regular_file(u8(base) / exe, ec)) return str(u8(base) / exe);
+    return "";
 }
 
 // The game's library for this computer in a prepared game folder (game/<platform>/...).
@@ -572,6 +578,16 @@ fs::path game_library(const fs::path& f) {
 #else
     return f / "game" / "linux-x64" / "libacnh_game.so";
 #endif
+}
+
+// x86-64: the level the folder's library for this computer was built at (game/<platform>/cpu.txt, gamelib.cpp); one
+// without it is from before the x86-64-v2 builds, at x86-64-v3. 0 on ARM.
+int game_library_level(const fs::path& f) {
+    if (nx::x86::host() == nx::x86::kNotX86) return 0;
+    std::string name;
+    std::ifstream(game_library(f).parent_path() / "cpu.txt") >> name;
+    const int level = nx::x86::parse(name.c_str());
+    return level ? level : nx::x86::kV3;
 }
 
 const char* find_build(const std::string& folder, Build& out) {
@@ -586,6 +602,10 @@ const char* find_build(const std::string& folder, Build& out) {
         std::error_code ec;
         if (!prepared_folder(folder)) return "launcher.err.game_unprepared";
         if (!fs::is_regular_file(game_library(f), ec)) return "launcher.reason.no_game_lib";
+        // built for a newer CPU than this one (prepared on another computer): the player would stop at once. A CPU
+        // below x86-64-v2 runs neither: play() says so (cpu_missing_feature).
+        if (const int host = nx::x86::host(); host >= nx::x86::kV2 && game_library_level(f) > host)
+            return "launcher.reason.cpu_game_lib";
         out = {player, str(fs::absolute(f, ec))};
         return "";
     }

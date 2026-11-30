@@ -170,5 +170,9 @@ if(NX_TESTS AND NOT ANDROID)
         add_test(NAME prepare_launcher COMMAND prepare_launcher_test "${CMAKE_BINARY_DIR}/prepare_e2e/out1"
                  "${CMAKE_BINARY_DIR}/prepare_e2e_zig/out_zig" "${CMAKE_BINARY_DIR}/prepare_e2e/in/ACNH")
         set_tests_properties(prepare_launcher PROPERTIES FIXTURES_REQUIRED prepare_folder DEPENDS prepare_e2e_zig)
+        add_test(NAME prepare_launcher_x86_v2 COMMAND prepare_launcher_test "${CMAKE_BINARY_DIR}/prepare_e2e/out1"
+                 "${CMAKE_BINARY_DIR}/prepare_e2e_zig/out_zig" "${CMAKE_BINARY_DIR}/prepare_e2e/in/ACNH")
+        set_tests_properties(prepare_launcher_x86_v2 PROPERTIES FIXTURES_REQUIRED prepare_folder
+                             DEPENDS "prepare_e2e_zig;prepare_launcher" ENVIRONMENT NX_CPU_LEVEL=2)
     endif()
 endif()
