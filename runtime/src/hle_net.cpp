@@ -86,7 +86,7 @@ void online_error(const std::string& code) {
         std::lock_guard lk(g_error_mu);
         g_last_error = code;
     }
-    static const char* const kWhat[] = {"not one explained here", "the login server refused the account",
+    static const char* const kWhat[] = {"not one explained here", "the server refused the login",
                                         "no direct connection to the other player"};
     log("online: the game shows error %s: %s", code.c_str(), kWhat[int(online_problem(code))]);
 #ifdef _WIN32

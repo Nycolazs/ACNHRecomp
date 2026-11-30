@@ -14,7 +14,7 @@ Nextendo supports ACNH **3.0.3** fully online: island visits (friends and Dodo C
 | Friends | `hle_friends.cpp` | `GET /api/friends`, cached (20 s), mapped to `nn::friends::Friend` with each friend’s baasUserID, presence and favourite flag. |
 | Presence | `nextendo.cpp` | `POST /api/presence` every 60 s while online (the server shows a player offline after 90 s), status 2 inside an online session. |
 | DNS | `nextendo.cpp`, `hle_hostnet.cpp` | Nintendo names resolve to the Nextendo server; the NAT-check names to the second NAT address. Other names resolve normally. |
-| Sockets | `hle_hostnet.cpp` | Host TCP/UDP sockets with the Switch’s ABI: option numbers, errno values, poll, non-blocking I/O. |
+| Sockets | `hle_hostnet.cpp` | Host TCP/UDP sockets with the Switch’s ABI: option numbers, errno values, poll, non-blocking I/O. A closed UDP socket is kept for 3 s and reused if the game binds the same address and port with the same `SO_REUSEADDR`/`SO_REUSEPORT`. It is not kept if it was connected, went through Shutdown or had either option set after its bind, and all are closed when Local Play starts. A call still waiting on a closed UDP socket ends with EBADF before its port is used again. |
 | TLS | `hle_ssl.cpp` | `nn::ssl` (libcurl’s C API and NEX’s C++ calls) on [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6, fetched by CMake. SNI is the host the game named, or the one its address was resolved from. Nextendo presents certificates for Nintendo names, so instead of the certificate chain the server's public key is checked: the SHA-256 of its SubjectPublicKeyInfo must be one of the pins in `hle_ssl.cpp` (or `online.nextendo.tls_pins`), after the handshake and before anything is sent. Mbed TLS is built with its threading layer (`runtime/src/mbedtls/`). ALPN offers `http/1.1` only. |
 
 Not yet on Nextendo’s side (server updates): best friends between an emulator and a real Switch. Island Backup is kept on this computer instead (Nextendo caps cloud saves at 5 MB): its backups go to `user/backups/` (README, *Saves*).
@@ -53,16 +53,16 @@ Tokens are stored in `<data root>/nextendo_account.json`. Do not share that file
 
 ## When a visit fails
 
-On a console, the game's error code fills the screen. Here it shows as a short message, and Settings > Online explains it. The log says how far the connection got, in lines starting with `online:`:
+On a console, the game's error code fills the screen. Here it shows as a short message, and Settings > Online explains it. An error during Local Play, or just after it (until the game opens an online socket, or for 10 s), is only logged. The log says how far the connection got, in lines starting with `online:`:
 
 - the code, and this device's kind of address (private, CGNAT, public...);
-- each UDP socket's port, whether it listens on every address or one, and the datagrams sent and received per address. Only the first half of an address is logged;
+- each UDP socket's port, whether it listens on every address or one, and the datagrams sent and received per address. Only the first half of an IPv4 address is logged, and nothing of any other kind. Closed sockets and error reports each have their own limit by time;
 - the first socket error, as the Switch (Linux) numbers it;
 - what the NAT check saw. Its answers' layout has not been checked against the server: one that doesn't repeat the question's address is only counted.
 
 | Code | What players' logs show |
 |---|---|
-| 2306-0802 | The login server's TLS connection works, then the game shows the code and never connects to the secure server. The server refused the login, and one player's account worked after they linked Discord. |
+| 2306-0802 | The login server's TLS connection works, then the game shows the code and never connects to the secure server. The server refused the login; the code and the log don't say why. Possible causes: an e-mail that isn't confirmed, a Discord that isn't linked, or the account being online elsewhere. One player's login worked after they linked Discord. |
 | 2618-0513 | Login and the secure server work, the NAT-check names resolve, and the code comes about 8 s later: no connection to the other player. The cause can be either player's network or the server: the code and the log don't say which. One player also got this code joining from Nextendo's Ryujinx, whose panel called their NAT "Open". |
 | 2618-0519 | Reported without a log, as a failed connection between consoles. |
 
