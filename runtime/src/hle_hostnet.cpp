@@ -128,6 +128,7 @@ struct Host {
     int calls = 0;                     // in progress, under g_mu
     std::atomic<bool> closed{false};   // by the game, under g_mu; a call still in progress ends with EBADF
     std::atomic<bool> nonblock{false};  // as the game asked
+    std::atomic<bool> no_keep{false};  // a new socket could not stand on it after the Close
     std::atomic<int64_t> rcv_us{0}, snd_us{0};  // a datagram socket's timeouts; 0: none
     std::shared_ptr<UdpStats> udp;  // datagram sockets
 };
@@ -451,7 +452,7 @@ void retire(const std::shared_ptr<Host>& h, const sockaddr_in& me) {  // g_mu he
     socklen_t l = sizeof peer;
     const uint16_t port = ntohs(me.sin_port);
     const bool connected = getpeername(h->s, reinterpret_cast<sockaddr*>(&peer), &l) == 0;  // a real teardown
-    const bool keep = port && !connected &&
+    const bool keep = port && !connected && !h->no_keep &&
                       std::ranges::count_if(g_retired, [](const Retired& r) { return r.keep; }) < kMaxKept;
     for (Retired& r : g_retired)
         if (keep && r.port == port) r.keep = false;  // the last one closed is the one to keep
@@ -459,8 +460,23 @@ void retire(const std::shared_ptr<Host>& h, const sockaddr_in& me) {  // g_mu he
     sweep_retired();
 }
 
-// Makes a kept socket into the one the game just made: that one's options (the game sets them before Bind) as far as
-// the host takes them, and an empty queue, as a datagram that came to the closed socket is lost on a console. False
+// Whether both have the same SO_REUSEADDR and SO_REUSEPORT. They count when a socket is bound, so a kept one cannot
+// take them later: with others, its port is bound again instead. A socket that had one set once bound is not kept (no_keep).
+bool same_reuse(sock_t a, sock_t b) {
+    const auto set = [](sock_t s, int opt) {
+        int v = 0;
+        socklen_t n = sizeof v;
+        getsockopt(s, SOL_SOCKET, opt, reinterpret_cast<char*>(&v), &n);
+        return v != 0;
+    };
+#if defined(SO_REUSEPORT)
+    if (set(a, SO_REUSEPORT) != set(b, SO_REUSEPORT)) return false;
+#endif
+    return set(a, SO_REUSEADDR) == set(b, SO_REUSEADDR);
+}
+
+// Makes a kept socket into the one the game just made: that one's SO_BROADCAST and buffer sizes (the game sets them
+// before Bind) as far as the host takes them (the timeouts and the mode are ours, in Host), and an empty queue, as a datagram that came to the closed socket is lost on a console. False
 // when the queue did not empty.
 bool renew(sock_t kept, sock_t fresh) {
     for (int opt : {SO_BROADCAST, SO_RCVBUF, SO_SNDBUF}) {
@@ -502,7 +518,8 @@ bool take_kept(Host& h, const sockaddr_in& in) {
         if (r.port != port) continue;
         // Only for a new socket no other call is using, at the very address the kept one has.
         if (!taken && r.keep && !r.h->calls && h.calls == 1 && !local_name(h.s).sin_port &&
-            local_name(r.h->s).sin_addr.s_addr == in.sin_addr.s_addr && renew(r.h->s, h.s)) {
+            local_name(r.h->s).sin_addr.s_addr == in.sin_addr.s_addr && same_reuse(r.h->s, h.s) &&
+            renew(r.h->s, h.s)) {
             std::swap(r.h->s, h.s);
             taken = true;
         }
@@ -805,6 +822,8 @@ void hostnet_SetSockOpt(CPU& c) {
     if (opt >= 0 && len >= 4) {
         int32_t v;
         std::memcpy(&v, val, 4);
+        if (level == kSolSocket && (name == kSoReuseAddr || name == kSoReusePort) && local_name(h->s).sin_port)
+            h->no_keep = true;  // set once bound: what it was bound with is not what it says now
         setsockopt(h->s, map_level(level), opt, reinterpret_cast<const char*>(&v), sizeof v);
     }
     ret(c, 0);  // options the host lacks (IP TTL/TOS, ...) are accepted, as they only tune the link

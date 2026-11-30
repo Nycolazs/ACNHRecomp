@@ -221,6 +221,48 @@ static void wait_test(sock_t peer) {
     guest(hostnet_Close, fd);
 }
 
+// SO_REUSEADDR and SO_REUSEPORT count when a socket is bound: the new socket has its own, whichever the kept one had.
+static void reuse_test() {
+#ifndef _WIN32  // there, SO_REUSEADDR alone lets any two sockets share a port, and there is no SO_REUSEPORT
+    std::vector<int> options = {0x4};
+#ifdef SO_REUSEPORT
+    options.push_back(0x200);
+#endif
+    for (const int option : options)
+        for (const bool before : {false, true})
+            for (const bool after : {false, true}) {
+                const int old = guest_socket();
+                if (before) guest_set(old, option, 1);
+                CHECK(guest_bind(old, 0) == 0);
+                const uint16_t port = guest_port(old);
+                guest(hostnet_Close, old);
+                const int next = guest_socket();
+                if (after) guest_set(next, option, 1);
+                CHECK(guest_bind(next, port) == 0);
+                CHECK((guest_option(next, option) != 0) == after);
+                const int second = guest_socket();  // shares the port only with a socket that had the option at Bind
+                guest_set(second, option, 1);
+                CHECK((guest_bind(second, port) == 0) == after);
+                guest(hostnet_Close, second);
+                guest(hostnet_Close, next);
+            }
+    // Set once bound: too late for that socket, and not what a new one starts from.
+    const int late = guest_socket();
+    CHECK(guest_bind(late, 0) == 0);
+    const uint16_t port = guest_port(late);
+    guest_set(late, options.back(), 1);
+    guest(hostnet_Close, late);
+    const int next = guest_socket();
+    guest_set(next, options.back(), 1);
+    CHECK(guest_bind(next, port) == 0);
+    const int second = guest_socket();
+    guest_set(second, options.back(), 1);
+    CHECK(guest_bind(second, port) == 0);
+    guest(hostnet_Close, second);
+    guest(hostnet_Close, next);
+#endif
+}
+
 // Calls, closes, binds and reports at once: for ThreadSanitizer and AddressSanitizer.
 static void stress_test() {
     const int fixed = guest_socket();
@@ -372,6 +414,8 @@ int main() {
     guest(hostnet_Close, lone);
     guest(hostnet_Close, any);
     sock_close(peer);
+    std::this_thread::sleep_for(Ms(3100));  // the sockets kept so far have expired: there is room for these
+    reuse_test();
     stress_test();
     if (!g_failed) std::printf("hostnet_test: all passed\n");
     return g_failed ? 1 : 0;
