@@ -147,7 +147,7 @@ const Entry kEn[] = {
     {"online.error.notice", "Online error {}: see Settings > Online"},
     {"online.error.last", "Last online error: {}"},
     {"online.error.login", "Nextendo's login server refused this account. On nextendo.network, confirm your e-mail and link your Discord, and check that the account is not online anywhere else. Then sign out here, sign in again and restart the game."},
-    {"online.error.peer", "You were signed in, but the game could not connect directly to the other player. The cause is often the NAT of either player's network, but the code alone doesn't prove it. Both players can try: turning off VPNs, another network (not mobile data), and UPnP or an open NAT in the router's settings. On Windows, also check that the firewall doesn't block the game's current folder (Windows Security > Firewall > Allow an app). If it goes on, send both players' logs."},
+    {"online.error.peer", "You were signed in, but the game could not connect directly to the other player. The cause can be either player's network or the server: the code doesn't say which. Things either player can try: no VPN, another network, and UPnP or an open NAT. On Windows, also check that the firewall doesn't block the game's current folder (Windows Security > Firewall > Allow an app). If it goes on, send both players' logs."},
     {"online.error.other", "This code isn't explained here. Check the server status below, and send your log if it goes on."},
     {"online.nextendo.requirements", "Online play needs a Nextendo account with a confirmed e-mail and your Discord linked to it (on nextendo.network). Without them, or while the account is online somewhere else, the game keeps connecting, then shows an error."},
     {"online.nextendo.sign_in", "Sign in with Nextendo"},
@@ -755,7 +755,7 @@ const Entry kPtBr[] = {
     {"online.error.notice", "Erro online {}: veja Configurações > Jogo online"},
     {"online.error.last", "Último erro online: {}"},
     {"online.error.login", "O servidor de login do Nextendo recusou esta conta. Em nextendo.network, confirme o e-mail e vincule o seu Discord, e veja se a conta não está online em outro lugar. Depois saia da conta aqui, entre de novo e reinicie o jogo."},
-    {"online.error.peer", "Você estava conectado à sua conta, mas o jogo não conseguiu se conectar diretamente ao outro jogador. A causa costuma ser o NAT da rede de um dos dois, mas só o código não prova isso. Os dois podem tentar: desligar VPNs, usar outra rede (sem ser dados móveis) e ativar UPnP ou NAT aberto no roteador. No Windows, veja também se o firewall não bloqueia o jogo na pasta atual (Segurança do Windows > Firewall > Permitir um aplicativo). Se continuar, envie os logs dos dois jogadores."},
+    {"online.error.peer", "Você estava conectado à sua conta, mas o jogo não conseguiu se conectar diretamente ao outro jogador. A causa pode ser a rede de qualquer um dos dois ou o servidor: o código não diz qual. O que cada um pode tentar: jogar sem VPN, usar outra rede e ativar UPnP ou NAT aberto. No Windows, veja também se o firewall não bloqueia o jogo na pasta atual (Segurança do Windows > Firewall > Permitir um aplicativo). Se continuar, envie os logs dos dois jogadores."},
     {"online.error.other", "Este código não é explicado aqui. Veja o status dos servidores abaixo e envie o seu log se continuar."},
 };
 
@@ -1010,7 +1010,7 @@ const Entry kEs[] = {
     {"online.error.notice", "Error en línea {}: mira Ajustes > Juego en línea"},
     {"online.error.last", "Último error en línea: {}"},
     {"online.error.login", "El servidor de inicio de sesión de Nextendo rechazó esta cuenta. En nextendo.network, confirma tu correo y vincula tu Discord, y comprueba que la cuenta no esté en línea en otro lugar. Después cierra la sesión aquí, vuelve a iniciarla y reinicia el juego."},
-    {"online.error.peer", "Habías iniciado sesión, pero el juego no pudo conectarse directamente con el otro jugador. La causa suele ser la NAT de la red de alguno de los dos, pero el código por sí solo no lo demuestra. Ambos pueden probar: desactivar las VPN, usar otra red (que no sean datos móviles) y activar UPnP o NAT abierta en el router. En Windows, comprueba también que el firewall no bloquee el juego en su carpeta actual (Seguridad de Windows > Firewall > Permitir una aplicación). Si continúa, envía los registros de ambos jugadores."},
+    {"online.error.peer", "Habías iniciado sesión, pero el juego no pudo conectarse directamente con el otro jugador. La causa puede ser la red de cualquiera de los dos o el servidor: el código no dice cuál. Lo que cada uno puede probar: jugar sin VPN, usar otra red y activar UPnP o NAT abierta. En Windows, comprueba también que el firewall no bloquee el juego en su carpeta actual (Seguridad de Windows > Firewall > Permitir una aplicación). Si continúa, envía los registros de ambos jugadores."},
     {"online.error.other", "Este código no se explica aquí. Mira el estado de los servidores más abajo y envía tu registro si continúa."},
 };
 
