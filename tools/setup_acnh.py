@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
@@ -184,17 +185,31 @@ def free_mb():
         return next(int(l.split()[1]) for l in f if l.startswith("MemAvailable:")) // 1024
 
 
-def has_x86_v3():
-    """Whether this CPU runs the build's default x86-64-v3 code (AVX2, FMA, BMI, ...); True when that is not known."""
-    if WIN:
-        import ctypes
-        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))  # PF_AVX2_INSTRUCTIONS_AVAILABLE
+def x86_level(env):
+    """The x86-64 level to build the game for: "v2" when this CPU is below x86-64-v3 (AVX2, FMA, BMI, ...), as
+    runtime/src/x86_level.h finds it, built and run with the build's compiler: the player's own check. Anything else,
+    that failing included, is "v3", the default: another level compiles everything again."""
+    if MAC:
+        return "v3"
+    d = None
     try:
-        with open("/proc/cpuinfo") as f:
-            flags = next((l.split(":", 1)[1].split() for l in f if l.startswith("flags")), None)
-    except OSError:
-        flags = None
-    return flags is None or {"avx2", "fma", "f16c", "movbe", "bmi1", "bmi2", "abm"} <= set(flags)
+        d = tempfile.mkdtemp()
+        src, exe = os.path.join(d, "level.cpp"), os.path.join(d, "level.exe")
+        with open(src, "w") as f:
+            f.write('#include "x86_level.h"\nint main() { return 40 + nx::x86::host(); }\n')
+        inc = os.path.join(ROOT, "runtime", "src")
+        if WIN:  # looked up in env's PATH, not this process's
+            cmd = [shutil.which("clang-cl", path=env["PATH"]) or "clang-cl", "/nologo", "/EHsc", "/std:c++20", f"/I{inc}",
+                   src, f"/Fo{os.path.join(d, 'level.obj')}", f"/Fe{exe}"]
+        else:
+            cmd = ["clang++", "-std=c++20", "-I" + inc, src, "-o", exe]
+        subprocess.run(cmd, check=True, capture_output=True, env=env, timeout=120)
+        return "v2" if subprocess.run([exe], capture_output=True, timeout=60).returncode in (41, 42) else "v3"
+    except (OSError, subprocess.SubprocessError):
+        return "v3"
+    finally:
+        if d:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def msvc_env():
@@ -649,7 +664,7 @@ def main():
         say(f"done: the game is ready for tools/android_install.sh (the desktop build was skipped: --no-build)")
         return
     say(f"build (-j{jobs}; the first build compiles ~5 CPU-hours of code, about {300 // jobs + 10} minutes here)")
-    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}", f"-DNX_X86_LEVEL={'v3' if has_x86_v3() else 'v2'}"]
+    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}", f"-DNX_X86_LEVEL={x86_level(env)}"]
     if WIN:
         extra.append(f"-DCMAKE_PREFIX_PATH={os.path.join(T, f'SDL3-{SDL3}')};{MOVIE_LIBS}")
     elif MAC:
