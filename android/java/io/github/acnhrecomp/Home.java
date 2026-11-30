@@ -32,27 +32,26 @@ import java.util.List;
 import static io.github.acnhrecomp.Screen.t;
 
 public class Home extends Activity {
-    // What this phone's processor lacks ("" when nothing): the app is built for armv8.2-a+crypto, and the game's code
-    // for cortex_a76 (gamelib.cpp). Below that they stop with an illegal instruction, the app already as it loads.
+    // What this phone's processor lacks ("" when nothing): the app is built for armv8.2-a+crypto, and its atomic
+    // instructions (ARMv8.1) stop it on an older one with an illegal instruction, already as it loads.
     private static final String CPU_MISSING = cpuMissing();
 
     static {
         if (CPU_MISSING.isEmpty()) System.loadLibrary("acnh");
     }
 
-    // The features those builds use, by their names in /proc/cpuinfo: the atomic instructions (ARMv8.1), LDAPR (the
-    // guest's acquire loads), CRC32 and the crypto ones. Not the rest of a Cortex-A76's (asimddp, ...): phones without
-    // them play (Snapdragon 845). Nothing is said to be missing when the list cannot be read.
+    // Only "atomics" is asked of /proc/cpuinfo: kernels report it (Linux 4.4, 4.9, 4.14 and 4.19 looked at), and
+    // no ARMv8.0 processor has it. That list is what the kernel knows of, not what the processor has: 4.9 ones never
+    // say lrcpc, which the Snapdragon 845, 710 and 670 have and the game's code (cortex_a76) uses, and others stay out
+    // for the same reason. ARMv8.1 has CRC32, and mbedtls looks for AES and PMULL before it uses them. A list that
+    // cannot be read, or is none of a 64-bit ARM's, refuses no phone.
     private static String cpuMissing() {
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/cpuinfo"))) {
             for (String line; (line = r.readLine()) != null; ) {
                 if (!line.startsWith("Features")) continue;
                 List<String> have = Arrays.asList(line.substring(line.indexOf(':') + 1).trim().split("\\s+"));
                 if (!have.contains("asimd")) return "";  // not the 64-bit list
-                StringBuilder missing = new StringBuilder();
-                for (String f : new String[] {"atomics", "lrcpc", "crc32", "aes", "pmull", "sha2"})
-                    if (!have.contains(f)) missing.append(missing.length() == 0 ? "" : ", ").append(f);
-                return missing.toString();
+                return have.contains("atomics") ? "" : "atomics";
             }
         } catch (Exception e) {
             // not readable here
@@ -89,7 +88,7 @@ public class Home extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (!CPU_MISSING.isEmpty()) {  // the native code cannot run here
-            Screen.page(this, "ACNH Recomp").addView(Screen.text(this,
+            Screen.page(this, "Project Dodo").addView(Screen.text(this,
                     t("This phone's processor can't run the game: it needs a 64-bit ARMv8.2 processor (Snapdragon "
                                     + "845, 710 or newer, and most phones since 2019). Missing here: ",
                             "O processador deste celular não roda o jogo: ele precisa de um processador ARMv8.2 de 64 "
