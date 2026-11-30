@@ -1065,8 +1065,15 @@ void wifi_multicast(bool on) {
     nx::log("ldn: Wi-Fi multicast lock held");
 }
 
-// Android's picker activity chooses a folder. A file pick (Amiibo .bin) has no dialog here: answer empty.
-void pick_file(const std::string&, const char*) { empty_answer(); }
+// A file (the Amiibo .bin): the picker activity copies it into the game folder's amiibo/ (or the app's own files/amiibo)
+// and answers its path, "error:<why>" or "" (cancelled). It answered "" at once before, without a dialog, and nothing
+// read that answer on this platform (read_pad now does): "Choose .bin" did nothing (Discord, 0.11.0).
+void pick_file(const std::string&, const char* extension) {
+    std::remove(pick_answer_file().c_str());
+    g_picking = start_picker("file", g_root + "/amiibo", "out", pick_answer_file());
+    nx::log("app: file picker (.%s) %s", extension ? extension : "", g_picking ? "started" : "did not start");
+    if (!g_picking) empty_answer();
+}
 
 bool pick_result(std::string& path) {
     path.clear();

@@ -3,7 +3,8 @@
 // asks for a folder (the system picker) and writes its path to that file ("" when cancelled), which pick_result()
 // reads; with "open" it shows that folder in a file manager; with "driver" (a game folder's drivers/) and "out" it asks
 // for a GPU driver, a .so or the .zip emulators' drivers come in, and copies its .so there ("ok:<name>",
-// "error:<why>", or "" when cancelled).
+// "error:<why>", or "" when cancelled); with "file" (a folder) and "out" it asks for a file (the Amiibo .bin) and copies
+// it into that folder, the game opening a path and not the picker's content:// address (its path, "error:<why>", or "").
 package io.github.acnhrecomp;
 
 import android.app.Activity;
@@ -26,8 +27,9 @@ import java.util.zip.ZipInputStream;
 import java.nio.charset.StandardCharsets;
 
 public class Picker extends Activity {
-    private static final int PICK = 1, PICK_DRIVER = 2;
+    private static final int PICK = 1, PICK_DRIVER = 2, PICK_FILE = 3;
     private static final long MAX_DRIVER = 256L << 20;  // a Turnip build is ~20 MB
+    private static final long MAX_FILE = 1L << 20;      // an Amiibo dump is 540 bytes
     private String out;
 
     @Override
@@ -41,6 +43,20 @@ public class Picker extends Activity {
         }
         out = getIntent().getStringExtra("out");
         if (state != null) return;  // re-created while the picker is up: its result still comes here
+        if (getIntent().getStringExtra("file") != null) {
+            // Any type: the .bin has no MIME type of its own, and a filter on application/octet-stream hides it in some
+            // phones' pickers and providers.
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, PICK_FILE);
+            } catch (Exception e) {
+                write("error:" + e);
+                finish();
+            }
+            return;
+        }
         if (getIntent().getStringExtra("driver") != null) {
             try {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -64,7 +80,7 @@ public class Picker extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK_DRIVER) {
+        if (request == PICK_DRIVER || request == PICK_FILE) {
             if (result != RESULT_OK || data == null || data.getData() == null) {
                 write("");
                 finish();
@@ -72,7 +88,7 @@ public class Picker extends Activity {
             }
             final Uri uri = data.getData();
             new Thread(() -> {  // a copy (from a cloud provider, a download) off the main thread
-                write(importDriver(uri));
+                write(request == PICK_DRIVER ? importDriver(uri) : importFile(uri));
                 runOnUiThread(this::finish);
             }).start();
             return;
@@ -107,14 +123,14 @@ public class Picker extends Activity {
     private String importDriver(Uri uri) {
         File dir = new File(getIntent().getStringExtra("driver"));
         if (!dir.isDirectory() && !dir.mkdirs()) return "error:cannot create " + dir;
-        String name = displayName(uri);
+        String name = displayName(uri, "driver.zip");
         File tmp = new File(dir, "import.tmp");
         String outName;
         try {
             if (name.toLowerCase(Locale.ROOT).endsWith(".so")) {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
                     if (in == null) return "error:cannot read " + name;
-                    copy(in, tmp);
+                    copy(in, tmp, MAX_DRIVER);
                 }
                 outName = name;
             } else {
@@ -125,7 +141,7 @@ public class Picker extends Activity {
                      ZipInputStream z = new ZipInputStream(in)) {
                     for (ZipEntry e; (e = z.getNextEntry()) != null;) {
                         if (!e.isDirectory() && baseName(e.getName()).equals(outName)) {
-                            copy(z, tmp);
+                            copy(z, tmp, MAX_DRIVER);
                             found = true;
                             break;
                         }
@@ -153,6 +169,36 @@ public class Picker extends Activity {
                 if (!f.equals(dst) && f.getName().toLowerCase(Locale.ROOT).endsWith(".so")) f.delete();
         return "ok:" + outName;
     }
+    // The picked file into the "file" folder (the game folder's amiibo/), else the app's own files/amiibo when that one
+    // cannot be written: its path, or "error:<why>". A copy, as the picker's address is content://, which the game's
+    // fopen cannot open, and the file may be in a cloud provider or another app's folder.
+    private String importFile(Uri uri) {
+        String name = displayName(uri, "amiibo.bin");
+        if (name.isEmpty() || name.startsWith(".") || name.contains("/")) name = "amiibo.bin";
+        String why = "";
+        for (File dir : new File[] {new File(getIntent().getStringExtra("file")), new File(getFilesDir(), "amiibo")}) {
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                why = "cannot create " + dir;
+                continue;
+            }
+            File tmp = new File(dir, "import.tmp"), dst = new File(dir, name);
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return "error:cannot read " + name;
+                copy(in, tmp, MAX_FILE);
+            } catch (Exception e) {
+                tmp.delete();
+                why = e.getMessage() != null ? e.getMessage() : e.toString();
+                continue;
+            }
+            if ((dst.exists() && !dst.delete()) || !tmp.renameTo(dst)) {
+                tmp.delete();
+                why = "cannot write " + dst;
+                continue;
+            }
+            return dst.getAbsolutePath();
+        }
+        return "error:" + why;
+    }
     // A driver .zip's .so: the one its meta.json names, else the only one there.
     private String zipDriverName(Uri uri) throws Exception {
         String named = null, only = null;
@@ -179,24 +225,25 @@ public class Picker extends Activity {
         return count == 0 ? "error:no .so file in the .zip" : "error:the .zip holds several drivers: pick its .so";
     }
     private static String baseName(String path) { return path.substring(path.lastIndexOf('/') + 1); }
-    private String displayName(Uri uri) {
+    private String displayName(Uri uri, String unknown) {
         try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst() && c.getString(0) != null) {
                 String n = c.getString(0);
                 return n.substring(n.lastIndexOf('/') + 1);
             }
         } catch (Exception e) {
-            // the name stays unknown: treated as a .zip
+            // the name stays unknown (a driver: treated as a .zip)
         }
-        return "driver.zip";
+        return unknown;
     }
-    private static void copy(InputStream in, File to) throws Exception {
+    private static void copy(InputStream in, File to, long max) throws Exception {
         byte[] buf = new byte[1 << 16];
         long total = 0;
         try (OutputStream o = new FileOutputStream(to)) {
             for (int n; (n = in.read(buf)) > 0;) {
                 total += n;
-                if (total > MAX_DRIVER) throw new Exception("the file is larger than a driver");
+                if (total > max)
+                    throw new Exception(max == MAX_DRIVER ? "the file is larger than a driver" : "the file is larger than expected");
                 o.write(buf, 0, n);
             }
         }

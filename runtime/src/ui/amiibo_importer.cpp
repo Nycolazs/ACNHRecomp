@@ -1,8 +1,12 @@
 #include "ui/amiibo_importer.h"
 
+#include <atomic>
+#include <mutex>
 #include <string>
 
 #include "imgui.h"
+
+#include <nx/runtime.h>
 
 #include "nfp_host.h"
 #include "platform.h"
@@ -14,11 +18,20 @@ namespace nx::ui {
 
 namespace {
 
-bool g_tag_pick_pending = false;
+// The page is drawn on the render thread, the answer read on the host's input thread.
+std::atomic<bool> g_tag_pick_pending{false};
+std::mutex g_status_lock;
 std::string g_status;
 
-void refresh_tag_status() {
-    if (nfp_host::has_tag()) g_status = trf("amiibo.loaded", nfp_host::tag_path());
+void set_status(std::string text) {
+    std::lock_guard lk(g_status_lock);
+    g_status = std::move(text);
+}
+
+std::string status() {
+    if (nfp_host::has_tag()) set_status(trf("amiibo.loaded", nfp_host::tag_path()));
+    std::lock_guard lk(g_status_lock);
+    return g_status;
 }
 
 }  // namespace
@@ -29,17 +42,22 @@ void amiibo_importer_poll() {
     if (!plat::pick_result(picked)) return;
     g_tag_pick_pending = false;
     if (picked.empty()) {
-        g_status = tr("amiibo.cancelled");
+        nx::log("amiibo: file pick cancelled");
+        set_status(tr("amiibo.cancelled"));
+    } else if (picked.rfind("error:", 0) == 0) {  // Android's picker activity could not copy the file
+        nx::log("amiibo: file pick failed: %s", picked.c_str() + 6);
+        set_status(tr("amiibo.load_fail") + std::string(" (") + (picked.c_str() + 6) + ")");
     } else {
+        nx::log("amiibo: picked %s", picked.c_str());
         std::string err;
         if (nfp_host::load_tag_file(picked, &err)) {
-            g_status = trf("amiibo.loaded", picked);
+            set_status(trf("amiibo.loaded", picked));
             nfp_host::signal_activate_if_pending();
         } else {
-            g_status = err.empty() ? tr("amiibo.load_fail") : err;
+            nx::log("amiibo: %s not loaded: %s", picked.c_str(), err.empty() ? "?" : err.c_str());
+            set_status(err.empty() ? tr("amiibo.load_fail") : err);
         }
     }
-    refresh_tag_status();
 }
 
 void settings_page_amiibo(float scale) {
@@ -53,6 +71,7 @@ void settings_page_amiibo(float scale) {
 
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     if (theme_button(tr("amiibo.choose"), ImVec2(bw, 0))) {
+        nx::log("amiibo: choosing a .bin file");
         g_tag_pick_pending = true;
         plat::pick_file(tr("amiibo.pick_title"), "bin");
     }
@@ -63,16 +82,15 @@ void settings_page_amiibo(float scale) {
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     if (theme_button(tr("amiibo.clear"), ImVec2(bw, 0))) {
         nfp_host::clear_tag();
-        g_status = tr("amiibo.cleared");
+        set_status(tr("amiibo.cleared"));
     }
     ImGui::PopStyleColor();
     settings_nav_item();
     ImGui::EndDisabled();
 
-    refresh_tag_status();
-    if (!g_status.empty()) {
+    if (std::string text = status(); !text.empty()) {
         ImGui::Spacing();
-        ImGui::TextWrapped("%s", g_status.c_str());
+        ImGui::TextWrapped("%s", text.c_str());
     }
 }
 
