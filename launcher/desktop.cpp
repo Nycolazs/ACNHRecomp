@@ -208,7 +208,7 @@ DesktopResult add_to_desktop() {
         const fs::path lnk = place / L"" NX_PRODUCT_NAME ".lnk";
         note(place_shortcut(lnk, place / L"ACNHRecomp.lnk",
                             [](const fs::path& p) { return is_our_shortcut(read_link(p)); },
-                            [&](const fs::path& p) { return make_link(p, exe); }), lnk);
+                            [&](const fs::path& p) { return make_link(p, exe) ? Placed::Made : Placed::Failed; }), lnk);
     }
     if (SUCCEEDED(init)) CoUninitialize();
     result.ok = !failed && !desktop.empty();
@@ -246,14 +246,7 @@ DesktopResult add_to_desktop() {
         std::error_code e;
         return fs::symlink_status(p, e).type() == fs::file_type::regular && is_our_desktop_entry(read_all(p));
     };
-    auto write = [&](const fs::path& p) {
-        FILE* f = std::fopen(p.c_str(), "wb");
-        if (!f) return false;
-        bool ok = std::fwrite(entry.data(), 1, entry.size(), f) == entry.size();
-        ok = std::fclose(f) == 0 && ok;
-        chmod(p.c_str(), 0755);
-        return ok;
-    };
+    auto write = [&](const fs::path& p) { return publish_file(p, entry, ours); };
     const fs::path app = apps / "io.github.acnhrecomp.desktop";
     note(place_shortcut(app, {}, ours, write), app);
     const fs::path desktop = desktop_dir();

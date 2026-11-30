@@ -8,6 +8,11 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+#ifdef __linux__
+#include <sys/resource.h>
+
+#include <csignal>
+#endif
 
 #include "shortcut.h"
 
@@ -74,8 +79,8 @@ static void desktop_entries() {
 static void placing(const fs::path& dir) {
     const fs::path now = dir / "now", old = dir / "old";
     auto ours = [](const fs::path& p) { return read(p) == "ours"; };
-    auto make = [](const fs::path& p) { return write(p, "ours"), true; };
-    auto fail = [](const fs::path&) { return false; };
+    auto make = [](const fs::path& p) { return write(p, "ours"), Placed::Made; };
+    auto fail = [](const fs::path&) { return Placed::Failed; };
     CHECK(place_shortcut(now, old, ours, make) == Placed::Made && read(now) == "ours");
     write(old, "ours");
     CHECK(place_shortcut(now, old, ours, fail) == Placed::Failed && fs::exists(old));  // not made: the old one stays
@@ -94,7 +99,7 @@ static void no_access(const fs::path& dir) {
     if (geteuid() == 0) return;
     const fs::path shut = dir / "shut", item = dir / "item";
     auto ours = [](const fs::path& p) { return std::ifstream(p).good() && read(p) == "ours"; };
-    auto make = [](const fs::path& p) { return write(p, "ours"), true; };
+    auto make = [](const fs::path& p) { return write(p, "ours"), Placed::Made; };
     for (bool holds : {false, true}) {
         fs::remove_all(shut), fs::create_directories(shut);
         if (holds) write(shut / "now", "the player's");
@@ -149,6 +154,59 @@ static void mac_aliases(const fs::path& home) {
 }
 #endif
 
+#ifdef __linux__
+static void publishing(const fs::path& dir) {
+    fs::create_directories(dir);
+    const fs::path to = dir / "app.desktop";
+    const std::string now = desktop_entry("Project Dodo", "/opt/dodo/"), old = desktop_entry("ACNHRecomp", "/opt/old/");
+    auto ours = [](const fs::path& p) { return fs::is_regular_file(fs::symlink_status(p)) && is_our_desktop_entry(read(p)); };
+    auto make = [&](const fs::path& p) { return publish_file(p, now, ours); };
+    auto files = [&] { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    // The disk fills up after 40 bytes (a limit on a file's size gives the same short write, then an error): nothing
+    // is left to be taken for another's, and the next try makes it. What was there before is whole.
+    std::signal(SIGXFSZ, SIG_IGN);
+    rlimit was{};
+    getrlimit(RLIMIT_FSIZE, &was);
+    auto full = [&](bool on) {
+        rlimit l = was;
+        if (on) l.rlim_cur = 40;
+        setrlimit(RLIMIT_FSIZE, &l);
+    };
+    full(true);
+    const Placed first = place_shortcut(to, {}, ours, make);
+    full(false);
+    CHECK(first == Placed::Failed && files() == 0);
+    CHECK(place_shortcut(to, {}, ours, make) == Placed::Made && read(to) == now && files() == 1);
+    CHECK((fs::status(to).permissions() & fs::perms::mask) == fs::perms(0755));
+    write(to, old);
+    full(true);
+    const Placed over = place_shortcut(to, {}, ours, make);
+    full(false);
+    CHECK(over == Placed::Failed && read(to) == old && files() == 1);
+    CHECK(place_shortcut(to, {}, ours, make) == Placed::Made && read(to) == now && files() == 1);
+    // Another's, there only by the time the new file is ready: changed, put there, or a symlink
+    int asked = 0;
+    auto changes = [&](const fs::path& p) {
+        if (asked++ == 1) write(p, "the player's");
+        return ours(p);
+    };
+    CHECK(place_shortcut(to, {}, changes, [&](const fs::path& p) { return publish_file(p, now, changes); }) == Placed::Taken);
+    CHECK(asked == 2 && read(to) == "the player's" && files() == 1);
+    fs::remove(to);
+    auto appears = [&](const fs::path& p) {
+        write(p, "the player's");
+        return publish_file(p, now, ours);
+    };
+    CHECK(place_shortcut(to, {}, ours, appears) == Placed::Taken && read(to) == "the player's" && files() == 1);
+    write(dir / "new", now);
+    CHECK(!rename_new((dir / "new").c_str(), to.c_str()) && errno == EEXIST && read(to) == "the player's");
+    CHECK(read(dir / "new") == now);
+    fs::remove(to), fs::create_symlink(dir / "new", to);
+    CHECK(publish_file(to, now, ours) == Placed::Taken && fs::is_symlink(to) && files() == 2);
+    CHECK(publish_file(dir / "missing" / "x", now, ours) == Placed::Failed);
+}
+#endif
+
 int main() {
     const fs::path tmp = fs::temp_directory_path() / ("shortcut_test-" + std::to_string(std::random_device{}()));
     fs::create_directories(tmp / "place");
@@ -158,6 +216,9 @@ int main() {
 #ifndef _WIN32
     mac_aliases(tmp / "home");
     no_access(tmp / "place");
+#endif
+#ifdef __linux__
+    publishing(tmp / "publish");
 #endif
     fs::remove_all(tmp);
     if (!g_failed) std::puts("shortcut: ok");
