@@ -20,6 +20,8 @@ void touch_stick_rest(float aspect, bool mirrored, float& x, float& y, float& r)
 bool touch_enabled();
 bool touch_mirrored();
 float touch_opacity_scale();
+// Settings > Controls > Hide the stick at rest: its ring is drawn only while a thumb is on it (input.touch_stick_hide).
+bool touch_stick_hidden();
 // The layout editor (settings.cpp): the group a button of touch_buttons() moves with ("FACE", "DPAD", "L", ...; nullptr:
 // the game's layout cannot be edited), and moving a group by (dx, dy) screen heights on a screen of that shape (input.touch_layout, not saved).
 const char* touch_group(size_t index);

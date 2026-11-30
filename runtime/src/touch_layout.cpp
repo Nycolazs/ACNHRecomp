@@ -222,6 +222,8 @@ bool touch_mirrored() {
     return on;
 }
 
+bool touch_stick_hidden() { return config_get_bool("input.touch_stick_hide", false); }
+
 // NX_TOUCH_OPACITY (10..100, default 85): the drawn buttons' brightness relative to the original look.
 float touch_opacity_scale() {
     static const int env = env_int("NX_TOUCH_OPACITY", 0);

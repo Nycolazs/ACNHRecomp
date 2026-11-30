@@ -338,7 +338,7 @@ size_t touch_overlay(OverlayShape* out, size_t max) {
         // The ring lights up while the stick holds the run button (read_pad), as that button does.
         out[k++] = {stick->x0 / g_w, stick->y0 / g_h, r, std::min(1.0f, (stick->run ? 0.3f : 0.14f) * shade)};
         out[k++] = {(stick->x0 / g_h + dx * s) * g_h / g_w, stick->y0 / g_h + dy * s, 0.055f, std::min(1.0f, 0.45f * shade)};
-    } else if (k < max) {
+    } else if (!stick && k < max && !touch_stick_hidden()) {  // Settings > Controls > Hide the stick at rest
         float sx, sy, sr;
         touch_stick_rest(g_w / g_h, touch_mirrored(), sx, sy, sr);
         out[k++] = {sx, sy, sr, std::min(1.0f, 0.08f * shade)};  // where the stick goes
