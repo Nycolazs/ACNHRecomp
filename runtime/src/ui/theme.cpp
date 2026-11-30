@@ -24,6 +24,7 @@
 #define THEME_LOG(fmt, ...) std::fprintf(stderr, fmt "\n", __VA_ARGS__)
 #endif
 
+#include "brand.h"  // the dodo's pixels (app_icon_pixels.cpp), theme_logo
 #include "ui/i18n.h"
 #include "imgui_internal.h"  // the last item's flags and focus (theme_button, theme_nav_focused)
 #include "ui/IconsLucide.h"  // IconFontCppHeaders: the codepoints of assets/fonts/Lucide-launcher.ttf
@@ -199,6 +200,70 @@ struct Embedded {
 Embedded g_embedded_body, g_embedded_title, g_embedded_icons;
 ImFont* g_icon_font = nullptr;  // the last theme_build_fonts' ThemeFonts::icons (theme_icon)
 
+// The Project Dodo emblem (theme_logo): the app's icon in the font atlas, at full size and at half size (box
+// filtered), so every backend draws it from the texture it already has. -1 when the atlas has none.
+int g_logo_rect[2] = {-1, -1};
+
+void add_logo_rects(ImFontAtlas* atlas) {
+    g_logo_rect[0] = atlas->AddCustomRectRegular(nx::kAppIconSize, nx::kAppIconSize);
+    g_logo_rect[1] = atlas->AddCustomRectRegular(nx::kAppIconSize / 2, nx::kAppIconSize / 2);
+}
+
+// Copies the icon into the built atlas's RGBA pixels (which the backend uploads). A transparent pixel takes the
+// colour of its opaque neighbours, so filtering at the tile's edge blends toward blue, not a dark fringe.
+void paint_logo(ImFontAtlas* atlas) {
+    constexpr int n = nx::kAppIconSize;
+    unsigned char* px = nullptr;
+    int w = 0, h = 0;
+    atlas->GetTexDataAsRGBA32(&px, &w, &h);
+    if (!px || g_logo_rect[0] < 0 || g_logo_rect[1] < 0) return;
+    const ImFontAtlasCustomRect* full = atlas->GetCustomRectByIndex(g_logo_rect[0]);
+    const ImFontAtlasCustomRect* half = atlas->GetCustomRectByIndex(g_logo_rect[1]);
+    if (!full->IsPacked() || !half->IsPacked()) {
+        g_logo_rect[0] = g_logo_rect[1] = -1;
+        return;
+    }
+    static std::vector<unsigned char> icon;
+    if (icon.empty()) {
+        icon.assign(nx::kAppIconRgba, nx::kAppIconRgba + n * n * 4);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                unsigned char* p = &icon[(y * n + x) * 4];
+                if (p[3]) continue;
+                int sum[3] = {0, 0, 0}, k = 0;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        const int sx = x + dx, sy = y + dy;
+                        if (sx < 0 || sy < 0 || sx >= n || sy >= n) continue;
+                        const unsigned char* q = &nx::kAppIconRgba[(sy * n + sx) * 4];
+                        if (q[3] < 128) continue;
+                        for (int c = 0; c < 3; c++) sum[c] += q[c];
+                        k++;
+                    }
+                for (int c = 0; c < 3 && k; c++) p[c] = static_cast<unsigned char>(sum[c] / k);
+            }
+    }
+    for (int y = 0; y < n; y++)
+        std::copy_n(&icon[y * n * 4], n * 4, px + ((full->Y + y) * w + full->X) * 4);
+    for (int y = 0; y < n / 2; y++)
+        for (int x = 0; x < n / 2; x++) {
+            // Box filter with alpha weights: the colour of a half-covered pixel is its covered part's.
+            int rgb[3] = {0, 0, 0}, a = 0;
+            for (int s = 0; s < 4; s++) {
+                const unsigned char* q = &icon[((2 * y + s / 2) * n + 2 * x + s % 2) * 4];
+                for (int c = 0; c < 3; c++) rgb[c] += q[c] * q[3];
+                a += q[3];
+            }
+            unsigned char* d = px + ((half->Y + y) * w + half->X + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                int plain = 0;
+                for (int s = 0; s < 4; s++) plain += icon[((2 * y + s / 2) * n + 2 * x + s % 2) * 4 + c];
+                d[c] = static_cast<unsigned char>(a ? rgb[c] / a : plain / 4);
+            }
+            d[3] = static_cast<unsigned char>(a / 4);
+        }
+}
+
 }  // namespace
 
 void theme_set_embedded_fonts(const void* body, int body_size, const void* title, int title_size) {
@@ -337,6 +402,7 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     fonts.body = add(std::round(20.0f * scale), g_embedded_body);
     fonts.title = add(std::round(30.0f * scale), g_embedded_title);
     fonts.icons = add_icons();
+    add_logo_rects(io.Fonts);
     // A font file the atlas cannot use makes the whole build fail and leaves it empty (0x0): on Android the backend then
     // made a zero-sized texture and the driver crashed. Then: the built-in font alone.
     unsigned char* px = nullptr;
@@ -350,6 +416,7 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         fonts.body = add(std::round(20.0f * scale), g_embedded_body);
         fonts.title = add(std::round(30.0f * scale), g_embedded_title);
         fonts.icons = add_icons();
+        add_logo_rects(io.Fonts);
     } else if (embed) {
         THEME_LOG("ui: no system CJK font stb can draw: the embedded Noto subset (%d bytes)", kUiCjkTtfSize);
     }
@@ -364,8 +431,10 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         t.SizePixels = std::round(30.0f * scale);
         fonts.icons = nullptr;
         fonts.title = io.Fonts->AddFontDefault(&t);
+        add_logo_rects(io.Fonts);
         io.Fonts->Build();
     }
+    paint_logo(io.Fonts);  // after the last Build, which rewrites the atlas's pixels
     g_icon_font = fonts.icons;
     return fonts;
 }
@@ -465,6 +534,23 @@ void theme_leaf(ImDrawList* dl, ImVec2 c, float size, float turn) {
         dl->AddLine(P(0, h * t), P(-w * 0.5f, h * (t - 0.32f)), kThemeLeafDeep, size * 0.04f);
         dl->AddLine(P(0, h * t), P(w * 0.5f, h * (t - 0.32f)), kThemeLeafDeep, size * 0.04f);
     }
+}
+
+bool theme_logo(ImDrawList* dl, ImVec2 c, float size) {
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (g_logo_rect[0] < 0 || g_logo_rect[1] < 0 || g_logo_rect[1] >= atlas->CustomRects.Size) return false;
+    // The half-size copy up to a little over its size on screen, the full one above: no shimmering 2:1 shrink.
+    const float on_screen = size * std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+    const ImFontAtlasCustomRect* r = atlas->GetCustomRectByIndex(g_logo_rect[on_screen <= 80.0f ? 1 : 0]);
+    ImVec2 uv0, uv1;
+    atlas->CalcCustomRectUV(r, &uv0, &uv1);
+    const float h = size * 0.5f;
+    dl->AddImage(atlas->TexID, ImVec2(c.x - h, c.y - h), ImVec2(c.x + h, c.y + h), uv0, uv1);
+    return true;
+}
+
+void theme_emblem(ImDrawList* dl, ImVec2 c, float size) {
+    if (!theme_logo(dl, c, size)) theme_leaf(dl, c, size, -0.5f);
 }
 
 void theme_stitch(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float scale) {

@@ -34,6 +34,7 @@
 
 #include <nx/runtime.h>
 
+#include "brand.h"
 #include "bug_report.h"
 #include "config.h"
 #include "touch_layout.h"
@@ -1599,6 +1600,25 @@ void page_discord() {
 }
 
 void page_about() {
+    // Project Dodo: the dodo, the name in the title font and the tagline under a sun-yellow line, as in
+    // artwork/fullProjectLogo.png.
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImFont* f = g_title_font ? g_title_font : ImGui::GetFont();
+        const float fs = g_title_font ? f->FontSize * ImGui::GetIO().FontGlobalScale : ImGui::GetFontSize() * 1.5f;
+        const float logo = 64 * g_scale, line = 4 * g_scale, gap = 4 * g_scale;
+        const ImVec2 ns = f->CalcTextSizeA(fs, FLT_MAX, 0, NX_PRODUCT_NAME), ts = ImGui::CalcTextSize(NX_PRODUCT_TAGLINE);
+        const float text_h = ns.y + gap + line + gap + ts.y, x = p.x + logo + 14 * g_scale;
+        const float y = p.y + std::max(0.0f, (logo - text_h) * 0.5f);
+        theme_emblem(dl, ImVec2(p.x + logo * 0.5f, p.y + logo * 0.5f), logo);
+        dl->AddText(f, fs, ImVec2(x, y), kThemeInk, NX_PRODUCT_NAME);
+        dl->AddRectFilled(ImVec2(x, y + ns.y + gap), ImVec2(x + std::max(ns.x, ts.x), y + ns.y + gap + line),
+                          kThemeSunDeep, line * 0.5f);
+        dl->AddText(ImVec2(x, y + ns.y + gap + line + gap), kThemeInkSoft, NX_PRODUCT_TAGLINE);
+        ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(logo, text_h)));
+        ImGui::Dummy(ImVec2(0, 8 * g_scale));
+    }
     ImGui::TextWrapped("%s", trf("about.version", NX_VERSION_STRING).c_str());
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     ImGui::TextWrapped("%s", tr("about.desc"));
@@ -1814,11 +1834,12 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         theme_stitch(dl, ImVec2(wp.x + 8 * scale, wp.y + 8 * scale), ImVec2(wp.x + ws.x - 8 * scale, wp.y + ws.y - 8 * scale),
                      std::max(0.0f, ImGui::GetStyle().WindowRounding - 7 * scale), scale);
     }
-    // Header: the Importer's leaf and the title in bark, Resume at the right, the dashes under them.
+    // Header: the dodo (the leaf without the icon in the atlas) and the title in bark, Resume at the right, the dashes
+    // under them.
     {
         ImVec2 p = ImGui::GetCursorScreenPos();
         float h = 56.0f * scale, w = ImGui::GetContentRegionAvail().x;
-        theme_leaf(dl, ImVec2(p.x + 22 * scale, p.y + h * 0.5f), 42 * scale, -0.5f);
+        theme_emblem(dl, ImVec2(p.x + 22 * scale, p.y + h * 0.5f), 42 * scale);
         ImGui::PushFont(title);
         ImVec2 ts = ImGui::CalcTextSize(tr("app.title"));
         dl->AddText(ImVec2(p.x + 52 * scale, p.y + (h - ts.y) * 0.5f), kThemeInk, tr("app.title"));
