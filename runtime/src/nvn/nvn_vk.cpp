@@ -1508,9 +1508,16 @@ bool present_vsync_paced() { return vsync_pacing_possible() && g_vsync_check.tru
 void vsync_pacing_check(uint64_t took_ns, uint64_t asked_ns) {
     if (!g_picture || !vsync_pacing_possible()) return g_vsync_check.reset();
     const int hz = plat::display_refresh_hz();
-    if (g_vsync_check.frame(took_ns, asked_ns, hz) == VsyncCheck::kTooFast)
+    const VsyncCheck::Result r = g_vsync_check.frame(took_ns, asked_ns, hz);
+    const double speed = 100 * g_vsync_check.speed();
+    if (r == VsyncCheck::kTooFast)
         log("nvn/vk: VSync does not hold the frame rate on this %d Hz display (%.0f%% of it): the timer paces the game",
-            hz, 100 * g_vsync_check.speed());
+            hz, speed);
+    else if (r == VsyncCheck::kTooSlow)
+        log("nvn/vk: this %d Hz display takes fewer presents than that (%.0f%% of the frame rate; a frame rate limit of "
+            "the driver or another program?): the timer paces the game", hz, speed);
+    else if (r == VsyncCheck::kSlowAnyway)
+        log("nvn/vk: as slow with the timer (%.0f%% of the frame rate): VSync paces the game again", speed);
 }
 
 void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
@@ -1595,11 +1602,16 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     // own frame fills that refresh: a repeat was a game frame to it, and each one waited out its pacing (40 fps).
     if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
         const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
-        for (int k = 0; k < repeats && g_swapchain && !plat::window_minimized(); k++)
+        uint64_t shortest = UINT64_MAX, t = plat::monotonic_ns();
+        for (int k = 0; k < repeats && g_swapchain && !plat::window_minimized(); k++) {
             present_image(crop, [&](VkCommandBuffer, bool& real) {
                 real = false;
                 return src;
             });
+            const uint64_t now = plat::monotonic_ns();
+            shortest = std::min(shortest, now - t), t = now;
+        }
+        if (shortest != UINT64_MAX) g_vsync_check.repeated(shortest);
     }
 }
 

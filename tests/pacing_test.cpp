@@ -21,11 +21,13 @@ void expect(bool ok, const char* what, int line) {
 }
 #define EXPECT(x) expect((x), #x, __LINE__)
 
-// `frames` frames of `took` ns each; the last result other than kSame.
-VsyncCheck::Result run(VsyncCheck& c, int frames, uint64_t took, uint64_t asked, int hz) {
+// `frames` frames of `took` ns each, with repeats of `repeat` ns each (0: none); the last result other than kSame.
+VsyncCheck::Result run(VsyncCheck& c, int frames, uint64_t took, uint64_t asked, int hz, uint64_t repeat = 0) {
     VsyncCheck::Result r = VsyncCheck::kSame;
-    for (int k = 0; k < frames; k++)
+    for (int k = 0; k < frames; k++) {
+        if (repeat && c.trusted(hz)) c.repeated(repeat);
         if (VsyncCheck::Result x = c.frame(took, asked, hz); x != VsyncCheck::kSame) r = x;
+    }
     return r;
 }
 
@@ -43,6 +45,21 @@ void too_fast() {
     EXPECT(!c.trusted(60) && c.trusted(144) && c.trusted(120));
     EXPECT(run(c, 600, 2 * kTick, 2 * kTick, 60) == VsyncCheck::kSame && !c.trusted(60));  // now the timer
     EXPECT(run(c, 600, kTick, kTick, 120) == VsyncCheck::kSame && c.trusted(120));         // another display
+}
+
+void too_slow() {
+    VsyncCheck c;
+    EXPECT(run(c, 1000, kTick, kTick, 240, kTick / 4) == VsyncCheck::kSame);
+    EXPECT(run(c, 1000, 4 * kTick, kTick, 240, kTick / 4) == VsyncCheck::kSame && c.trusted(240));  // the GPU is slow
+    EXPECT(run(c, 1000, 4 * kTick, kTick, 60) == VsyncCheck::kSame && c.trusted(60));  // no repeats: nothing to gain
+    EXPECT(run(c, 120, 4 * kTick, kTick, 240, kTick) == VsyncCheck::kTooSlow && !c.trusted(240));  // 60 presents a second
+    EXPECT(run(c, 600, kTick, kTick, 240) == VsyncCheck::kSame && !c.trusted(240));  // 60 fps with the timer: kept
+    EXPECT(run(c, 600, 3 * kTick, kTick, 240) == VsyncCheck::kSame && !c.trusted(240));
+    EXPECT(run(c, 120, 4 * kTick, 2 * kTick, 60, 2 * kTick) == VsyncCheck::kTooSlow);  // 30 fps on 60 Hz, a limit of 30
+    VsyncCheck d;
+    EXPECT(run(d, 120, 4 * kTick, kTick, 120, 2 * kTick) == VsyncCheck::kTooSlow);
+    EXPECT(run(d, 120, 4 * kTick, kTick, 120) == VsyncCheck::kSlowAnyway && d.trusted(120));
+    EXPECT(run(d, 1200, 4 * kTick, kTick, 120, 2 * kTick) == VsyncCheck::kSame && d.trusted(120));  // not tried again
 }
 
 struct Display {
@@ -110,6 +127,7 @@ void vblanks() {
 
 int main() {
     too_fast();
+    too_slow();
     vblanks();
     if (!g_failed) std::printf("pacing_test: ok\n");
     return g_failed != 0;
