@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -217,7 +218,95 @@ const InputOptions& input_options() {
     return o;
 }
 
-SDL_Gamepad* g_gamepad = nullptr;
+SDL_Gamepad* g_gamepad = nullptr;  // the one that drives player 1 (sample_gamepads)
+
+static void read_gamepad(SDL_Gamepad* pad, const InputOptions& opt, PadState& p) {
+    // SDL names buttons by position (south/east/...). Console layout: the game's A is the east button, as on a
+    // Switch controller. Xbox layout: A is the bottom one (confirm where Xbox and PlayStation players expect it).
+    struct Map {
+        SDL_GamepadButton b;
+        uint64_t bit;
+    };
+    static const Map map[] = {
+        {SDL_GAMEPAD_BUTTON_NORTH, kX},          {SDL_GAMEPAD_BUTTON_WEST, kY},
+        {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, kL},  {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, kR},
+        {SDL_GAMEPAD_BUTTON_START, kPlus},       {SDL_GAMEPAD_BUTTON_BACK, kMinus},
+        {SDL_GAMEPAD_BUTTON_LEFT_STICK, kStickL}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, kStickR},
+        {SDL_GAMEPAD_BUTTON_DPAD_LEFT, kLeft},   {SDL_GAMEPAD_BUTTON_DPAD_UP, kUp},
+        {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, kRight}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, kDown},
+    };
+    for (const Map& m : map)
+        if (SDL_GetGamepadButton(pad, m.b)) p.buttons |= m.bit;
+    bool east = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST), south = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH);
+    if (opt.xbox_layout ? south : east) p.buttons |= kA;
+    if (opt.xbox_layout ? east : south) p.buttons |= kB;
+    if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000) p.buttons |= kZL;
+    if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000) p.buttons |= kZR;
+    auto axis = [&](SDL_GamepadAxis a, bool invert) {
+        int v = SDL_GetGamepadAxis(pad, a);
+        if (v > -opt.deadzone && v < opt.deadzone) return 0;
+        v = std::clamp(v, -kStickMax, kStickMax);
+        return invert ? -v : v;
+    };
+    p.lx = axis(SDL_GAMEPAD_AXIS_LEFTX, false);
+    p.ly = axis(SDL_GAMEPAD_AXIS_LEFTY, true);  // SDL: down is positive; Horizon: up is positive
+    p.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX, false);
+    p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
+}
+
+// Every controller is open, and the one whose button was pressed last drives player 1 (the first one until then). With
+// only the first of SDL's list open, one that gives no input (a receiver, another program's virtual controller, a
+// second interface of the same controller) kept the others out.
+static void sample_gamepads(const InputOptions& opt, PadState& p) {
+    struct Open {
+        SDL_Gamepad* pad;
+        uint64_t buttons;  // at the last sample
+    };
+    static std::vector<Open> open;
+    static std::set<SDL_JoystickID> refused;  // logged once each
+    auto name = [](const char* n) { return n ? n : "?"; };
+    std::erase_if(open, [&](const Open& o) {
+        if (SDL_GamepadConnected(o.pad)) return false;
+        nx::log("input: controller %s disconnected", name(SDL_GetGamepadName(o.pad)));
+        if (o.pad == g_gamepad) g_gamepad = nullptr;
+        SDL_CloseGamepad(o.pad);
+        return true;
+    });
+    static uint64_t next_scan = 0;  // new controllers: looked for 4 times a second, not on every loop
+    if (monotonic_ns() >= next_scan) {
+        next_scan = monotonic_ns() + 250'000'000;
+        int n = 0;
+        SDL_JoystickID* ids = SDL_GetJoysticks(&n);
+        for (int i = 0; ids && i < n; i++) {
+            const SDL_JoystickID id = ids[i];
+            if (std::any_of(open.begin(), open.end(), [&](const Open& o) { return SDL_GetGamepadID(o.pad) == id; })) continue;
+            const unsigned vendor = SDL_GetJoystickVendorForID(id), product = SDL_GetJoystickProductForID(id);
+            const bool known = SDL_IsGamepad(id);
+            if (SDL_Gamepad* pad = known ? SDL_OpenGamepad(id) : nullptr) {
+                nx::log("input: controller %s (%04x:%04x)", name(SDL_GetGamepadName(pad)), vendor, product);
+                open.push_back({pad, 0});
+            } else if (refused.insert(id).second) {
+                nx::log("input: %s (%04x:%04x) not used: %s", name(SDL_GetJoystickNameForID(id)), vendor, product,
+                        known ? SDL_GetError() : "SDL knows no controller layout for it");
+            }
+        }
+        SDL_free(ids);
+    }
+    if (!g_gamepad && !open.empty()) g_gamepad = open.front().pad;
+    SDL_Gamepad* pressed = nullptr;
+    PadState other;
+    for (Open& o : open) {
+        PadState q;
+        read_gamepad(o.pad, opt, q);
+        if (o.pad == g_gamepad) p = q;
+        else if (q.buttons & ~o.buttons) pressed = o.pad, other = q;
+        o.buttons = q.buttons;
+    }
+    if (pressed && !p.buttons) {
+        nx::log("input: player 1: %s", name(SDL_GetGamepadName(pressed)));
+        g_gamepad = pressed, p = other;
+    }
+}
 
 PadKeys g_keys;
 static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
@@ -225,51 +314,7 @@ static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
 static void sample_input() {
     PadState p;
     const InputOptions& opt = input_options();
-    SDL_Gamepad*& pad = g_gamepad;
-    if (!pad) {
-        int n = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&n);
-        if (ids && n > 0) pad = SDL_OpenGamepad(ids[0]);
-        SDL_free(ids);
-        if (pad) nx::log("input: controller %s", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?");
-    }
-    if (pad && !SDL_GamepadConnected(pad)) {
-        SDL_CloseGamepad(pad);
-        pad = nullptr;
-    }
-    if (pad) {
-        // SDL names buttons by position (south/east/...). Console layout: the game's A is the east button, as on a
-        // Switch controller. Xbox layout: A is the bottom one (confirm where Xbox and PlayStation players expect it).
-        struct Map {
-            SDL_GamepadButton b;
-            uint64_t bit;
-        };
-        static const Map map[] = {
-            {SDL_GAMEPAD_BUTTON_NORTH, kX},          {SDL_GAMEPAD_BUTTON_WEST, kY},
-            {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, kL},  {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, kR},
-            {SDL_GAMEPAD_BUTTON_START, kPlus},       {SDL_GAMEPAD_BUTTON_BACK, kMinus},
-            {SDL_GAMEPAD_BUTTON_LEFT_STICK, kStickL}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, kStickR},
-            {SDL_GAMEPAD_BUTTON_DPAD_LEFT, kLeft},   {SDL_GAMEPAD_BUTTON_DPAD_UP, kUp},
-            {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, kRight}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, kDown},
-        };
-        for (const Map& m : map)
-            if (SDL_GetGamepadButton(pad, m.b)) p.buttons |= m.bit;
-        bool east = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST), south = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH);
-        if (opt.xbox_layout ? south : east) p.buttons |= kA;
-        if (opt.xbox_layout ? east : south) p.buttons |= kB;
-        if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000) p.buttons |= kZL;
-        if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000) p.buttons |= kZR;
-        auto axis = [&](SDL_GamepadAxis a, bool invert) {
-            int v = SDL_GetGamepadAxis(pad, a);
-            if (v > -opt.deadzone && v < opt.deadzone) return 0;
-            v = std::clamp(v, -kStickMax, kStickMax);
-            return invert ? -v : v;
-        };
-        p.lx = axis(SDL_GAMEPAD_AXIS_LEFTX, false);
-        p.ly = axis(SDL_GAMEPAD_AXIS_LEFTY, true);  // SDL: down is positive; Horizon: up is positive
-        p.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX, false);
-        p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
-    }
+    sample_gamepads(opt, p);
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
     // The keys also go to the game as a USB keyboard (hle_hid.cpp). While its text entry takes them, they type and
