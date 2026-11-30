@@ -108,6 +108,14 @@ static void diag_test() {
     CHECK(is(0x643FFFFF, "public") && is(0x64400000, "CGNAT") && is(0x647FFFFF, "CGNAT") && is(0x64800000, "public"));
     CHECK(is(0xA9FE0001, "link-local") && is(0xC0000004, "IPv6-only network") && is(0xFFFFFFFF, "multicast or broadcast"));
     CHECK(masked_address(0xCB00712A) == "203.0.x.x (public)");
+    // Only a plain IPv4 address is shown at all: no byte of an IPv6 one, also when it holds an IPv4 one.
+    const uint8_t v4[4] = {203, 0, 113, 42};
+    const uint8_t v6[16] = {0x20, 0x01, 0x0d, 0xb8, 203, 0, 113, 42, 1, 2, 3, 4, 5, 6, 7, 8};
+    const uint8_t mapped[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 203, 0, 113, 42};
+    CHECK(masked_address(v4, sizeof v4) == "203.0.x.x (public)");
+    CHECK(masked_address(v6, sizeof v6) == "an address that is not IPv4");
+    CHECK(masked_address(mapped, sizeof mapped) == "an address that is not IPv4");
+    CHECK(masked_address(v4, 3) == "an address that is not IPv4" && masked_address(nullptr, 4) == "an address that is not IPv4");
 
     CHECK(error_code_text(2618, 513) == "2618-0513" && error_code_text(2306, 802) == "2306-0802");
     CHECK(error_code_text(0, 0).empty() && error_code_text(2618, 10000).empty());

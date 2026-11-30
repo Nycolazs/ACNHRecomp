@@ -22,10 +22,17 @@ inline const char* address_class(uint32_t ip) {
     return "public";
 }
 
+// The game's sockets are IPv4 only (the Switch has no IPv6). masked_address(ip) takes a plain IPv4 address; from raw
+// bytes, anything else (IPv6, an IPv4 address inside one too) is not shown at all.
 inline std::string masked_address(uint32_t ip) {  // "203.0.x.x (public)"
     char b[64];
     std::snprintf(b, sizeof b, "%u.%u.x.x (%s)", ip >> 24, (ip >> 16) & 255, address_class(ip));
     return b;
+}
+
+inline std::string masked_address(const uint8_t* bytes, size_t n) {  // in network byte order
+    if (!bytes || n != 4) return "an address that is not IPv4";
+    return masked_address(uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | bytes[3]);
 }
 
 // The NAT check's answers on one socket: four big-endian words {kind, outside port, outside address, the address the

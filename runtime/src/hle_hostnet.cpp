@@ -69,7 +69,7 @@ thread_local int t_errno = 0;
 // One game UDP socket's traffic, for the log (online_diag.h): per address, as a peer's port may differ by NAT.
 struct UdpStats {
     struct Peer {
-        uint32_t ip;  // host byte order; 0: every address past the first kMaxPeers
+        uint32_t ip;  // host byte order; 0: past the first kMaxPeers, unknown, or not IPv4
         int sent = 0, received = 0;
     };
     static constexpr size_t kMaxPeers = 16;
@@ -77,6 +77,7 @@ struct UdpStats {
     uint32_t nat1 = 0, nat2 = 0;  // Nextendo's NAT-check addresses
     bool kept = false;            // on the host socket of a closed one (Parked)
     std::vector<Peer> peers;
+    Peer others{0};
     NatAnswers nat;
     int first_error = 0;  // the Switch's number
     bool error_sending = false;
@@ -84,12 +85,10 @@ struct UdpStats {
     std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
 
     Peer& peer(uint32_t ip) {  // mu held
+        if (!ip) return others;
         for (Peer& p : peers)
             if (p.ip == ip) return p;
-        if (peers.size() >= kMaxPeers) {
-            if (peers.back().ip) peers.push_back({0});
-            return peers.back();
-        }
+        if (peers.size() >= kMaxPeers) return others;
         peers.push_back({ip});
         return peers.back();
     }
@@ -580,11 +579,13 @@ void report_udp(UdpStats& u, const sockaddr_in& me, const char* when, bool limit
     const uint16_t port = ntohs(me.sin_port);
     const uint32_t at = ntohl(me.sin_addr.s_addr);
     std::lock_guard lk(u.mu);
-    if (u.peers.empty() && !u.first_error) return;
+    std::vector<UdpStats::Peer> peers = u.peers;
+    if (u.others.sent || u.others.received) peers.push_back(u.others);
+    if (peers.empty() && !u.first_error) return;
     static LogLimit closed{100, 10'000};
     if (limited && !log_allowed(closed)) return;
     std::string who;
-    for (const UdpStats::Peer& p : u.peers) {
+    for (const UdpStats::Peer& p : peers) {
         who += who.empty() ? "" : "; ";
         who += !p.ip ? "other addresses" : p.ip == u.nat1 ? "Nextendo's server" : p.ip == u.nat2
             ? "Nextendo's second NAT address" : masked_address(p.ip);
@@ -754,9 +755,11 @@ int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint
             if (!wait_datagram(*h, flags, false, start)) return -1;
             continue;
         }
+        const bool ipv4_source = inlen >= sizeof(sockaddr_in) && in.sin_family == AF_INET;
         if (h->udp && !(flags & kMsgPeek))
-            h->udp->received(ntohl(in.sin_addr.s_addr), reinterpret_cast<const void*>(buf), res);
-        if (r >= 0 && from && inlen >= sizeof(sockaddr_in) && in.sin_family == AF_INET) write_sockaddr(from, fromlen, in);
+            h->udp->received(ipv4_source ? ntohl(in.sin_addr.s_addr) : h->peer.load(),
+                             reinterpret_cast<const void*>(buf), res);
+        if (r >= 0 && from && ipv4_source) write_sockaddr(from, fromlen, in);
         return res;
     }
 }
