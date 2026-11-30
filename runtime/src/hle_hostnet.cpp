@@ -503,7 +503,8 @@ void retire(const std::shared_ptr<Host>& h, const sockaddr_in& me) {  // g_mu he
 }
 
 // Whether both have the same SO_REUSEADDR and SO_REUSEPORT. They count when a socket is bound, so a kept one cannot
-// take them later: with others, its port is bound again instead. A socket that had one set once bound is not kept (no_keep).
+// take them later: with others, its port is bound again instead. A socket that had one set once bound is not kept
+// (no_keep).
 bool same_reuse(sock_t a, sock_t b) {
     const auto set = [](sock_t s, int opt) {
         int v = 0;
@@ -518,8 +519,8 @@ bool same_reuse(sock_t a, sock_t b) {
 }
 
 // Makes a kept socket into the one the game just made: that one's SO_BROADCAST and buffer sizes (the game sets them
-// before Bind) as far as the host takes them (the timeouts and the mode are ours, in Host), and an empty queue, as a datagram that came to the closed socket is lost on a console. False
-// when the queue did not empty.
+// before Bind) as far as the host takes them (the timeouts and the mode are ours, in Host), and an empty queue, as a
+// datagram that came to the closed socket is lost on a console. False when the queue did not empty.
 bool renew(sock_t kept, sock_t fresh) {
     for (int opt : {SO_BROADCAST, SO_RCVBUF, SO_SNDBUF}) {
         int v = 0;
