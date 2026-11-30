@@ -126,7 +126,8 @@ Open **ACNH Recomp** on the phone. The first start takes a minute or two: shader
   Controls turns that off. *Hide the stick at rest* draws it only while a thumb is on it.
 - **A controller** (Bluetooth or USB) hides the touch controls by itself while it is connected. The settings can
   also hide them for good. *Confirm / cancel buttons* (Settings > Controls) puts the game's A on its bottom button
-  (Xbox layout), and on the touch controls too.
+  (Xbox layout), and on the touch controls too. The controller vibrates (*Vibration* in Settings > Controls), where
+  Android can drive its motors; the phone itself does not.
 - **Text fields** of the settings (the Online page's address and friend code) bring up the phone's keyboard; what
   is typed also shows at the top of the screen, above it.
 - **Settings**: the gear at the top centre (or Minus + Plus on a controller); drag a finger over a page to scroll

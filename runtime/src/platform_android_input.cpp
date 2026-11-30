@@ -137,6 +137,7 @@ int32_t on_input(android_app*, AInputEvent* e) {
         uint64_t b = key_to_button(AKeyEvent_getKeyCode(e));
         if (!b) return 0;
         g_gamepad = true;
+        rumble_device(AInputEvent_getDeviceId(e));
         if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN)
             g_pad_buttons.buttons |= b;
         else if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP)
@@ -146,6 +147,7 @@ int32_t on_input(android_app*, AInputEvent* e) {
     if (type != AINPUT_EVENT_TYPE_MOTION) return 0;
     if ((src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
         g_gamepad = true;
+        rumble_device(AInputEvent_getDeviceId(e));
         auto axis = [&](int32_t a) {
             float v = AMotionEvent_getAxisValue(e, a, 0);
             return std::fabs(v) < 0.15f ? 0 : int32_t(std::clamp(v, -1.f, 1.f) * kStickMax);
@@ -191,6 +193,7 @@ int32_t on_input(android_app*, AInputEvent* e) {
     if (kind == AMOTION_EVENT_ACTION_DOWN || kind == AMOTION_EVENT_ACTION_POINTER_DOWN) {
         float x = AMotionEvent_getX(e, index), y = AMotionEvent_getY(e, index);
         g_gamepad = false;
+        rumble_device(-1);
         // The first finger of a gesture: no other is down. A touch left from one whose end was not seen here (the
         // controls turned off meanwhile) would otherwise keep its button held, or share the new finger's id.
         if (kind == AMOTION_EVENT_ACTION_DOWN) g_touches.clear();

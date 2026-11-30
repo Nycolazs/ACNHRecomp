@@ -695,6 +695,7 @@ uint64_t wait_vblank() { return 0; }  // no display vblank to wait on here: hle_
 uint64_t window_generation() { return g_window_gen; }
 
 ANativeWindow* android_window() { return g_window.load(); }  // platform_android.h
+JavaVM* java_vm() { return g_app ? g_app->activity->vm : nullptr; }
 
 bool window_minimized() { return !g_visible || !g_window; }
 
@@ -969,7 +970,7 @@ void show_fatal(const char*) {}  // the app's own screens explain (Home.java rea
 void set_master_volume(float) {}
 std::string controller_name() { return ""; }
 std::string controller_kind() { return ""; }
-void rumble(float, float, uint32_t) {}
+// rumble: platform_android_rumble.cpp
 // The folder picker and "open folder" (the settings screen's Saves page) are android/java Picker: NativeActivity gets
 // no activity results, so the picked path comes back through a file in the app's own folder.
 namespace {
@@ -1219,11 +1220,14 @@ void on_cmd(android_app* app, int32_t cmd) {
         case APP_CMD_GAINED_FOCUS:
             g_visible = g_window != nullptr;
             request_immersive();  // bars shown by a swipe hide again
+            rumble_active(true);
             break;
         case APP_CMD_LOST_FOCUS:
+            rumble_active(false);
             break;
         case APP_CMD_PAUSE:  // home, app switcher, screen off: the game holds (no window), so does its sound
             audio_pause(true);
+            rumble_active(false);
             thermal_pause(true);  // and the phone gets the system's clock caps back
             nx::game_clock_save();  // a faster clock's gained time: Android may end the app from the background
             break;
