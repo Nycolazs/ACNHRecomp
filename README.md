@@ -521,13 +521,18 @@ uses [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) instead, with your own cop
 ## Controls
 
 Any controller that SDL3 recognises works: Xbox, PlayStation, Switch Pro Controller and Joy-Con, and generic
-gamepads.
+gamepads. On Windows one of them plays: the first one found, until a button of another is pressed and the first one
+does not react to it. Two copies of one controller (the real one and DS4Windows' virtual one, say) count as one, and the
+first of them plays.
 
 - **Confirm / cancel layout:** Nintendo (A on the right) or Xbox/PlayStation (confirm on the bottom).
 - **Button icons:** the game's own on-screen button prompts are redrawn for Xbox, PlayStation or Switch, or match
   the connected controller automatically. The icons are generated during setup from the game's own icon font
   (`tools/make_button_glyphs.py`), so no game artwork is shipped.
-- **Keyboard:** every key can be remapped on the Controls page.
+- **Keyboard:** every key can be remapped on the Controls page. Except on 2.0.7, a letter, digit, Space or punctuation
+  key set to a button has to be held for about 0.12 s, so that a name typed in the game presses no buttons. The keys
+  set to the sticks act at once, and so do keys that do not type (Enter, Shift, Ctrl, Tab, the arrows): set one of these
+  as A to press it quickly.
 
 Default keyboard layout:
 
@@ -673,11 +678,11 @@ opens, run `NX_REPORT=1 private/acnh/build/acnh` once after the crash.
 The executables are not signed with a paid certificate and few people have run each new version, which is what
 Defender's guesses go by. Check first that the file is the release's: download the `.zip` only from this repository's
 [releases](https://github.com/Nycolazs/ACNHRecomp/releases) and compare its SHA-256 (`Get-FileHash <file>.zip` in
-PowerShell) with the one GitHub shows next to it. If it matches, Windows Security > Virus & threat protection >
-Protection history > the entry > Actions > **Restore** brings the file back (or unpack the release again), and Virus &
-threat protection settings > Exclusions keeps Defender from removing it again: add ACNHRecomp's folder only. Please
-also send the file to Microsoft as [incorrectly detected](https://www.microsoft.com/wdsi/filesubmission), which fixes
-it for everyone. If the SHA-256 differs, delete the download and do not run it.
+PowerShell) with the one GitHub shows next to it. If they differ, delete the download and do not run it. If they match
+and it is the same version, restore that one file: Windows Security > Virus & threat protection > Protection history >
+the entry for `acnh.exe` > Actions > **Restore**. Leave Defender on and add no exclusion for the folder. Please also
+send the file to Microsoft as [incorrectly detected](https://www.microsoft.com/wdsi/filesubmission), which fixes it for
+everyone.
 
 **The picture tears in full screen.** Settings > Video > VSync (on by default).
 
