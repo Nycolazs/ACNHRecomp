@@ -399,7 +399,7 @@ struct Hover {
     uint64_t moves = 0;
 };
 Hover g_hover;
-FingerQueue g_fingers;  // Android's touches (plat::finger_down ...): every one of them, in order
+FingerQueue g_fingers{plat::monotonic_ns};  // Android's touches (plat::finger_down ...), in order
 
 Touch current_touch() {
     {
@@ -447,7 +447,8 @@ TouchSample touch_sample() {
     FingerQueue::Sample f;
     {  // Each source's touch ends before the other's begins; a host has one or the other.
         std::lock_guard fk(g_touch_lock);
-        if (!was_down) finger = !t.down && g_fingers.busy();
+        const bool fingers = g_fingers.poll();
+        if (!was_down) finger = !t.down && fingers;
         if (finger) f = g_fingers.sample();
     }
     if (finger) {

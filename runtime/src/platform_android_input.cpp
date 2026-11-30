@@ -127,10 +127,14 @@ bool screen_held() {
     return std::any_of(g_touches.begin(), g_touches.end(), [](const Touch& t) { return t.screen; });
 }
 
-void touch_screen_move(const Touch& t) {
-    constexpr float kDrag = 0.05f;  // screen heights (3 mm on a phone): a swipe that ends on a menu item is no tap
-    finger_move(t.x / g_w, t.y / g_h, t.moved > kDrag * g_h);
+// A drag has been 0.05 screen heights (3 mm on a phone) or more from where it went down, also if it came back: a swipe
+// that ends on a menu item is no tap. A finger that only rests, however long, is none (typing with two thumbs).
+bool is_drag(const Touch& t) {
+    constexpr float kDrag = 0.05f;
+    return t.moved > kDrag * g_h;
 }
+
+void touch_screen_move(const Touch& t) { finger_move(t.x / g_w, t.y / g_h, is_drag(t)); }
 
 // Touches whose end was not seen: the game's screen drops its own. Taps that ended still reach it.
 void clear_touches() {
@@ -148,8 +152,9 @@ void drop_touches() {
 
 // A finger lifted from the stick that was a tap, down a moment and still, so the stick was not pushed: it taps the
 // game's screen where it went down. The keys of the game's keyboard and menu items in the stick's half answer so, in
-// the order the fingers lift, also while another one is on the game's screen (finger_tap). In the world a tap does
-// nothing; while a message waits for its next page (the ▼) it turns the page, as A does.
+// the order the fingers lift, also while another one rests on the game's screen (finger_tap); during its drag (is_drag)
+// they do not. In the world a tap does nothing; while a message waits for its next page (the ▼) it turns the page, as
+// A does.
 void stick_tap(const Touch& t) {
     constexpr uint64_t kTapNs = 300'000'000;
     constexpr float kStill = 0.02f;  // screen heights: a sixth of the stick's way, about Android's own touch slop

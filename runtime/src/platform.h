@@ -148,14 +148,19 @@ void rumble(float low_freq, float high_freq, uint32_t duration_ms);
 // The picture's place in the window comes from the present step (set_picture_box: x, y, w, h in 0..1), so a click
 // on the bars touches nothing.
 void set_mouse_touch(bool down, float u, float v);
-// A finger on it (Android), one at a time; it hovers nothing. Every touch reaches the game whole and in order, however
-// fast (finger_queue.h): its start, the last of its moves each frame, and its end.
+// A finger on it (Android), one at a time; it hovers nothing. Touches reach the game in order, also several between two
+// of its samples (finger_queue.h): each its start, the last of its moves each frame, and its end. Not all do: one that
+// ended over half a second before the game could see it does not, all but one that ended in a stall do not, nor do
+// those that wait when too many do. One the game saw start is then cancelled, never left held; one still down stays.
 bool finger_down(float u, float v);  // false beside the picture: no touch. Cancels one still down.
-// It may leave the picture and come back, along its edge meanwhile. `drag`: its end clicks nothing (touch_take_tap).
+// It may leave the picture and come back, along its edge meanwhile. `drag`: from now on it is one, whose end clicks
+// nothing (touch_take_tap); the caller says what is (how far it has been from its start), not how long it is down.
 void finger_move(float u, float v, bool drag);
 void finger_up();      // where it is
 void finger_cancel();  // it was no touch (the system took the gesture): the game drops what it held
-void finger_tap(float u, float v);  // another finger's tap, start to end: before the touch that is down, after a drag
+// Another finger's whole tap. While one is down that is no drag: before it, which is cancelled and begins again where it
+// is. During a drag: nothing.
+void finger_tap(float u, float v);
 void fingers_clear();  // the touch down is cancelled, and what the game has not seen yet is dropped
 void set_picture_box(float x, float y, float w, float h);
 // The PC keyboard as the console's USB keyboard (hle_hid.cpp): the held keys as USB HID usage ids (SDL's scancodes
