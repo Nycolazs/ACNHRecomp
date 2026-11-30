@@ -1,10 +1,15 @@
 // The game's sockets on the host (runtime/src/hle_hostnet.cpp), called as the game calls them, against plain sockets
 // on loopback: Pia's NAT check and session on one port, options, errno values. Contacts nothing outside this computer.
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <nx/cpu.h>
 
@@ -14,6 +19,7 @@
 #include "online_diag.h"
 
 static std::string g_log;
+static std::mutex g_log_mu;
 
 namespace nx {
 void log(const char* fmt, ...) {
@@ -22,6 +28,7 @@ void log(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
+    std::lock_guard lk(g_log_mu);
     g_log += std::string(line) + "\n";
 }
 uint64_t kernel_alloc(uint64_t size, uint64_t) { return uint64_t(std::calloc(1, size)); }
@@ -48,7 +55,7 @@ static int g_failed = 0;
 
 // The Switch's numbers.
 enum { kDgram = 2, kSolSocket = 0xFFFF, kBroadcast = 0x20, kRcvBuf = 0x1002, kRcvTimeo = 0x1006 };
-enum { kEACCES = 13, kEAGAIN = 11, kEDESTADDRREQ = 89, kENOTCONN = 107 };
+enum { kEBADF = 9, kEACCES = 13, kEAGAIN = 11, kEDESTADDRREQ = 89, kENOTCONN = 107 };
 
 template <typename... A>
 static int64_t guest(void (*f)(CPU&), A... args) {
@@ -134,6 +141,129 @@ static void diag_test() {
     CHECK(has(n.text(5000), "symmetric NAT"));
 }
 
+using Ms = std::chrono::milliseconds;
+static int64_t ms_since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration_cast<Ms>(std::chrono::steady_clock::now() - t).count();
+}
+
+// A thread waits in a call on a socket (Recv with or without a timeout, or Poll) while another closes it and binds its
+// port again, at another address or the same one. The call ends with EBADF, Bind works, and what comes is the new
+// socket's. timeout_ms 0: none.
+static void closed_under_a_call(sock_t peer, bool poll, int timeout_ms, uint32_t again_at) {
+    const int old = guest_socket();
+    guest_timeout(old, timeout_ms / 1000, timeout_ms % 1000 * 1000);
+    CHECK(guest_bind(old, 0) == 0);
+    const uint16_t port = guest_port(old);
+    int64_t got = 0;
+    int error = 0;
+    uint16_t events = 0;
+    std::thread t([&] {
+        char b[64];
+        PollFd p = {old, 1, 0};  // POLLIN
+        got = poll ? guest(hostnet_Poll, &p, 1, timeout_ms ? timeout_ms : -1) : guest(hostnet_Recv, old, b, sizeof b, 0);
+        error = guest_errno();
+        events = p.revents;
+    });
+    std::this_thread::sleep_for(Ms(60));
+    auto t0 = std::chrono::steady_clock::now();
+    CHECK(guest(hostnet_Close, old) == 0);
+    CHECK(ms_since(t0) < 15);  // Close waits for nothing
+    const int next = guest_socket();
+    CHECK(next == old);  // the same number, another socket
+    SockAddrIn at = {sizeof at, kAfInet, htons(port), htonl(again_at), {}};
+    t0 = std::chrono::steady_clock::now();
+    CHECK(guest(hostnet_Bind, next, &at, sizeof at) == 0);
+    CHECK(ms_since(t0) < 400);  // a slice (20 ms), with room for a busy computer
+    const sockaddr_in to = ipv4(INADDR_LOOPBACK, port);
+    sendto(peer, "fresh", 5, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+    std::this_thread::sleep_for(Ms(50));  // time enough for the old call to take it
+    char buf[64];
+    guest_timeout(next, 0, 500000);
+    CHECK(guest(hostnet_Recv, next, buf, sizeof buf, 0) == 5);
+    t.join();
+    if (poll) CHECK(got == 1 && events == 0x20);  // POLLNVAL
+    else CHECK(got == -1 && error == kEBADF);
+    CHECK(guest(hostnet_Close, next) == 0);
+}
+
+// Waits end when the game's timeout says, and a datagram ends one at once, not at the end of a slice.
+static void wait_test(sock_t peer) {
+    const int fd = guest_socket();
+    CHECK(guest_bind(fd, 0) == 0);
+    const sockaddr_in to = ipv4(INADDR_LOOPBACK, guest_port(fd));
+    char b[64];
+    for (const int ms : {7, 50, 130}) {  // under a slice, and over
+        guest_timeout(fd, 0, ms * 1000);
+        auto t0 = std::chrono::steady_clock::now();
+        CHECK(guest(hostnet_Recv, fd, b, sizeof b, 0) == -1 && guest_errno() == kEAGAIN);
+        CHECK(std::chrono::steady_clock::now() - t0 >= Ms(ms));
+        CHECK(ms_since(t0) < ms + 100);
+        PollFd p = {fd, 1, 0};
+        t0 = std::chrono::steady_clock::now();
+        CHECK(guest(hostnet_Poll, &p, 1, ms) == 0);
+        CHECK(ms_since(t0) >= ms - 1 && ms_since(t0) < ms + 100);
+    }
+    guest_timeout(fd, 2, 0);
+    int64_t best = 1000000;  // the best of a few: a busy computer may be late once
+    for (int i = 0; i < 10; i++) {
+        std::chrono::steady_clock::time_point sent;
+        std::thread t([&] {
+            std::this_thread::sleep_for(Ms(25));
+            sent = std::chrono::steady_clock::now();
+            sendto(peer, "x", 1, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+        });
+        CHECK(guest(hostnet_Recv, fd, b, sizeof b, 0) == 1);
+        const auto now = std::chrono::steady_clock::now();
+        t.join();
+        best = std::min(best, int64_t(std::chrono::duration_cast<std::chrono::microseconds>(now - sent).count()));
+    }
+    CHECK(best < 5000);
+    guest(hostnet_Close, fd);
+}
+
+// Calls, closes, binds and reports at once: for ThreadSanitizer and AddressSanitizer.
+static void stress_test() {
+    const int fixed = guest_socket();
+    CHECK(guest_bind(fixed, 0) == 0);
+    guest_timeout(fixed, 0, 1000);
+    SockAddrIn to = loopback(guest_port(fixed));
+    std::atomic<bool> stop{false};
+    std::atomic<int> shared{fixed};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 2; i++)
+        threads.emplace_back([&] {
+            char b[64];
+            while (!stop) {
+                guest(hostnet_SendTo, fixed, "abc", 3, 0, &to, sizeof to);
+                guest(hostnet_Recv, fixed, b, sizeof b, 0);
+                guest(hostnet_Recv, shared.load(), b, sizeof b, 0x80);  // MSG_DONTWAIT, maybe as it closes
+                PollFd p = {shared.load(), 1, 0};
+                guest(hostnet_Poll, &p, 1, 1);
+            }
+        });
+    threads.emplace_back([&] {
+        while (!stop) hostnet_report(), std::this_thread::sleep_for(Ms(1));
+    });
+    threads.emplace_back([&] {
+        while (!stop) {
+            const int a = guest_socket();
+            shared = a;
+            guest_bind(a, 0);
+            const uint16_t port = guest_port(a);
+            guest(hostnet_Close, a);
+            const int b = guest_socket();
+            shared = b;
+            if (port) CHECK(guest_bind(b, port) == 0);
+            guest(hostnet_SendTo, b, "z", 1, 0, &to, sizeof to);
+            guest(hostnet_Close, b);
+        }
+    });
+    std::this_thread::sleep_for(Ms(1500));
+    stop = true;
+    for (auto& t : threads) t.join();
+    guest(hostnet_Close, fixed);
+}
+
 int main() {
     diag_test();
     net_init();
@@ -143,6 +273,11 @@ int main() {
     bind(peer, reinterpret_cast<sockaddr*>(&pa), sizeof pa);
     getsockname(peer, reinterpret_cast<sockaddr*>(&pa), &pl);
     char buf[256];
+
+    for (const int timeout_ms : {2000, 0})
+        for (const uint32_t at : {uint32_t(INADDR_ANY), uint32_t(INADDR_LOOPBACK)})
+            for (const bool poll : {false, true}) closed_under_a_call(peer, poll, timeout_ms, at);
+    wait_test(peer);
 
     // Pia: a NAT check from port P, the socket closed, the session's socket bound to P again. The kept host socket
     // (hle_hostnet.cpp, Parked) must act as the new socket the game made: its options, and nothing of the old one's.
@@ -237,6 +372,7 @@ int main() {
     guest(hostnet_Close, lone);
     guest(hostnet_Close, any);
     sock_close(peer);
+    stress_test();
     if (!g_failed) std::printf("hostnet_test: all passed\n");
     return g_failed ? 1 : 0;
 }
