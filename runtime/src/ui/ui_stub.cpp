@@ -1,4 +1,5 @@
 // Builds without Dear ImGui (or a platform without SDL3 yet): no settings screen; config.ini still applies.
+#include "ui/amiibo_importer.h"
 #include "ui/ui.h"
 
 namespace nx::ui {
@@ -22,5 +23,6 @@ bool ui_touch(float, float, bool) { return false; }
 bool ui_text_field() { return false; }
 void ui_text_input(const char*) {}
 void ui_text_key(TextKey) {}
+void amiibo_importer_poll() {}
 
 }  // namespace nx::ui

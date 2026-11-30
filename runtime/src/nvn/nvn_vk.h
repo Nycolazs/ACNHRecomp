@@ -348,6 +348,15 @@ bool render_pass_objects();
 bool vk_dynamic_rendering();
 bool vk_intel_windows_legacy();  // Intel's Windows driver, 101.2xxx branch or older (nvn_vk.cpp)
 void hang_note(const ShaderInfo* vs, const ShaderInfo* fs);  // a draw's program, for the GPU hang report
+// nvn_checkpoints.cpp (NX_GPU_CHECKPOINTS=1): a mark the GPU writes when everything recorded before it has finished,
+// named after the work that follows (outside render passes); a program drawn after the last one; and the report of
+// where the GPU stopped, for gpu_hung.
+bool gpu_checkpoints_on();
+void gpu_checkpoint(VkCommandBuffer cb, const char* format, ...);
+void gpu_checkpoint_draw(const ShaderInfo* vs, const ShaderInfo* fs);
+void gpu_checkpoints_begin(VkCommandBuffer cb);   // cb's recording begins (again)
+void gpu_checkpoints_queued(VkCommandBuffer cb);  // vkQueueSubmit took cb
+void gpu_checkpoints_report();
 VkFormat unused_slot_format();  // a pipeline's format for a colour slot with no image
 VkRenderPass compatible_render_pass(uint32_t count, const VkFormat* colors, VkFormat depth);
 void begin_render_pass(VkCommandBuffer cb, uint32_t count, const VkFormat* formats,

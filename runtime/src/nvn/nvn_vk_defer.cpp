@@ -333,6 +333,7 @@ VKAPI_ATTR VkResult VKAPI_CALL W_QueueSubmit(VkQueue q, uint32_t n, const VkSubm
         const A& a = *reinterpret_cast<const A*>(p);
         std::lock_guard lk(vk_queue_mutex());
         if (R.QueueSubmit(a.q, 1, &a.si, a.f) != VK_SUCCESS) g_async_failures++;
+        else for (uint32_t k = 0; k < a.si.commandBufferCount; k++) gpu_checkpoints_queued(a.si.pCommandBuffers[k]);
     }, bytes_of<A>() + bytes_of<VkCommandBuffer>(s->commandBufferCount) +
                      2 * bytes_of<VkSemaphore>(s->waitSemaphoreCount) + bytes_of<VkSemaphore>(s->signalSemaphoreCount))};
     A* a = w.put(A{q, f, *s});

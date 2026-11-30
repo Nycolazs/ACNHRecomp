@@ -119,10 +119,6 @@ bool load_tag_file(const std::string& path, std::string* err) {
     std::array<uint8_t, amiibo::kTagSize> buf{};
     size_t n = fread(buf.data(), 1, buf.size(), f);
     fclose(f);
-    if (n < amiibo::kMinTagSize) {
-        if (err) *err = "Not a valid Amiibo dump size.";
-        return false;
-    }
     amiibo::DecodedTag decoded;
     std::string why;
     if (!amiibo::decode_tag_dump(buf.data(), n, decoded, &why)) {

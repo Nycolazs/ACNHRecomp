@@ -53,6 +53,9 @@ The rest of this page builds the app and the game folder from this repository in
 - Turnip: `tools/build_turnip.sh` builds it from Mesa's sources (needs Homebrew's `bison`, `flex` and Python 3.10+),
   or take `libvulkan_freedreno.so` from a release of this repository and put it in
   `private/third_party/mesa/build-android/src/freedreno/vulkan/`.
+- libvpx, which decodes the game's movies: `tools/build_libvpx_android.sh` downloads a pinned release and builds its
+  decoders with the NDK (under a minute; needs `curl`, `make` and `perl`). Without it the movies are black, and
+  `tools/build_android.sh` says so.
 - The phone: Android 10 or newer, USB debugging on (Settings > About > tap the build number 7 times, then
   Developer options > USB debugging), connected by USB, `adb devices` listing it. About 11 GB free on the memory card
   or the phone's storage.
@@ -229,5 +232,8 @@ Vulkan driver; it applies after a restart:
   the extracted `exefs/` and `romfs/` too: pick the folder that has them, or run `tools/push_android.sh` again.
 - **The preparation on the phone stopped**: its screen says why; the whole log is `.import/prepare.log` in the game
   folder (or `Android/data/io.github.acnhrecomp/files/prepare.log`), and `adb logcat -s acnh_prepare` shows it live.
+- **The game freezes and closes with "GPU hang" in `nx.log`**: put `NX_GPU_CHECKPOINTS=1` in `config.txt` (a little
+  slower) and do the same thing again. The `checkpoints:` lines at the end of `nx.log` then say which work the GPU
+  never finished: send that file.
 - **Settings for testing** go in `config.txt` in the data folder, one `NX_...=value` per line (they win over the
   settings screen). E.g. `NX_RENDER_HEIGHT=1080` for native 1080 rows.

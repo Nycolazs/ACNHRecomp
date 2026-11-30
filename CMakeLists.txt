@@ -119,6 +119,26 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(tiling_test tests/tiling_test.cpp runtime/src/nvn/nvn_tiling.cpp)
     target_include_directories(tiling_test PRIVATE runtime/src/nvn)
     add_test(NAME tiling COMMAND tiling_test --selftest)
+    if(UNIX)  # Android's import; POSIX calls
+        add_executable(amiibo_import_test tests/amiibo_import_test.cpp runtime/src/amiibo_import.cpp
+                       runtime/src/amiibo_decode.cpp)
+        target_include_directories(amiibo_import_test PRIVATE runtime/src)
+        add_test(NAME amiibo_import COMMAND amiibo_import_test)
+    endif()
+    # Android's driver import (Java without Android's classes), where there is a JDK.
+    find_program(NX_JAVAC javac)
+    find_program(NX_JAVA java)
+    if(NX_JAVAC AND NX_JAVA)
+        set(_driver_classes "${CMAKE_BINARY_DIR}/driver_file_classes")
+        file(MAKE_DIRECTORY "${_driver_classes}")
+        add_test(NAME driver_file_build COMMAND "${NX_JAVAC}" -encoding UTF-8 -nowarn -d "${_driver_classes}"
+                 "${CMAKE_SOURCE_DIR}/android/java/io/github/acnhrecomp/DriverFile.java"
+                 "${CMAKE_SOURCE_DIR}/tests/DriverFileTest.java")
+        add_test(NAME driver_file COMMAND "${NX_JAVA}" -cp "${_driver_classes}"
+                 io.github.acnhrecomp.DriverFileTest "${CMAKE_BINARY_DIR}")
+        set_tests_properties(driver_file_build PROPERTIES FIXTURES_SETUP driver_file_classes)
+        set_tests_properties(driver_file PROPERTIES FIXTURES_REQUIRED driver_file_classes)
+    endif()
     add_executable(astc_test tests/astc_test.cpp runtime/src/nvn/nvn_astc.cpp)
     target_include_directories(astc_test PRIVATE runtime/src/nvn)
     add_test(NAME astc COMMAND astc_test --selftest)
@@ -347,6 +367,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/nvn/nvn_caps.cpp
     runtime/src/nvn/nvn_renderpass.cpp
     runtime/src/nvn/nvn_gpu_busy.cpp
+    runtime/src/nvn/nvn_checkpoints.cpp
     runtime/src/nvn/nvn_janitor.cpp
     runtime/src/nvn/nvn_trace.cpp
     runtime/src/nvn/nvn_device.cpp
@@ -424,7 +445,7 @@ endif()
 if(ANDROID)
     # NativeActivity app: lib<game>.so, entry android_main (android_native_app_glue).
     set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
-    add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp
+    add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp runtime/src/amiibo_import.cpp
         runtime/src/platform_android_input.cpp runtime/src/platform_android_audio.cpp runtime/src/memguard_android.cpp
         runtime/src/platform_android_rumble.cpp
         "${GLUE}/android_native_app_glue.c")

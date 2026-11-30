@@ -37,22 +37,26 @@ bool decoded_tag_valid(const DecodedTag& tag) {
 
 bool decode_tag_dump(const uint8_t* tag, size_t tag_size, DecodedTag& out, std::string* err) {
     if (err) err->clear();
-    if (!tag || tag_size < kMinTagSize) return false;
+    auto refuse = [err](const char* why) {
+        if (err) *err = why;
+        return false;
+    };
+    if (!tag || tag_size < kMinTagSize) return refuse("Not a valid Amiibo dump size.");
     const auto& raw = *reinterpret_cast<const RawTag*>(tag);
-    if (raw.magic != 0xA5 || raw.uid[0] != 0x04) return false;
+    if (raw.magic != 0xA5 || raw.uid[0] != 0x04) return refuse("Not an Amiibo dump.");
 
     DecodedTag decoded{};
     copy_clear_fields(raw, decoded.plain);
 
     parse_model_info(raw.model_info, decoded);
-    if (decoded.model.character_id == 0) return false;
+    if (decoded.model.character_id == 0) return refuse("An Amiibo dump without its figure's id.");
 
     memcpy(decoded.uid, raw.uid, 7);
     decoded.uid_length = 7;
     decoded.application_area_id = 0;
     decoded.app_area_initialized = false;
 
-    if (!decoded_tag_valid(decoded)) return false;
+    if (!decoded_tag_valid(decoded)) return refuse("Not an Amiibo dump.");
     out = decoded;
     return true;
 }

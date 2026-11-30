@@ -100,6 +100,11 @@ elif [ ! -d "$GEN/main" ]; then
 fi
 mkdir -p "$(dirname "$OUT")"
 
+# The movies' VP9 decoder, linked in when it was built (CMakeLists.txt, NX_VPX_ANDROID).
+VPX=private/third_party/libvpx-android
+[ -f "$VPX/lib/libvpx.a" ] ||
+  echo "WARNING: no libvpx in $VPX: the game's movies will be BLACK in this app (tools/build_libvpx_android.sh builds it)"
+
 echo "== configure ($BUILD)"
 cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_STL=c++_shared \
@@ -154,6 +159,11 @@ rm -rf "${OUT:?}/assets"
 tools/bundle_mods.sh "$OUT/assets"
 # Mbed TLS is linked into the game library (Nextendo Online): Apache 2.0 asks for its licence text in the package.
 mkdir -p "$OUT/assets/licenses" && cp "$BUILD/_deps/mbedtls-src/LICENSE" "$OUT/assets/licenses/LICENSE-mbedtls.txt"
+# libvpx (BSD 3-clause) and its patent grant, when it is linked in
+if [ -f "$VPX/lib/libvpx.a" ]; then
+  cp "$VPX/LICENSE" "$OUT/assets/licenses/LICENSE-libvpx.txt"
+  cp "$VPX/PATENTS" "$OUT/assets/licenses/PATENTS-libvpx.txt"
+fi
 # Capstone (BSD 3-clause, LLVM's licence for its tables) and tmouh's SpeedFix (CC BY-NC 4.0: its attribution) are built
 # into libacnh_prepare.so (the recompiler): their notices
 cp third_party/capstone/LICENSE.TXT "$OUT/assets/licenses/LICENSE-capstone.txt"
@@ -194,6 +204,7 @@ KEY=private/android-debug.keystore
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ACNH Recomp debug" >/dev/null 2>&1
 "$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --out "$OUT/$GAME.apk" "$OUT/aligned.apk"
 ls -la "$OUT/$GAME.apk"
+[ -f "$VPX/lib/libvpx.a" ] || echo "WARNING: built without libvpx: the game's movies are BLACK (tools/build_libvpx_android.sh)"
 
 if [ $INSTALL = 1 ]; then
   echo "== install"

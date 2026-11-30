@@ -181,7 +181,6 @@ struct OverlayShape {
     uint32_t label = 0;  // its letters for present.frag: (first + 1) | (second + 1) << 8 into "ABXYRLZ+-"; 0: none
 };
 size_t touch_overlay(OverlayShape* out, size_t max);
-void set_gamepad_connected(bool connected);  // Android: a controller connected hides the touch controls
 // Performance hints (perf_hint.cpp; Android ADPF, nothing elsewhere): the calling thread takes part in making frames;
 // a frame's work took `ns`.
 void perf_hint_thread();
@@ -260,14 +259,15 @@ void set_master_volume(float v);               // 0..1, live (scales the device 
 std::string controller_name();                 // the connected controller ("" = none)
 std::string controller_kind();                 // "switch", "xbox", "playstation", "generic" or "" (none)
 void open_path(const std::string& path);       // shows a folder in the file manager
-// Asks the player for a folder (or a .zip when `zip`): the answer arrives later; poll with pick_result.
-void pick_path(bool zip, const std::string& title);
-void pick_file(const std::string& title, const char* extension);  // a single file (e.g. Amiibo .bin)
-bool pick_result(std::string& path);           // true once, when an answer came ("" = cancelled)
+// Asks the player for a folder (or a .zip when `zip`): the answer arrives later; poll with pick_result and the request's
+// id (never 0), so that no screen takes another's answer.
+uint32_t pick_path(bool zip, const std::string& title);
+uint32_t pick_file(const std::string& title, const char* extension);  // a single file (e.g. Amiibo .bin)
+bool pick_result(uint32_t id, std::string& path);  // true when it is over ("" = cancelled, or replaced by a later one)
 #if defined(__ANDROID__)
 // Settings > Video > GPU driver: a driver file picked and copied into <game folder>/drivers/; answer via pick_result
 // ("ok:<file>", "error:<why>", "" = cancelled).
-void import_gpu_driver();
+uint32_t import_gpu_driver();
 // Local Play (hle_ldn.cpp): Wi-Fi's multicast lock held while a session is open, so the phone gets the searches'
 // broadcasts (many drop them otherwise), and released after.
 void wifi_multicast(bool on);

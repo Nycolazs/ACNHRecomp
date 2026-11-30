@@ -149,6 +149,7 @@ void hang_next_submit() {
             log("nvn/vk: hang: submit -%zu drew %zu programs, fragment shaders:%s", 2 - k, v.size(), line.c_str());
         }
     }
+    gpu_checkpoints_report();  // NX_GPU_CHECKPOINTS
     std::fprintf(stderr, "nvn/vk: GPU hang (%s): stopping\n", why);
     _exit(4);
 }
@@ -842,7 +843,10 @@ bool begin(bool replay = false) {
     p_vkResetCommandBuffer(g_cb, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    return check(p_vkBeginCommandBuffer(g_cb, &bi), "vkBeginCommandBuffer");
+    if (!check(p_vkBeginCommandBuffer(g_cb, &bi), "vkBeginCommandBuffer")) return false;
+    gpu_checkpoints_begin(g_cb);
+    gpu_checkpoint(g_cb, "a submit's start (%s)", replay ? "the game's" : "present");
+    return true;
 }
 
 // Where the submitting thread's time goes, logged with the draw stats, per presented frame: the replay (recording
@@ -855,6 +859,7 @@ struct Timing {
 
 void end_and_wait(VkSemaphore wait, VkSemaphore signal) {
     uint64_t t0 = plat::monotonic_ns();
+    gpu_checkpoint(g_cb, "a submit's end");
     p_vkEndCommandBuffer(g_cb);
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -874,6 +879,7 @@ void end_and_wait(VkSemaphore wait, VkSemaphore signal) {
     {
         std::lock_guard q(g_queue_mx);
         queued = check(p_vkQueueSubmit(g_queue, 1, &si, g_fence), "vkQueueSubmit");
+        if (queued) gpu_checkpoints_queued(g_cb);
     }
     uint64_t t1 = plat::monotonic_ns();
     // 2 s at most: a frame's work takes milliseconds; longer is a shader that does not end.
