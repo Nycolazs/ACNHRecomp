@@ -11,6 +11,7 @@ Taken from ACNHRecomp-Importer v1.0.7 (tools/fetch_zig.py, MIT, same author), wi
 usage: fetch_zig.py <host> <dest> [--android]   host: x86_64-linux, aarch64-linux (also Android's), x86_64-windows,
                                                       aarch64-macos
        fetch_zig.py --trim <zig folder> [--android]   (an unpacked zig, trimmed in place, sizes.txt written)
+       fetch_zig.py --sizes <zig folder>              (sizes.txt written again: its executable was signed)
   --android: only what the android-arm64 target uses (musl's headers, libc++, compiler-rt, the standard library):
              the Android app's zig (tools/build_android.sh), which builds the phone's own library and no other
              platform's. About 75 MB instead of 175 MB, unpacked on the phone from the APK.
@@ -107,6 +108,8 @@ def main():
     args = [a for a in args if a != "--android"]
     if len(args) == 2 and args[0] == "--trim":
         trim(args[1], android)
+    elif len(args) == 2 and args[0] == "--sizes":
+        write_sizes(args[1])
     elif len(args) == 2 and not args[0].startswith("-"):
         fetch(args[0], args[1], android)
     else:

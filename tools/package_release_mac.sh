@@ -116,6 +116,8 @@ python3 tools/build_shader_tool.py osx-arm64 "$TOOLS/shaders"
 for f in "$M"/*.dylib "$M/acnh" "$M/acnh_prepare" "$TOOLS/zig/zig" "$TOOLS/shaders/spirv_harness"; do
     codesign --force -s - "$f" 2>/dev/null
 done
+# Signing changed zig's size: sizes.txt, which the preparation checks, is written again ("zig changed": damaged).
+python3 tools/fetch_zig.py --sizes "$TOOLS/zig"
 codesign --force -s - "$APP"  # the bundle last: its seal covers the files above
 if otool -L "$M/acnh" "$M/ACNHRecomp Launcher" "$M/acnh_prepare" "$M"/*.dylib | grep -E "$BREW|/opt/homebrew|/usr/local"; then
   echo "a library still points at Homebrew"; exit 1

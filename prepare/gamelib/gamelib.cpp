@@ -474,6 +474,11 @@ std::string check_toolchain(const std::string& zig, const std::string& zig_lib) 
         else if (rel == u8s(exe.filename())) p = exe;  // Android's libzig.so is not listed: not checked
         else continue;                                       // LICENSE, README.md
         listed++;
+#if defined(__APPLE__)
+        // A code signature is part of the executable: signing the app again (the package does, players too) changes
+        // its size. Its 1 MB minimum is checked above.
+        if (p == exe) continue;
+#endif
         const uint64_t have = fs::is_regular_file(p, ec) ? fs::file_size(p, ec) : UINT64_MAX;
         if (have != want) wrong(rel + (have == UINT64_MAX ? " missing" : " changed"));
     }
