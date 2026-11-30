@@ -58,17 +58,27 @@ namespace {
 
 // ---- JSON -------------------------------------------------------------------------------------------------------
 
+struct JsonMember;
+
 struct Json {
     enum Kind { Null, Bool, Number, String, Array, Object } kind = Null;
     std::string str;
     std::vector<Json> arr;
-    std::vector<std::pair<std::string, Json>> obj;
-    const Json* get(const char* key) const {
-        for (auto& [k, v] : obj)
-            if (k == key) return &v;
-        return nullptr;
-    }
+    // Not std::pair<std::string, Json>: libstdc++ wants a pair's types complete, and Json is not yet.
+    std::vector<JsonMember> obj;
+    const Json* get(const char* key) const;
 };
+
+struct JsonMember {
+    std::string first;
+    Json second;
+};
+
+const Json* Json::get(const char* key) const {
+    for (auto& [k, v] : obj)
+        if (k == key) return &v;
+    return nullptr;
+}
 
 void put_utf8(std::string& out, uint32_t cp) {
     if (cp < 0x80) {
