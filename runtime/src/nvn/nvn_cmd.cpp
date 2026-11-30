@@ -61,6 +61,7 @@ struct HandleEntry {
     uint64_t pool = 0;              // the NVNmemoryPool* of that memory
     uint64_t cb = 0;                // the NVNcommandBuffer* it was recorded in
     double t = 0;                   // seconds since the first list, when it was recorded
+    uint64_t submit = 0;            // g_replaying at the last lookup
     uint64_t calls = 0;             // lookups (replays and submits)
 };
 uint64_t g_cross_pool_drops = 0;  // lists dropped by a list recorded in another pool (only with NX_CMD_REGION_OLD)
@@ -540,7 +541,16 @@ std::shared_ptr<CmdList> command_list(uint64_t handle) {
     if (it == g_handles.end()) return nullptr;
     it->second.used = ++g_handle_clock;
     it->second.calls++;
+    it->second.submit = g_replaying.load(std::memory_order_relaxed);
     return it->second.list;
+}
+
+uint64_t command_memory_used(uint64_t gpu, uint64_t size) {
+    std::lock_guard lk(g_handles_lock);
+    uint64_t last = 0;
+    for (auto r = g_regions.lower_bound(gpu); r != g_regions.end() && r->first < gpu + size; ++r)
+        if (auto it = g_handles.find(r->second.second); it != g_handles.end()) last = std::max(last, it->second.submit);
+    return last;
 }
 
 // A memory pool finalized: the lists recorded in its memory are gone with it (on the GPU they are invalid). GPU
