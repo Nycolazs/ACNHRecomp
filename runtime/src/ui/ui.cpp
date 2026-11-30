@@ -700,6 +700,23 @@ void ui_shutdown() {
 // ---- main thread ----------------------------------------------------------------------------------------------
 
 #if !defined(__ANDROID__)
+// A key ImGui moves the focus with, set to A or X: only that button outside the text fields. With both, ImGui could move
+// first, and the button then activated another item.
+static bool focus_key_is_button(SDL_Scancode key) {
+    switch (key) {
+        case SDL_SCANCODE_TAB:
+        case SDL_SCANCODE_HOME:
+        case SDL_SCANCODE_END:
+        case SDL_SCANCODE_PAGEUP:
+        case SDL_SCANCODE_PAGEDOWN: break;
+        default: return false;
+    }
+    if (g_text_field) return false;
+    for (const char* name : {"input.key.a", "input.key2.a", "input.key.x", "input.key2.x"})
+        if (SDL_GetScancodeFromName(config_get(name, "").c_str()) == key) return true;
+    return false;
+}
+
 void ui_event(const SDL_Event& e) {
     static bool key_names_read = false;  // and again when the player switches layouts
     if (!key_names_read || e.type == SDL_EVENT_KEYMAP_CHANGED) {
@@ -745,7 +762,8 @@ void ui_event(const SDL_Event& e) {
                 return;
             }
             if (!g_visible) return;
-            if (ImGuiKey k = imgui_key(e.key.scancode); k != ImGuiKey_None) push({Input::Key, k, down});
+            if (ImGuiKey k = imgui_key(e.key.scancode); k != ImGuiKey_None && !(down && focus_key_is_button(e.key.scancode)))
+                push({Input::Key, k, down});
             Input mod{Input::Key, ImGuiMod_Ctrl, (e.key.mod & SDL_KMOD_CTRL) != 0};
             push(mod);
             Input sh{Input::Key, ImGuiMod_Shift, (e.key.mod & SDL_KMOD_SHIFT) != 0};
@@ -785,25 +803,23 @@ void ui_event(const SDL_Event& e) {
 void ui_event(const SDL_Event&) {}
 #endif
 
-bool ui_acts_on_key(int scancode) {
+uint64_t ui_key_buttons(int scancode) {
 #if !defined(__ANDROID__)
+    // ui_pad's NpadButton bits. ImGui activates the item with A and with X (GamepadFaceUp, its "input" button).
+    constexpr uint64_t a = 1ull << 0, b = 1ull << 1, x = 1ull << 2, l = 1ull << 6, r = 1ull << 7, zl = 1ull << 8,
+                       zr = 1ull << 9;
     switch (imgui_key(SDL_Scancode(scancode))) {
         case ImGuiKey_Space:
         case ImGuiKey_Enter:
-        case ImGuiKey_KeypadEnter:
-        case ImGuiKey_Escape:
-        case ImGuiKey_Tab:
-        case ImGuiKey_PageUp:
-        case ImGuiKey_PageDown:
-        case ImGuiKey_Home:
-        case ImGuiKey_End:
-        case ImGuiKey_Backspace:
-        case ImGuiKey_Delete: return true;
-        default: return false;
+        case ImGuiKey_KeypadEnter: return a | x;
+        case ImGuiKey_Escape: return b;
+        case ImGuiKey_PageUp: return l | zl;  // settings.cpp's pages
+        case ImGuiKey_PageDown: return r | zr;
+        default: return 0;
     }
 #else
     (void)scancode;
-    return false;
+    return 0;
 #endif
 }
 

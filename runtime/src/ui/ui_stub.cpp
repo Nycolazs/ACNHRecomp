@@ -13,7 +13,7 @@ void ui_picture_shown() {}
 void ui_shutdown() {}
 void ui_event(const SDL_Event&) {}
 bool ui_pad(uint64_t, int32_t, int32_t, uint64_t) { return false; }
-bool ui_acts_on_key(int) { return false; }
+uint64_t ui_key_buttons(int) { return 0; }
 uint64_t ui_filter_game_buttons(uint64_t buttons, bool) { return buttons; }
 bool ui_visible() { return false; }
 void ui_toggle() {}

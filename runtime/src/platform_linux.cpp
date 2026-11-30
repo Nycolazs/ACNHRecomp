@@ -448,7 +448,7 @@ static void sample_input() {
                   {nx::g_frame, nx::plat::keyboard_state_known(), typing});
     // The buttons of keys the settings screen acts on by itself are kept apart: it must not get both (ui_pad).
     uint64_t ui_keys = 0;
-    auto press = [&](int key, uint64_t bits) { (nx::ui::ui_acts_on_key(key) ? ui_keys : p.buttons) |= bits; };
+    auto press = [&](int key, uint64_t bit) { (nx::ui::ui_key_buttons(key) & bit ? ui_keys : p.buttons) |= bit; };
     // The settings screen's text fields: SDL only sends typed characters while text input is on.
     static bool text_on = false;
     if (g_window && nx::ui::ui_text_field() != text_on) {
