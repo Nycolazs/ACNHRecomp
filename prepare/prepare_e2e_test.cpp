@@ -177,8 +177,8 @@ static size_t procs_with(const std::string& needle, size_t* clang = nullptr) {
         std::string cmd;  // empty once it has ended (a zombie)
         try {
             cmd = text(e.path() / "cmdline");
-        } catch (const std::ios_base::failure&) {  // it ended while it was read (ESRCH, which libstdc++ throws)
-            continue;
+        } catch (const std::ios_base::failure&) {
+            continue;  // it ended between the open and the read (ESRCH, which libstdc++ throws): not running
         }
         if (cmd.find(needle) == std::string::npos) continue;
         n++;
