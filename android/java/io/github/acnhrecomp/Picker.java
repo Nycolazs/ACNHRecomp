@@ -14,6 +14,8 @@ import android.provider.OpenableColumns;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.widget.Toast;
 
@@ -21,7 +23,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +34,17 @@ public class Picker extends Activity {
     private static final int PICK = 1, PICK_DRIVER = 2, PICK_FILE = 3;
     private static final long MAX_DRIVER = 256L << 20;  // a Turnip build is ~20 MB
     private static final long MAX_FILE = 1L << 20;      // an Amiibo dump is 540 bytes
+    // A picked file's copy, on a thread of its own. It goes on when Android re-creates the activity (a language or font
+    // size change): the instance on the screen when it ends is the one to close, not the one that started it.
+    private static final class Copy {
+        Picker shown;  // main thread only
+        boolean answered;  // under its lock: the first answer is the only one
+    }
+    private static final Map<String, Copy> COPIES = new HashMap<>();  // by answer file; main thread only
+
     private String out;
+    private boolean copying;  // this request's copy was started, by this instance or the one before it
+    private boolean answered;  // by this instance, without a copy
 
     @Override
     protected void onCreate(Bundle state) {
@@ -42,7 +56,13 @@ public class Picker extends Activity {
             return;
         }
         out = getIntent().getStringExtra("out");
-        if (state != null) return;  // re-created while the picker is up: its result still comes here
+        if (state != null) {  // re-created
+            copying = state.getBoolean("copying");
+            Copy copy = COPIES.get(out);
+            if (copy != null) copy.shown = this;
+            else if (copying) finish();  // it ended meanwhile, or with its process: nothing else would close this
+            return;  // no copy yet: the picker is up, and its result still comes here
+        }
         if (getIntent().getStringExtra("file") != null) {
             // Any type: the .bin has no MIME type of its own, and a filter on application/octet-stream hides it in some
             // phones' pickers and providers.
@@ -52,8 +72,7 @@ public class Picker extends Activity {
                 i.setType("*/*");
                 startActivityForResult(i, PICK_FILE);
             } catch (Exception e) {
-                write("error:" + e);
-                finish();
+                answer("error:" + e);
             }
             return;
         }
@@ -64,16 +83,38 @@ public class Picker extends Activity {
                 i.setType("*/*");
                 startActivityForResult(i, PICK_DRIVER);
             } catch (Exception e) {
-                write("error:" + e);
-                finish();
+                answer("error:" + e);
             }
             return;
         }
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK);
         } catch (Exception e) {
-            write("");
-            finish();
+            answer("");
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("copying", copying);
+    }
+
+    // Closed for good without an answer, e.g. by the app's icon opened again while the picker was up: cancelled, so the
+    // game does not wait for ever. Back while an Amiibo is copied cancels it; a driver's copy goes on and answers.
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        Copy copy = COPIES.get(out);
+        if (copy != null && copy.shown == this) copy.shown = null;
+        if (!isFinishing() || out == null || answered) return;
+        if (copy == null) {
+            if (!copying) write(out, "");
+        } else if (getIntent().getStringExtra("file") != null) {
+            synchronized (copy) {
+                if (!copy.answered) write(out, "");
+                copy.answered = true;
+            }
         }
     }
 
@@ -82,14 +123,29 @@ public class Picker extends Activity {
         super.onActivityResult(request, result, data);
         if (request == PICK_DRIVER || request == PICK_FILE) {
             if (result != RESULT_OK || data == null || data.getData() == null) {
-                write("");
-                finish();
+                answer("");
                 return;
             }
             final Uri uri = data.getData();
+            final Copy copy = new Copy();
+            copy.shown = this;
+            copying = true;
+            COPIES.put(out, copy);
             new Thread(() -> {  // a copy (from a cloud provider, a download) off the main thread
-                write(request == PICK_DRIVER ? importDriver(uri) : importFile(uri));
-                runOnUiThread(this::finish);
+                String text;
+                try {
+                    text = request == PICK_DRIVER ? importDriver(uri) : importFile(uri);
+                } catch (RuntimeException e) {  // a provider's, e.g. its access taken back
+                    text = "error:" + e;
+                }
+                synchronized (copy) {
+                    if (!copy.answered) write(out, text);
+                    copy.answered = true;
+                }
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    COPIES.remove(out);
+                    if (copy.shown != null) copy.shown.finish();
+                });
             }).start();
             return;
         }
@@ -101,12 +157,16 @@ public class Picker extends Activity {
                 path = "";
             }
         }
-        write(path);
+        answer(path);
+    }
+
+    private void answer(String text) {
+        if (out != null) write(out, text);
+        answered = true;
         finish();
     }
 
-    private void write(String path) {
-        if (out == null) return;
+    private static void write(String out, String path) {
         File f = new File(out), tmp = new File(out + ".tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) {
             o.write((path + "\n").getBytes(StandardCharsets.UTF_8));
