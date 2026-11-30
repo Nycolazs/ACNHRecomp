@@ -225,7 +225,7 @@ void set_host_timeout(sock_t s, int opt, const uint8_t* val, uint64_t len) {
     int64_t t[2];
     std::memcpy(t, val, 16);  // timeval {s64 sec, s64 usec}
 #ifdef _WIN32
-    const DWORD v = DWORD(t[0] * 1000 + t[1] / 1000);
+    const DWORD v = DWORD(t[0] * 1000 + (t[1] + 999) / 1000);  // rounded up: 0 would be no timeout
 #else
     const timeval v{time_t(t[0]), suseconds_t(t[1])};
 #endif
@@ -441,6 +441,8 @@ int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint
 #ifdef _WIN32
     // A datagram bigger than the buffer: Windows fails, the Switch (BSD) truncates.
     if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) return int64_t(n);
+    // The socket's own timeout (SO_RCVTIMEO) is EAGAIN on the Switch; WSAETIMEDOUT on a datagram socket is nothing else.
+    if (r < 0 && hs.type == kSockDgram && WSAGetLastError() == WSAETIMEDOUT) return fail(kEAGAIN);
 #endif
     if (r < 0) return host_fail();
     if (from && inlen >= sizeof(sockaddr_in) && in.sin_family == AF_INET) write_sockaddr(from, fromlen, in);

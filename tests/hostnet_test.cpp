@@ -120,6 +120,11 @@ int main() {
     sendto(peer, "hello", 5, 0, reinterpret_cast<const sockaddr*>(&here), sizeof here);
     CHECK(guest(hostnet_Recv, session, buf, sizeof buf, 0) == 5);
 
+    // A timeout under a millisecond is still a timeout (Windows counts in whole ones, and 0 is none).
+    guest_timeout(session, 0, 300);
+    CHECK(guest(hostnet_Recv, session, buf, sizeof buf, 0) == -1);
+    CHECK(guest_errno() == kEAGAIN);
+
     // The same port at another address: a new socket there, not the kept one.
     const int one = guest_socket();
     CHECK(guest_bind(one, 0) == 0);
