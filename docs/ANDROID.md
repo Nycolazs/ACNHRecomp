@@ -181,6 +181,11 @@ how warm the phone may get (runtime/src/thermal.cpp):
 Every cap written is put back when the game goes to the background and when it ends (the root shell restores them
 when the app's end of its socket closes: also after a crash or a kill).
 
+### Known limitations
+
+- Very quick taps on lists and confirmations: the game gets an A press for each, one at a time, so some may be merged
+  or come a little late. Tap again once the screen has answered.
+
 ## Measured (Galaxy S20 FE, island)
 
 20 minutes of walking, menus and talking at the game's noon, 900 rows + FSR 1, frame generation off (2026-10-28):

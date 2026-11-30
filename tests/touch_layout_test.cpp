@@ -201,6 +201,65 @@ int main() {
     CHECK(count() == 16);
     unset("input.touch_size");
     check_hits(a, false);
+    touch_layout_move("RSTICK", 0.4f, 0.1f, a);  // and back: not any more
+    CHECK(touch_right_stick_fits(a) && count() == 16);
+    set("input.touch_size", "150");
+    CHECK(count() == 15);
+    unset("input.touch_size");
+    for (int k = 0; k < 40; k++) touch_layout_move("RSTICK", -0.01f, 0.0f, a);  // in small steps, as a finger drags it
+    CHECK(!touch_right_stick_fits(a) && count() == 16);
+    set("input.touch_size", "150");
+    CHECK(count() == 16);
+    touch_layout_reset();  // at that size
+    CHECK(count() == 15);
+    check_hits(a, true);
+    unset("input.touch_size");
+    CHECK(touch_right_stick_fits(a) && count() == 16);
+
+    // A move that leaves it outside, however small, does not let larger controls put it on that half; the player's
+    // choice does, and a move there says nothing more: without it, it is out again.
+    for (float dx : {-0.01f, 0.01f}) {
+        touch_layout_move("RSTICK", dx, 0.0f, a);
+        CHECK(count() == 16);
+        set("input.touch_size", "150");
+        CHECK(count() == 15);
+        check_hits(a, true);
+        set("input.touch_rstick", "1");
+        CHECK(count() == 16);
+        touch_layout_move("RSTICK", dx, 0.0f, a);
+        set("input.touch_rstick", "0");
+        CHECK(count() == 15);
+        unset("input.touch_rstick");
+        CHECK(count() == 15);
+        check_hits(a, true);
+        unset("input.touch_size");
+        CHECK(count() == 16);
+        set("input.touch_rstick", "0");
+        CHECK(count() == 15);
+        unset("input.touch_rstick");
+        touch_layout_reset();
+    }
+
+    // Saved layouts without the note. With no RSTICK (from before the right stick), as any other; with one, its place
+    // at 100 % tells a move onto that half from larger controls.
+    struct {
+        const char* layout;
+        unsigned at_100, at_150;
+    } const saved[] = {{"", 16, 15},
+                       {"L:0.1000,0.2000;DPAD:0.0500,-0.0500", 16, 15},
+                       {"RSTICK:-0.0100,0.0000", 16, 15},
+                       {"L:0.1000,0.2000;RSTICK:0.0100,0.0000", 16, 15},
+                       {"RSTICK:-0.4000,-0.1000", 16, 16}};
+    for (const auto& l : saved) {
+        set("input.touch_layout", l.layout);
+        CHECK(nx::config_get("input.touch_rstick_half", "").empty());
+        CHECK(count() == l.at_100);
+        if (l.at_150 == 15) check_hits(a, true);
+        set("input.touch_size", "150");
+        CHECK(count() == l.at_150);
+        if (l.at_150 == 15) check_hits(a, true);
+        unset("input.touch_size");
+    }
     touch_layout_reset();
     CHECK(touch_right_stick_fits(a) && count() == 16);
     for (const char* chosen : {"0", "1"}) {

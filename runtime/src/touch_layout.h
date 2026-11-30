@@ -31,7 +31,8 @@ bool touch_stick_hidden();
 bool touch_right_stick_fits(float aspect);
 // Whether it is on unless the player chose: it fits, or what keeps it from fitting is the player's doing in the layout
 // editor. A button over it: one of them was moved there while it was on (input.touch_rstick_kept, never the setting
-// itself). The left stick's half: the right stick itself was moved. touch_layout_reset takes both away.
+// itself). The left stick's half: a move of the right stick itself put it there, not larger controls
+// (input.touch_rstick_half). touch_layout_reset takes both away.
 bool touch_right_stick_default(float aspect);
 // Settings > Controls > Touch the game's screen (input.touch_screen; ACNH only), and whether a touch at (x, y) may go
 // there: on no drawn control, and not so close to a button that the thumb meant it.
