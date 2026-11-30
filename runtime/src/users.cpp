@@ -71,7 +71,7 @@ void load_locked() {
     if (g_users.empty()) {
         g_users.push_back({kFirstLo, kFirstHi, default_user_name()});
         save_locked();
-        log("users: created %s with the first user", users_path().string().c_str());
+        log("users: created %s/users.txt with the first user", plat::data_root().c_str());
     }
     for (auto& u : g_users) log("users: %s %s", hex_uid(u.lo, u.hi).c_str(), u.nickname.c_str());
 }
