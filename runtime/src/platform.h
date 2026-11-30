@@ -150,8 +150,9 @@ void rumble(float low_freq, float high_freq, uint32_t duration_ms);
 void set_mouse_touch(bool down, float u, float v);
 // A finger on it (Android), one at a time; it hovers nothing. Every touch reaches the game whole and in order, however
 // fast (finger_queue.h): its start, the last of its moves each frame, and its end.
-bool finger_down(float u, float v);             // false beside the picture: no touch. Cancels one still down.
-void finger_move(float u, float v, bool drag);  // `drag`: from now on its end clicks nothing (touch_take_tap)
+bool finger_down(float u, float v);  // false beside the picture: no touch. Cancels one still down.
+// It may leave the picture and come back, along its edge meanwhile. `drag`: its end clicks nothing (touch_take_tap).
+void finger_move(float u, float v, bool drag);
 void finger_up();      // where it is
 void finger_cancel();  // it was no touch (the system took the gesture): the game drops what it held
 void finger_tap(float u, float v);  // another finger's tap, start to end: before the touch that is down, after a drag

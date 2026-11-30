@@ -249,9 +249,9 @@ int32_t on_input(android_app*, AInputEvent* e) {
             t.down_ns = monotonic_ns();
             const TouchZone zone = t.button ? TouchZone::None : touch_zone(x / g_w, y / g_h, g_w / g_h);
             t.left = zone == TouchZone::Stick;
-            t.screen = zone == TouchZone::Screen && !screen_held();
+            // Not one that starts on a bar beside the picture: it would keep the others from the game's screen.
+            t.screen = zone == TouchZone::Screen && !screen_held() && finger_down(x / g_w, y / g_h);
             if (t.button == kTouchRightStick) t.reach = std::max(1.0f, layout[drawn - 1].r * g_h);  // the last one
-            if (t.screen) finger_down(x / g_w, y / g_h);
             if (t.button || t.left || t.screen) g_touches.push_back(t);
         } else {
             bool left = x < g_w * 0.5f;

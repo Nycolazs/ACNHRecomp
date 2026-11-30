@@ -727,7 +727,9 @@ bool finger_down(float u, float v) {
 void finger_move(float u, float v, bool drag) {
     std::lock_guard lk(g_touch_lock);
     int32_t px, py;
-    if (touch_point(u, v, px, py)) g_fingers.move(px, py, drag);
+    touch_point(std::clamp(u, g_box[0], g_box[0] + g_box[2] * 0.9999f),
+                std::clamp(v, g_box[1], g_box[1] + g_box[3] * 0.9999f), px, py);
+    g_fingers.move(px, py, drag);
 }
 
 void finger_up() {
