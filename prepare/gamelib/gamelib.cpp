@@ -855,7 +855,7 @@ int build(const Options& o, std::string& error) {
     fs::rename(tmp, dir / t->lib_name, ec);
     if (ec) return error = "cannot write " + u8s(dir / t->lib_name) + ": " + ec.message(), 1;
     std::ofstream(dir / "abi.txt") << GL_GAME_ABI << "\n";
-    std::ofstream(dir / "rev.txt") << kRevision << "\n";
+    std::ofstream(dir / "rev.txt") << kRevision << (level == nx::x86::kV2 ? " x86-64-v2\n" : "\n");
     std::ofstream(dir / "build.txt") << o.build_id << "\n";  // main's build id: a re-import of another update rebuilds it
     if (x86) std::ofstream(dir / "cpu.txt") << nx::x86::name(level) << "\n";  // launcher/files.cpp, game_folder.cpp
     // lld-link's by-products beside the DLL (its .pdb, an import library): the player needs neither

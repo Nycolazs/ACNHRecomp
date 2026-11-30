@@ -502,6 +502,32 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(sh(q(cli) + " " + q(in) + " --dlc " + q(s(hhp) + ":0") + " --out " + q(work / "out3")) == 64);
     set_env("NX_PREPARE_SKIP_RECOMP", nullptr);
 
+    std::puts("the level of an x86-64 library");
+    const fs::path lv = work / "levels", lvd = lv / "game" / "linux-x64", lvl = lvd / "libacnh_game.so";
+    auto level = [&] { return gl::library_x86_level(s(lv), "linux-x64"); };
+    write_text(lvl, "old");
+    const std::pair<const char*, const char*> v2s[] = {
+        {"x86-64-v2\n", "4 x86-64-v2\n"}, {"x86-64-v2", "12 x86-64-v2"}, {"x86-64-v2\r\n", "4 x86-64-v2\r\n"}};
+    for (const auto& [cpu, rev] : v2s) {
+        write_text(lvd / "cpu.txt", cpu), write_text(lvd / "rev.txt", rev);
+        CHECK(level() == 2);
+    }
+    // cut short, or with more in them, or of another level: the highest one (the second value: rev.txt)
+    const std::pair<const char*, const char*> v3s[] = {
+        {"x86-64", "4 x86-64-v2"},   {"x86-64-v", "4 x86-64-v2"},    {"", "4 x86-64-v2"},
+        {"v2", "4 x86-64-v2"},       {"x86-64-v2 x", "4 x86-64-v2"}, {"x86-64-v1", "4 x86-64-v2"},
+        {"x86-64-v3", "4 x86-64-v2"}, {"x86-64-v2\nx86-64-v3\n", "4 x86-64-v2"}, {"x86-64-v2", "4"},
+        {"x86-64-v2", "4\n"},        {"x86-64-v2", ""},              {"x86-64-v2", "x86-64-v2"},
+        {"x86-64-v2", " x86-64-v2"}, {"x86-64-v2", "4 x86-64"},      {"x86-64-v2", "4 x86-64-v3"},
+        {"x86-64-v2", "4 x86-64-v2 x"}, {"x86-64-v3", "4"}};
+    for (const auto& [cpu, rev] : v3s) {
+        write_text(lvd / "cpu.txt", cpu), write_text(lvd / "rev.txt", rev);
+        if (level() != 3) std::printf("  cpu.txt '%s', rev.txt '%s'\n", cpu, rev);
+        CHECK(level() == 3);
+    }
+    for (const char* f : {"cpu.txt", "rev.txt"}) fs::remove(lvd / f);
+    CHECK(level() == 3);  // every library from before the levels
+
     std::vector<std::string> p;
     std::string bad;
     CHECK(prep::parse_platforms("linux-x64, android-arm64,linux-x64", p, bad) && p.size() == 2 && p[1] == "android-arm64");
@@ -555,7 +581,8 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     const fs::path dir = out / "game" / t->name, lib = dir / t->lib_name;
     CHECK(fs::is_regular_file(lib) && fs::file_size(lib) > 1000);
     CHECK(first_line(dir / "abi.txt") == NX_GAME_ABI && std::string(gl::abi()) == NX_GAME_ABI);
-    CHECK(first_line(dir / "build.txt") == kId303 && first_line(dir / "rev.txt") == "4");
+    CHECK(first_line(dir / "build.txt") == kId303);
+    CHECK(first_line(dir / "rev.txt") == (gl::library_x86_level(s(out), target) == 2 ? "4 x86-64-v2" : "4"));
     CHECK(gl::library_current(s(out), target, kId303) && !gl::library_current(s(out), target, kId207));
     CHECK(!fs::exists(out / "gen") && !fs::exists(out / ".import" / ("build-" + target)));
     CHECK(!fs::exists(out / "game" / "windows-x64"));
@@ -689,6 +716,7 @@ EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzl
     CHECK(r.last.rc == 0 && r.last.platforms == 2);
     for (const std::string& p : o2.platforms) {
         CHECK(first_line(out2 / "game" / p / "cpu.txt") == "x86-64-v2" && gl::library_x86_level(s(out2), p) == 2);
+        CHECK(first_line(out2 / "game" / p / "rev.txt") == "4 x86-64-v2");
         CHECK(gl::library_current(s(out2), p, kId303, 2) && !gl::library_current(s(out2), p, kId303, 3));
     }
     // one that does not say (every library before cpu.txt) is x86-64-v3

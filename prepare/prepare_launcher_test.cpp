@@ -78,13 +78,13 @@ int main(int argc, char** argv) {
             else
                 CHECK(why && !*why && b.exe == player && fs::equivalent(b.data, with_lib));
             // x86-64-v2 code is for any supported CPU; any other needs AVX2: v3's, one that does not say (before
-            // cpu.txt), and a cpu.txt cut short
+            // cpu.txt), a cpu.txt cut short, and a v3 one ACNHRecomp 0.11 built over a v2 one (no level in rev.txt)
             for (const char* t : {"linux-x64", "windows-x64"}) {
                 if (!host || !fs::exists(fs::path(with_lib) / "game" / t)) continue;
                 const fs::path copy = fs::path(with_lib).parent_path() / "launcher_level";
                 copy_tree(with_lib, copy);
                 const std::pair<const char*, const char*> files[] = {{"x86-64-v2", "4 x86-64-v2"}, {"x86-64-v3", "4"},
-                    {"", "4"}, {"x86-64", "4 x86-64-v2"}};
+                    {"", "4"}, {"x86-64", "4 x86-64-v2"}, {"x86-64-v2", "4"}};
                 for (const auto& [level, rev] : files) {
                     fs::remove(copy / "game" / t / "cpu.txt");
                     if (*level) std::ofstream(copy / "game" / t / "cpu.txt") << level << "\n";

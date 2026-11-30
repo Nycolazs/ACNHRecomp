@@ -10,8 +10,10 @@
 
 namespace nx::x86 {
 
-// x86-64-v2 only where cpu.txt is just that; x86-64-v3 otherwise, the one that asks more of the CPU: a library from
-// before the levels, or a file cut short or unreadable.
+// x86-64-v2 only where cpu.txt ("x86-64-v2") and rev.txt (the revision and the level, "4 x86-64-v2") both say it, and
+// nothing else; x86-64-v3 otherwise, the one that asks more of the CPU: a library from before the levels, a file cut
+// short or unreadable, or one ACNHRecomp 0.11 and older built again as x86-64-v3 (they write rev.txt with the
+// revision alone and leave cpu.txt as it is).
 static inline int library_level(const std::filesystem::path& folder) {
     auto text = [&](const char* file) {
         char b[64];
@@ -22,7 +24,9 @@ static inline int library_level(const std::filesystem::path& folder) {
         if (!s.empty() && s.back() == '\r') s.pop_back();
         return s;
     };
-    return text("cpu.txt") == name(kV2) ? kV2 : kV3;
+    const std::string v2 = name(kV2), rev = text("rev.txt");
+    const size_t digits = rev.find_first_not_of("0123456789");
+    return text("cpu.txt") == v2 && digits != 0 && digits != std::string::npos && rev.substr(digits) == " " + v2 ? kV2 : kV3;
 }
 
 }  // namespace nx::x86

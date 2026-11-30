@@ -35,7 +35,7 @@ const Target* find_target(const std::string& name);
 std::string host_target();
 
 // x86-64 targets: the level their library is built at, 3 (x86-64-v3: AVX2, FMA, BMI, ...) or 2 (x86-64-v2: SSE4.2,
-// POPCNT), written beside it as game/<target>/cpu.txt ("x86-64-v2"), which the launcher and the player read: neither
+// POPCNT), written beside it (library_level.h), which the launcher and the player read: neither
 // runs a library of a level above the CPU's. The default is this computer's CPU (2 below x86-64-v3, else 3; 3 where
 // it is no x86-64): a folder is played where it is prepared. acnh_prepare --x86-level gives another.
 int default_x86_level();
@@ -91,10 +91,10 @@ std::string check_toolchain(const std::string& zig, const std::string& zig_lib);
 
 // Whether <out>/game/<target>/ holds a library built right for its platform (its revision in rev.txt) against this
 // runtime (abi.txt) from the main of this build id (build.txt; "" leaves the build unchecked) and, x86-64, at this
-// level (cpu.txt; 0: default_x86_level()): false when it must be built (again).
+// level (library_x86_level; 0: default_x86_level()): false when it must be built (again).
 bool library_current(const std::string& out, const std::string& target, const std::string& build_id, int x86_level = 0);
-// The level the x86-64 library in <out>/game/<target>/ was built at: 3 when cpu.txt does not say (every library before
-// it), 0 for an ARM target or no library.
+// The level the x86-64 library in <out>/game/<target>/ was built at (nx::x86::library_level: 3 when its files do not
+// both say 2), 0 for an ARM target or no library.
 int library_x86_level(const std::string& out, const std::string& target);
 // The build id of the main a library was built from: "" when there is no library or it does not say (before the
 // Importer's 1.0.7).
