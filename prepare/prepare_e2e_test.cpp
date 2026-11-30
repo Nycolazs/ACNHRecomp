@@ -174,7 +174,12 @@ static size_t procs_with(const std::string& needle, size_t* clang = nullptr) {
     for (const auto& e : fs::directory_iterator("/proc", ec)) {
         const std::string pid = e.path().filename().string();
         if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) continue;
-        const std::string cmd = text(e.path() / "cmdline");  // empty once it has ended (a zombie)
+        std::string cmd;  // empty once it has ended (a zombie)
+        try {
+            cmd = text(e.path() / "cmdline");
+        } catch (const std::ios_base::failure&) {  // it ended while it was read (ESRCH, which libstdc++ throws)
+            continue;
+        }
         if (cmd.find(needle) == std::string::npos) continue;
         n++;
         if (cmd.find(std::string("\0clang\0", 7)) != std::string::npos) c++;
