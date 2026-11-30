@@ -3569,7 +3569,9 @@ void page_home() {
             if (a.action == 6) g_page = Page::Credits;
             if (a.action == 3) {
                 DesktopResult r = add_to_desktop();
-                toast(r.ok ? trf("launcher.desktop.done", r.where) : std::string(tr("launcher.desktop.failed")));
+                toast(r.ok ? trf("launcher.desktop.done", r.where)
+                      : !r.kept.empty() ? trf("launcher.desktop.taken", r.kept)
+                                        : std::string(tr("launcher.desktop.failed")));
             }
         }
     }

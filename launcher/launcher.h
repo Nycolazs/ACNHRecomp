@@ -125,6 +125,7 @@ const char* find_build(const std::string& folder, Build& out);
 struct DesktopResult {
     bool ok = false;
     std::string where;  // the folder the shortcut (or, on macOS, the app) went to
+    std::string kept = {};  // what has the shortcut's name and the launcher did not make: left as it is, not ok
 };
 DesktopResult add_to_desktop();  // a shortcut with the app's icon: desktop + Start menu / Applications / app menu
 struct UpdateInfo {

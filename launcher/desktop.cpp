@@ -2,12 +2,13 @@
 //
 // add_to_desktop(): a shortcut to the launcher, with the app's icon, where a player starts programs:
 //  - Windows: "Project Dodo.lnk" on the desktop and in the Start menu (the icon is the executable's,
-//    assets/acnhrecomp.rc), in place of the ACNHRecomp.lnk of 0.11.0 and before;
+//    assets/acnhrecomp.rc), in place of the ACNHRecomp.lnk that 0.11.0 and before made;
 //  - macOS: ACNHRecomp.app copied into Applications (/Applications, else ~/Applications), freed of the download
 //    quarantine, and an alias of it on the desktop ("Project Dodo"; the bundle keeps its file name, which
 //    installed copies and the release packages share; Info.plist names it Project Dodo);
 //  - Linux: io.github.acnhrecomp.desktop in the applications menu and on the desktop, its icon in the user's theme
 //    (acnhrecomp.png from the package). The game and the launcher take that app id, so Wayland finds the icon.
+// Only what the launcher made is replaced or removed (shortcut.h); anything else under its name stays.
 // Update check: GitHub's latest release of the project, asked once per start (launcher.update_check = 0: never),
 // through curl (Windows 10+, macOS, Linux) on a thread of its own.
 #include <SDL3/SDL.h>
@@ -44,6 +45,7 @@ extern char** environ;
 #include "brand.h"
 #include "launcher.h"
 #include "sha256.h"
+#include "shortcut.h"
 #include "update_url.h"
 
 namespace launcher {
@@ -139,6 +141,25 @@ bool make_link(const fs::path& lnk, const fs::path& target) {
     link->Release();
     return ok;
 }
+
+// What a .lnk holds, as stored: its target is not looked for (it may have moved). An argument or description longer
+// than the buffer comes cut, which is_our_shortcut refuses all the same.
+ShortcutInfo read_link(const fs::path& lnk) {
+    ShortcutInfo info;
+    IShellLinkW* link = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return info;
+    IPersistFile* file = nullptr;
+    if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))) && SUCCEEDED(file->Load(lnk.c_str(), STGM_READ))) {
+        wchar_t target[MAX_PATH * 4] = L"", args[INFOTIPSIZE] = L"", about[INFOTIPSIZE] = L"";
+        info.read = link->GetPath(target, int(std::size(target)), nullptr, SLGP_RAWPATH) == S_OK &&  // S_FALSE: none
+                    SUCCEEDED(link->GetArguments(args, int(std::size(args)))) &&
+                    SUCCEEDED(link->GetDescription(about, int(std::size(about))));
+        if (info.read) info.target = target, info.arguments = args, info.description = about;
+    }
+    if (file) file->Release();
+    link->Release();
+    return info;
+}
 #endif
 
 #if defined(__linux__)
@@ -162,20 +183,30 @@ fs::path desktop_dir() {
 
 DesktopResult add_to_desktop() {
     std::error_code ec;
+    DesktopResult result;
+    bool failed = false;
+    // One place's outcome: each is made, kept or failed on its own, and only all of them made is a success.
+    [[maybe_unused]] auto note = [&](Placed placed, const fs::path& shortcut) {
+        if (placed == Placed::Taken && result.kept.empty()) result.kept = s8(shortcut);
+        failed |= placed != Placed::Made;
+    };
     const fs::path dir = p8(own_dir());
 #if defined(_WIN32)
     wchar_t exe[MAX_PATH * 4];
     if (!GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)))) return {false, ""};
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const fs::path desktop = known_folder(FOLDERID_Desktop), programs = known_folder(FOLDERID_Programs);
-    bool ok = !desktop.empty() && make_link(desktop / L"" NX_PRODUCT_NAME ".lnk", exe);
-    if (!programs.empty()) make_link(programs / L"" NX_PRODUCT_NAME ".lnk", exe);
-    if (ok) {  // the shortcuts of 0.11.0 and before, under the old name: replaced, not doubled
-        if (!desktop.empty()) fs::remove(desktop / L"ACNHRecomp.lnk", ec);
-        if (!programs.empty()) fs::remove(programs / L"ACNHRecomp.lnk", ec);
+    for (const fs::path& place : {desktop, programs}) {
+        if (place.empty()) continue;
+        const fs::path lnk = place / L"" NX_PRODUCT_NAME ".lnk";
+        note(place_shortcut(lnk, place / L"ACNHRecomp.lnk",
+                            [](const fs::path& p) { return is_our_shortcut(read_link(p)); },
+                            [&](const fs::path& p) { return make_link(p, exe); }), lnk);
     }
     if (SUCCEEDED(init)) CoUninitialize();
-    return {ok, s8(desktop)};
+    result.ok = !failed && !desktop.empty();
+    result.where = s8(desktop);
+    return result;
 #elif defined(__APPLE__)
     // dir is <bundle>/Contents/MacOS/: a release's ACNHRecomp.app.
     fs::path bundle = dir.parent_path().parent_path().parent_path();
@@ -189,13 +220,13 @@ DesktopResult add_to_desktop() {
         if (!run_ok({"/usr/bin/ditto", s8(bundle), s8(installed)})) return {false, ""};
     }
     run_ok({"/usr/bin/xattr", "-dr", "com.apple.quarantine", s8(installed)});
-    if (const char* h = std::getenv("HOME")) {
-        const fs::path alias = fs::path(h) / "Desktop" / NX_PRODUCT_NAME, old = fs::path(h) / "Desktop" / "ACNHRecomp";
-        if (fs::is_symlink(alias, ec)) fs::remove(alias, ec);
-        fs::create_symlink(installed, alias, ec);
-        if (!ec && fs::is_symlink(old, ec)) fs::remove(old, ec);  // 0.11.0's alias, under the old name
-    }
-    return {true, s8(installed)};
+    const char* h = std::getenv("HOME");
+    if (!h || !*h) return {false, ""};
+    const fs::path desktop = fs::path(h) / "Desktop";
+    note(place_alias(desktop, installed, h), desktop / NX_PRODUCT_NAME);
+    result.ok = !failed;
+    result.where = s8(installed);
+    return result;
 #else
     const fs::path launcher = dir / "ACNHRecomp Launcher", png = dir / "acnhrecomp.png";
     if (!fs::is_regular_file(launcher, ec)) return {false, ""};
@@ -203,10 +234,11 @@ DesktopResult add_to_desktop() {
     const fs::path icon_dir = share / "icons" / "hicolor" / "512x512" / "apps", apps = share / "applications";
     fs::create_directories(icon_dir, ec), fs::create_directories(apps, ec);
     if (fs::is_regular_file(png, ec)) fs::copy_file(png, icon_dir / "io.github.acnhrecomp.png", fs::copy_options::overwrite_existing, ec);
-    std::string entry = "[Desktop Entry]\nType=Application\nName=" NX_PRODUCT_NAME
-                        "\nComment=Animal Crossing: New Horizons, recompiled\n"
-                        "Exec=\"" + s8(launcher) + "\"\nPath=" + s8(dir) + "\nIcon=io.github.acnhrecomp\nTerminal=false\n"
-                        "Categories=Game;\nStartupWMClass=io.github.acnhrecomp\n";
+    const std::string entry = desktop_entry(NX_PRODUCT_NAME, s8(dir / ""));
+    auto ours = [](const fs::path& p) {  // a file, not a symlink (which would be written through)
+        std::error_code e;
+        return fs::symlink_status(p, e).type() == fs::file_type::regular && is_our_desktop_entry(read_all(p));
+    };
     auto write = [&](const fs::path& p) {
         FILE* f = std::fopen(p.c_str(), "wb");
         if (!f) return false;
@@ -215,14 +247,20 @@ DesktopResult add_to_desktop() {
         chmod(p.c_str(), 0755);
         return ok;
     };
-    bool ok = write(apps / "io.github.acnhrecomp.desktop");
+    const fs::path app = apps / "io.github.acnhrecomp.desktop";
+    note(place_shortcut(app, {}, ours, write), app);
     const fs::path desktop = desktop_dir();
     if (fs::is_directory(desktop, ec)) {
         const fs::path d = desktop / "io.github.acnhrecomp.desktop";
-        if (write(d)) run_ok({"gio", "set", s8(d), "metadata::trusted", "true"});  // GNOME: launchable, not text
+        const Placed placed = place_shortcut(d, {}, ours, write);
+        note(placed, d);
+        if (placed == Placed::Made)
+            run_ok({"gio", "set", s8(d), "metadata::trusted", "true"});  // GNOME: launchable, not text
     }
     run_ok({"update-desktop-database", s8(apps)});
-    return {ok, s8(apps)};
+    result.ok = !failed;
+    result.where = s8(apps);
+    return result;
 #endif
 }
 
