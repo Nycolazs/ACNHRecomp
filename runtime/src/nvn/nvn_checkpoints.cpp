@@ -2,14 +2,17 @@
 // passes). The hang report names the programs of whole submits (hang_note, nvn_vk.cpp), ~90 of them in an ACNH frame,
 // and is no help when no single shader is to blame (the Adreno 642L and 644 with Turnip). Here the command buffers get
 // a mark at each part's start and end, each render pass's and each dispatch's: a 4-byte copy into host-visible memory
-// once everything before it has finished. When the GPU hangs, the first mark that was not written says which work did
-// not finish: the report names the marks around it, with the passes' targets and the programs drawn in them.
+// once everything before it has finished. When the GPU hangs, the first queued mark that was not written says which
+// work did not finish: the report names the marks around it, with the passes' targets and the programs drawn in them.
+// Only marks in command buffers that vkQueueSubmit took count (gpu_checkpoints_queued): what was recorded and never
+// queued cannot have hung.
 //
 // Not in the parallel replay's workers (NX_PARALLEL_REPLAY).
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -27,6 +30,8 @@ constexpr uint32_t kMarks = 4096;  // a few frames' worth: a slot is reused long
 
 struct Mark {
     uint64_t id = 0;  // 1...; 0: never used
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    uint64_t submit = 0;  // the queued command buffer it is in, counted from 1; 0: not queued
     std::string what;  // the work after this mark
     struct Program {
         const ShaderInfo *vs, *fs;
@@ -38,6 +43,9 @@ struct Mark {
 std::mutex g_lock;
 Mark g_marks[kMarks];
 uint64_t g_next = 1;
+uint64_t g_submits = 0;
+std::vector<uint64_t> g_recorded;  // the marks not queued yet, in order
+std::vector<uint64_t> g_queued;  // the queued ones, in the queue's order; the last kMarks or a few more
 VkBuffer g_buffer = VK_NULL_HANDLE;  // kMarks words, then one that holds 1 (the copies' source)
 volatile uint32_t* g_words = nullptr;
 
@@ -96,7 +104,8 @@ void gpu_checkpoint(VkCommandBuffer cb, const char* format, ...) {
         if (!init()) return;
         at = uint32_t(g_next % kMarks);
         Mark& m = g_marks[at];
-        m.id = g_next++, m.what = what, m.programs.clear();
+        m.id = g_next++, m.cb = cb, m.submit = 0, m.what = what, m.programs.clear();
+        g_recorded.push_back(m.id);
         g_words[at] = 0;
     }
     VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -114,6 +123,28 @@ void gpu_checkpoint(VkCommandBuffer cb, const char* format, ...) {
                            nullptr);
 }
 
+// The marks recorded in `cb` and not queued: forgotten, its recording begins again.
+void gpu_checkpoints_begin(VkCommandBuffer cb) {
+    if (!gpu_checkpoints_on()) return;
+    std::lock_guard lk(g_lock);
+    std::erase_if(g_recorded, [cb](uint64_t id) { return g_marks[id % kMarks].id != id || g_marks[id % kMarks].cb == cb; });
+}
+
+void gpu_checkpoints_queued(VkCommandBuffer cb) {
+    if (!gpu_checkpoints_on()) return;
+    std::lock_guard lk(g_lock);
+    g_submits++;
+    std::erase_if(g_recorded, [cb](uint64_t id) {
+        Mark& m = g_marks[id % kMarks];
+        if (m.id != id) return true;  // its place was used again
+        if (m.cb != cb) return false;
+        m.submit = g_submits;
+        g_queued.push_back(id);
+        return true;
+    });
+    if (g_queued.size() > 2 * kMarks) g_queued.erase(g_queued.begin(), g_queued.end() - kMarks);
+}
+
 void gpu_checkpoint_draw(const ShaderInfo* vs, const ShaderInfo* fs) {
     if (!gpu_checkpoints_on() || (*t_parallel_worker)) return;
     std::lock_guard lk(g_lock);
@@ -126,29 +157,37 @@ void gpu_checkpoint_draw(const ShaderInfo* vs, const ShaderInfo* fs) {
 void gpu_checkpoints_report() {
     if (!gpu_checkpoints_on()) return;
     std::lock_guard lk(g_lock);
-    if (!g_words || g_next == 1) return;
-    const uint64_t first = g_next > kMarks ? g_next - kMarks : 1;
-    uint64_t reached = 0;  // the last mark the GPU wrote; 0: none of them
-    for (uint64_t id = first; id < g_next; id++)
-        if (g_words[id % kMarks]) reached = id;
-    if (reached + 1 == g_next) {
-        log("nvn/vk: checkpoints: the GPU finished all the marked work (%llu marks): the hang came after it",
-            (unsigned long long)reached);
-        return;
-    }
+    if (!g_words) return;
+    std::vector<const Mark*> marks;  // queued, in the queue's order, and still in the ring
+    for (uint64_t id : g_queued)
+        if (g_marks[id % kMarks].id == id) marks.push_back(&g_marks[id % kMarks]);
+    auto written = [](const Mark* m) { return g_words[m->id % kMarks] != 0; };
+    const size_t total = marks.size();
+    size_t reached = total;  // past the last mark the GPU wrote
+    while (reached && !written(marks[reached - 1])) reached--;
+    const size_t missing = size_t(std::count_if(marks.begin(), marks.begin() + long(reached), std::not_fn(written)));
+    log("nvn/vk: checkpoints: the last %zu marks queued: %zu written, %zu not written before the last of those, %zu after "
+        "it; %zu recorded and not queued", total, reached - missing, missing, total - reached, g_recorded.size());
+    if (!total) return;
     if (!reached) {
-        log("nvn/vk: checkpoints: none of the last %llu marks was written (the driver may drop them with the device)",
-            (unsigned long long)(g_next - first));
+        log("nvn/vk: checkpoints: none was written: the GPU stopped before them, or the driver dropped them with the device");
         return;
     }
-    log("nvn/vk: checkpoints: the GPU passed mark %llu and not %llu (%llu recorded): it hung in \"%s\"",
-        (unsigned long long)reached, (unsigned long long)(reached + 1), (unsigned long long)(g_next - 1),
-        g_marks[reached % kMarks].what.c_str());
-    for (uint64_t id = std::max(first, reached > 3 ? reached - 3 : 1); id < std::min(g_next, reached + 4); id++) {
-        const Mark& m = g_marks[id % kMarks];
-        log("nvn/vk: checkpoints: mark %llu (%s): %s", (unsigned long long)id,
-            id < reached ? "done" : id == reached ? "HUNG" : "not reached", m.what.c_str());
-        // The programs, 8 to a line (a log line is cut at ~1 KB): vertex/fragment shader, xN when drawn N times in a row
+    const Mark* last = marks[reached - 1];
+    if (reached == total)
+        log("nvn/vk: checkpoints: the GPU finished all the marked work that was queued; it stopped after mark %llu, \"%s\"",
+            (unsigned long long)last->id, last->what.c_str());
+    else if (marks[reached]->submit != last->submit)  // the last mark of a command buffer: nothing after it there
+        log("nvn/vk: checkpoints: the GPU stopped after mark %llu, \"%s\", before the next queued command buffer's first "
+            "mark (%llu)", (unsigned long long)last->id, last->what.c_str(), (unsigned long long)marks[reached]->id);
+    else
+        log("nvn/vk: checkpoints: the GPU passed mark %llu and not %llu: it hung in \"%s\"", (unsigned long long)last->id,
+            (unsigned long long)marks[reached]->id, last->what.c_str());
+    for (size_t k = reached > 4 ? reached - 4 : 0; k < std::min(total, reached + 3); k++) {
+        const Mark& m = *marks[k];
+        log("nvn/vk: checkpoints: mark %llu (%s, command buffer %llu): %s", (unsigned long long)m.id,
+            written(&m) ? "written" : "not written", (unsigned long long)m.submit, m.what.c_str());
+        // The programs, 8 to a line (a log line is cut at 2 KB): vertex/fragment shader, xN when drawn N times in a row
         std::string line;
         size_t n = 0;
         for (const Mark::Program& p : m.programs) {

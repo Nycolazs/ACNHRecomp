@@ -844,6 +844,7 @@ bool begin(bool replay = false) {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!check(p_vkBeginCommandBuffer(g_cb, &bi), "vkBeginCommandBuffer")) return false;
+    gpu_checkpoints_begin(g_cb);
     gpu_checkpoint(g_cb, "a submit's start (%s)", replay ? "the game's" : "present");
     return true;
 }
@@ -878,6 +879,7 @@ void end_and_wait(VkSemaphore wait, VkSemaphore signal) {
     {
         std::lock_guard q(g_queue_mx);
         queued = check(p_vkQueueSubmit(g_queue, 1, &si, g_fence), "vkQueueSubmit");
+        if (queued) gpu_checkpoints_queued(g_cb);
     }
     uint64_t t1 = plat::monotonic_ns();
     // 2 s at most: a frame's work takes milliseconds; longer is a shader that does not end.

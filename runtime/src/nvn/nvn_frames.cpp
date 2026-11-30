@@ -407,6 +407,7 @@ bool begin_part(VkCommandBuffer cb) {
         log("nvn/vk: vkBeginCommandBuffer failed");
         return false;
     }
+    gpu_checkpoints_begin(cb);
     // Earlier submits (and this submit's first part) may still run: their writes come before anything here (image
     // layouts are tracked in submission order, so the images already are where these commands expect them).
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -449,6 +450,7 @@ bool submit_part(VkCommandBuffer cb, VkFence fence, VkSemaphore wait, VkSemaphor
     } else {
         std::lock_guard q(vk_queue_mutex());
         r = p_vkQueueSubmit(vk_queue(), 1, &si, fence);
+        if (r == VK_SUCCESS) gpu_checkpoints_queued(cb);
     }
     g_times.encode_ns += plat::monotonic_ns() - t0;
     if (r == VK_ERROR_DEVICE_LOST) gpu_hung("vkQueueSubmit");

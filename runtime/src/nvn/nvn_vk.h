@@ -354,6 +354,8 @@ void hang_note(const ShaderInfo* vs, const ShaderInfo* fs);  // a draw's program
 bool gpu_checkpoints_on();
 void gpu_checkpoint(VkCommandBuffer cb, const char* format, ...);
 void gpu_checkpoint_draw(const ShaderInfo* vs, const ShaderInfo* fs);
+void gpu_checkpoints_begin(VkCommandBuffer cb);   // cb's recording begins (again)
+void gpu_checkpoints_queued(VkCommandBuffer cb);  // vkQueueSubmit took cb
 void gpu_checkpoints_report();
 VkFormat unused_slot_format();  // a pipeline's format for a colour slot with no image
 VkRenderPass compatible_render_pass(uint32_t count, const VkFormat* colors, VkFormat depth);
