@@ -44,6 +44,7 @@ extern char** environ;
 #include "brand.h"
 #include "launcher.h"
 #include "sha256.h"
+#include "update_url.h"
 
 namespace launcher {
 
@@ -306,15 +307,12 @@ void update_check_start() {
         g_update.done = true;
         g_update.available = newer;
         g_update.version = tag;
-        g_update.url = url.rfind("https://github.com/Nycolazs/ACNHRecomp/", 0) == 0
-                           ? url : "https://github.com/Nycolazs/ACNHRecomp/releases/latest";
+        g_update.url = is_project_url(url) ? url : "https://github.com/Nycolazs/ACNHRecomp/releases/latest";
         // The package for this computer, with GitHub's digest of it ("sha256:<hex>"): without both, no update in place.
         const size_t at = newer ? json.find("\"" + package_name(tag) + "\"") : std::string::npos;
         const std::string asset = json_string_after(json, at, "browser_download_url");
         const std::string digest = json_string_after(json, at, "digest");
-        if (asset.rfind("https://github.com/Nycolazs/ACNHRecomp/releases/download/", 0) == 0 &&
-            asset.find("..") == std::string::npos && asset.find('%') == std::string::npos &&
-            digest.rfind("sha256:", 0) == 0 && digest.size() == 7 + 64) {
+        if (is_project_url(asset, "releases/download/") && digest.rfind("sha256:", 0) == 0 && digest.size() == 7 + 64) {
             g_update.asset_url = asset;
             g_update.asset_sha256 = digest.substr(7);
         }
