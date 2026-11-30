@@ -56,16 +56,19 @@ inline bool is_our_desktop_entry(const std::string& text) {
     return text == desktop_entry(NX_PRODUCT_NAME, dir) || text == desktop_entry("ACNHRecomp", dir);
 }
 
+// Taken: something is there that cannot be told to be the launcher's (another's, changed, or not readable); it stays.
+// Failed: anything else, also when it cannot be told whether something is there.
 enum class Placed { Made, Taken, Failed };
 
 // Makes the shortcut `now`, then removes `old` (the one under the former name, "" for none) beside it. ours(path):
-// whether the launcher made what is there; make(path): makes it, replacing one of ours. Taken: something else has the
-// name, or what is there cannot be told; nothing is changed. `old` goes only once `now` is made, and only if ours.
+// whether the launcher made what is there; make(path): makes it, replacing one of ours. Unless it is Made nothing is
+// changed. `old` goes only once `now` is made, and only if ours.
 template <class Ours, class Make>
 Placed place_shortcut(const std::filesystem::path& now, const std::filesystem::path& old, Ours ours, Make make) {
     std::error_code ec;
-    if (std::filesystem::symlink_status(now, ec).type() != std::filesystem::file_type::not_found && !ours(now))
-        return Placed::Taken;
+    const std::filesystem::file_type there = std::filesystem::symlink_status(now, ec).type();
+    if (there == std::filesystem::file_type::none) return Placed::Failed;  // an error: no access to the folder, ...
+    if (there != std::filesystem::file_type::not_found && !ours(now)) return Placed::Taken;
     if (!make(now)) return Placed::Failed;
     if (!old.empty() && ours(old)) std::filesystem::remove(old, ec);
     return Placed::Made;

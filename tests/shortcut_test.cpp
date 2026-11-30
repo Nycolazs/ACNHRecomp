@@ -5,6 +5,10 @@
 #include <iterator>
 #include <random>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 #include "shortcut.h"
 
 namespace fs = std::filesystem;
@@ -84,6 +88,29 @@ static void placing(const fs::path& dir) {
     CHECK(place_shortcut(now, old, ours, make) == Placed::Taken && fs::is_directory(now) && fs::exists(old));
 }
 
+#ifndef _WIN32
+// What cannot be reached is not "taken", and what is there but cannot be read stays. (Root reads everything.)
+static void no_access(const fs::path& dir) {
+    if (geteuid() == 0) return;
+    const fs::path shut = dir / "shut", item = dir / "item";
+    auto ours = [](const fs::path& p) { return std::ifstream(p).good() && read(p) == "ours"; };
+    auto make = [](const fs::path& p) { return write(p, "ours"), true; };
+    for (bool holds : {false, true}) {
+        fs::remove_all(shut), fs::create_directories(shut);
+        if (holds) write(shut / "now", "the player's");
+        fs::permissions(shut, fs::perms::none);
+        CHECK(place_shortcut(shut / "now", shut / "old", ours, make) == Placed::Failed);
+        CHECK(place_alias(shut, "/Applications/ACNHRecomp.app", dir) == Placed::Failed);
+        fs::permissions(shut, fs::perms::owner_all);
+        CHECK(fs::exists(shut / "now") == holds && (!holds || read(shut / "now") == "the player's"));
+    }
+    write(item, "ours"), fs::permissions(item, fs::perms::none);
+    CHECK(place_shortcut(item, {}, ours, make) == Placed::Taken);
+    fs::permissions(item, fs::perms::owner_all);
+    CHECK(read(item) == "ours");
+}
+#endif
+
 #ifndef _WIN32  // symlinks need a privilege there, and only Macs have the alias
 static void mac_aliases(const fs::path& home) {
     const fs::path desk = home / "Desktop", now = desk / "Project Dodo", old = desk / "ACNHRecomp";
@@ -130,6 +157,7 @@ int main() {
     placing(tmp / "place");
 #ifndef _WIN32
     mac_aliases(tmp / "home");
+    no_access(tmp / "place");
 #endif
     fs::remove_all(tmp);
     if (!g_failed) std::puts("shortcut: ok");
