@@ -421,6 +421,7 @@ bool begin_part(VkCommandBuffer cb) {
 // nothing was queued, `fence` will not signal.
 bool submit_part(VkCommandBuffer cb, VkFence fence, VkSemaphore wait, VkSemaphore signal) {
     uint64_t t0 = plat::monotonic_ns();
+    gpu_checkpoint(cb, "a submit's end or its part's");
     // The host reads compute results after the fence.
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
@@ -492,6 +493,7 @@ VkCommandBuffer next_part(Slot& s) {
     s.part++;
     s.ok = begin_part(s.cbs[s.part]);
     if (s.ok) gpu_busy_part_begin(uint32_t(&s - g_slots), s.part, s.cbs[s.part]);
+    if (s.ok) gpu_checkpoint(s.cbs[s.part], "a submit's part %u", s.part);
     if (!s.ok) log("nvn/vk: a part of a submit could not begin: it is lost");
     g_chunk_from = UINT64_MAX;
     return s.cbs[s.part];
@@ -582,6 +584,7 @@ VkCommandBuffer frame_begin(bool replay) {
     }
     g_current = &s;
     gpu_busy_part_begin(uint32_t(&s - g_slots), 0, s.cbs[0]);  // NX_GPU_PROFILE=3
+    gpu_checkpoint(s.cbs[0], "a submit's start (%s)", replay ? "the game's" : "present");
     return s.cbs[0];
 }
 

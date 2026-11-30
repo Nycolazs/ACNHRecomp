@@ -216,5 +216,8 @@ Vulkan driver; it applies after a restart:
   the extracted `exefs/` and `romfs/` too: pick the folder that has them, or run `tools/push_android.sh` again.
 - **The preparation on the phone stopped**: its screen says why; the whole log is `.import/prepare.log` in the game
   folder (or `Android/data/io.github.acnhrecomp/files/prepare.log`), and `adb logcat -s acnh_prepare` shows it live.
+- **The game freezes and closes with "GPU hang" in `nx.log`**: put `NX_GPU_CHECKPOINTS=1` in `config.txt` (a little
+  slower) and do the same thing again. The `checkpoints:` lines at the end of `nx.log` then say which work the GPU
+  never finished: send that file.
 - **Settings for testing** go in `config.txt` in the data folder, one `NX_...=value` per line (they win over the
   settings screen). E.g. `NX_RENDER_HEIGHT=1080` for native 1080 rows.

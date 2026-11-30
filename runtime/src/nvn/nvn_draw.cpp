@@ -289,6 +289,10 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
         if (dimg->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ri.pStencilAttachment = &stencil;
     }
     if ((*t_bail)) return;  // a worker gave up on a target: no pass
+    if (gpu_checkpoints_on())
+        gpu_checkpoint(cb, "a pass: %ux%u, %u colour targets (first format %d), depth format %d, cleared %x",
+                       extent.width, extent.height, t.color_count, t.color_count ? int(formats[0]) : 0,
+                       dimg ? int(dimg->format) : 0, cleared | fresh);
     (*g_render_pass) = render_pass_objects();
     if ((*g_render_pass))
         begin_render_pass(cb, t.color_count, formats, colors, dimg ? dimg->format : VK_FORMAT_UNDEFINED, depth, stencil,
@@ -336,7 +340,9 @@ void dispatch(VkCommandBuffer cb, const Cmd& c) {
     p_vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     bind_sets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout);
     if (gpu_profile_on()) gpu_profile_mark(cb, "compute " + cs->hash);
+    gpu_checkpoint(cb, "compute %s: %ux%ux%u%s", cs->hash.c_str(), x, y, z, gpu_args ? " (indirect)" : "");
     if (!gpu_args || !written_indirect(cb, args)) p_vkCmdDispatch(cb, x, y, z);
+    gpu_checkpoint(cb, "after a dispatch (clears, uploads, copies)");
     if (gpu_profile_on()) gpu_profile_mark(cb, "outside passes (clears, uploads, copies)");
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -938,6 +944,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         if (*t_bail) return give_up();
         if (!*g_rendering) begin_rendering(cb, prep.tt);  // a written range's copy ended the pass
         if (*t_bail) return give_up();
+        gpu_checkpoint_draw(prep.vs, prep.fs);
         if ((*g_bound).cb != cb) merge_flush(), (*g_bound) = Bound{}, (*g_bound_gen)++, (*g_bound).cb = cb;
         ResolvedSets rs;
         sets_resolve(*prep.layout, rs);
@@ -1177,6 +1184,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             gpu_busy_note_pass(label);
         }
     }
+    gpu_checkpoint_draw(vs, fs);
 
     // Pipeline.
     PipelineKey key;
@@ -1550,6 +1558,7 @@ void pass_end_only(VkCommandBuffer cb, int reason) {
         if ((k < (*g_pass).color_count || (k == 8 && (*g_pass).depth)) && (*g_pass_images)[k])
             (*g_pass_images)[k]->rendered_at = (*g_pass_serial);
     gpu_profile_mark(cb, "outside passes (clears, uploads, copies)");
+    gpu_checkpoint(cb, "after a pass (clears, uploads, copies)");
 }
 void draw_end_rendering(VkCommandBuffer cb, int reason) {  // and the pending clears (nvn_clears.cpp)
     pass_end_only(cb, reason);
