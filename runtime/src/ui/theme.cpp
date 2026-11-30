@@ -350,7 +350,7 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         fonts.body = add(std::round(20.0f * scale), g_embedded_body);
         fonts.title = add(std::round(30.0f * scale), g_embedded_title);
         fonts.icons = add_icons();
-        } else if (embed) {
+    } else if (embed) {
         THEME_LOG("ui: no system CJK font stb can draw: the embedded Noto subset (%d bytes)", kUiCjkTtfSize);
     }
     if (!built()) {
@@ -364,7 +364,7 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         t.SizePixels = std::round(30.0f * scale);
         fonts.icons = nullptr;
         fonts.title = io.Fonts->AddFontDefault(&t);
-            io.Fonts->Build();
+        io.Fonts->Build();
     }
     g_icon_font = fonts.icons;
     return fonts;
