@@ -19,18 +19,45 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static io.github.acnhrecomp.Screen.t;
 
 public class Home extends Activity {
+    // What this phone's processor lacks ("" when nothing): the app is built for armv8.2-a+crypto, and the game's code
+    // for cortex_a76 (gamelib.cpp). Below that they stop with an illegal instruction, the app already as it loads.
+    private static final String CPU_MISSING = cpuMissing();
+
     static {
-        System.loadLibrary("acnh");
+        if (CPU_MISSING.isEmpty()) System.loadLibrary("acnh");
+    }
+
+    // The features those builds use, by their names in /proc/cpuinfo: the atomic instructions (ARMv8.1), LDAPR (the
+    // guest's acquire loads), CRC32 and the crypto ones. Not the rest of a Cortex-A76's (asimddp, ...): phones without
+    // them play (Snapdragon 845). Nothing is said to be missing when the list cannot be read.
+    private static String cpuMissing() {
+        try (BufferedReader r = new BufferedReader(new FileReader("/proc/cpuinfo"))) {
+            for (String line; (line = r.readLine()) != null; ) {
+                if (!line.startsWith("Features")) continue;
+                List<String> have = Arrays.asList(line.substring(line.indexOf(':') + 1).trim().split("\\s+"));
+                if (!have.contains("asimd")) return "";  // not the 64-bit list
+                StringBuilder missing = new StringBuilder();
+                for (String f : new String[] {"atomics", "lrcpc", "crc32", "aes", "pmull", "sha2"})
+                    if (!have.contains(f)) missing.append(missing.length() == 0 ? "" : ", ").append(f);
+                return missing.toString();
+            }
+        } catch (Exception e) {
+            // not readable here
+        }
+        return "";
     }
 
     // platform_android.cpp: "" when the game library in `folder` loads (copied into `files` first), else why not.
@@ -61,6 +88,15 @@ public class Home extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (!CPU_MISSING.isEmpty()) {  // the native code cannot run here
+            Screen.page(this, "ACNH Recomp").addView(Screen.text(this,
+                    t("This phone's processor can't run the game: it needs a 64-bit ARMv8.2 processor (Snapdragon "
+                                    + "845, 710 or newer, and most phones since 2019). Missing here: ",
+                            "O processador deste celular não roda o jogo: ele precisa de um processador ARMv8.2 de 64 "
+                                    + "bits (Snapdragon 845, 710 ou mais novo, e a maioria dos celulares desde 2019). "
+                                    + "Falta neste: ") + CPU_MISSING + ".", 16, Screen.RED));
+            return;
+        }
         String error = getIntent().getStringExtra("error");
         if ("restart".equals(error)) {  // another folder than the game loaded in this process: a new process takes it
             restartProcess();
@@ -85,6 +121,7 @@ public class Home extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!CPU_MISSING.isEmpty()) return;
         // the game being prepared, or prepared and its end not seen yet: its screen (Android can bring this task to
         // the front with Home on top when the preparation's notification is tapped)
         if (PrepareService.active() || (PrepareService.phase == PrepareService.FINISHED && PrepareService.result != null)) {
