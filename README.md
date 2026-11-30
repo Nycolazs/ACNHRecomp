@@ -681,10 +681,12 @@ it for everyone. If the SHA-256 differs, delete the download and do not run it.
 
 **The picture tears in full screen.** Settings > Video > VSync (on by default).
 
-**The frame rate is an exact half or quarter of the one chosen, or far above it.**
-Remove any frame rate limit set for the game in the graphics driver or another program (Radeon Chill, RivaTuner) and
-try Settings > Video > VSync off. The log says when the display does not refresh as it says it does (`nvn/vk: ...the
-timer paces the game`, `vi: ...`): attach a problem report if it goes on.
+**The frame rate is an exact half or quarter of the one chosen.**
+The cause is not known yet. Compare each of these on its own and say in a GitHub issue which one changed it: Settings >
+Video > VSync off; a frame rate limit in the graphics driver or another program (Radeon Chill, RivaTuner) removed; and,
+with VSync on, `vsync_pacing = 0` under `[video]` in `config.ini` and a restart, which paces the game with a timer
+(remove the line afterwards). Attach a problem report of a run without any of them: its log has what was measured
+(`nvn/vk: slow presents`), and add your display's refresh rate.
 
 **Native 60 FPS at the normal game speed.** Run `tools/setup_60fps.sh` once: it downloads tmouh's
 [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) (CC BY-NC 4.0; its patches of main are in

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "nvn_shaders.h"
+#include "nvn_slow_presents.h"
 #include "nvn_ultrawide.h"
 #include "nvn_vk.h"
 #include "nvn_vsync_check.h"
@@ -33,6 +34,7 @@
 #include <nx/game.h>
 
 namespace nx {
+uint64_t tick_period_ns();  // hle_vi.cpp: the display's measured 60 Hz tick
 void vblank_hold();  // hle_vi.cpp: waits for the vblank before the one the image is due at
 }
 
@@ -1508,16 +1510,24 @@ bool present_vsync_paced() { return vsync_pacing_possible() && g_vsync_check.tru
 void vsync_pacing_check(uint64_t took_ns, uint64_t asked_ns) {
     if (!g_picture || !vsync_pacing_possible()) return g_vsync_check.reset();
     const int hz = plat::display_refresh_hz();
-    const VsyncCheck::Result r = g_vsync_check.frame(took_ns, asked_ns, hz);
-    const double speed = 100 * g_vsync_check.speed();
-    if (r == VsyncCheck::kTooFast)
+    if (g_vsync_check.frame(took_ns, asked_ns, hz) == VsyncCheck::kTooFast)
         log("nvn/vk: VSync does not hold the frame rate on this %d Hz display (%.0f%% of it): the timer paces the game",
-            hz, speed);
-    else if (r == VsyncCheck::kTooSlow)
-        log("nvn/vk: this %d Hz display takes fewer presents than that (%.0f%% of the frame rate; a frame rate limit of "
-            "the driver or another program?): the timer paces the game", hz, speed);
-    else if (r == VsyncCheck::kSlowAnyway)
-        log("nvn/vk: as slow with the timer (%.0f%% of the frame rate): VSync paces the game again", speed);
+            hz, 100 * g_vsync_check.speed());
+}
+
+// The log only (nvn_slow_presents.h). `start`: before the frame's repeats, `shortest` UINT64_MAX: none were presented.
+void slow_presents_check(uint64_t start, int interval, uint64_t shortest, int repeats) {
+    static SlowPresents slow;
+    static uint64_t last = 0;
+    const uint64_t took = start - last;
+    last = start;
+    if (repeats < 1 || shortest == UINT64_MAX) return slow.reset();
+    const int hz = plat::display_refresh_hz();
+    if (slow.frame(took, uint64_t(interval) * tick_period_ns(), shortest, hz, repeats))
+        log("nvn/vk: slow presents: the game at %.0f%% of its speed (interval %d), the display reported at %d Hz, each "
+            "frame presented once and %d times more, the shortest of those %.2f ms on average (a refresh: %.2f ms; "
+            "VSync, %zu images). To compare: video.vsync_pacing = 0 in config.ini", 100 * slow.speed(), interval, hz,
+            repeats, slow.present_ms(), 1000.0 / hz, g_sc_images.size());
 }
 
 void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
@@ -1602,7 +1612,8 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     // own frame fills that refresh: a repeat was a game frame to it, and each one waited out its pacing (40 fps).
     if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
         const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
-        uint64_t shortest = UINT64_MAX, t = plat::monotonic_ns();
+        const uint64_t start = plat::monotonic_ns();
+        uint64_t shortest = UINT64_MAX, t = start;
         for (int k = 0; k < repeats && g_swapchain && !plat::window_minimized(); k++) {
             present_image(crop, [&](VkCommandBuffer, bool& real) {
                 real = false;
@@ -1611,7 +1622,7 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
             const uint64_t now = plat::monotonic_ns();
             shortest = std::min(shortest, now - t), t = now;
         }
-        if (shortest != UINT64_MAX) g_vsync_check.repeated(shortest);
+        slow_presents_check(start, interval, shortest, repeats);
     }
 }
 

@@ -1,5 +1,5 @@
-// The frame pacing's decisions: whether vsync holds the game to its frame rate (nvn_vsync_check.h), and the display's
-// rate from its vblanks (vblank_rate.h). Standalone:
+// The frame pacing's decisions: whether vsync holds the game to its frame rate (nvn_vsync_check.h), what
+// goes into the log about slow presents (nvn_slow_presents.h), and the display's vblanks (vblank_rate.h). Standalone:
 //   c++ -std=c++20 -Iruntime/src -Iruntime/src/nvn tests/pacing_test.cpp
 // or through CMake (-DNX_TESTS=ON, ctest). Exit code 0: every case passed.
 #include <cmath>
@@ -7,12 +7,14 @@
 #include <random>
 #include <utility>
 
+#include "nvn_slow_presents.h"
 #include "nvn_vsync_check.h"
 #include "vblank_rate.h"
 
 using nx::VblankMeasure;
 using nx::VblankTicks;
 using nx::vblanks_per_tick;
+using nx::nvn::SlowPresents;
 using nx::nvn::VsyncCheck;
 
 namespace {
@@ -25,11 +27,10 @@ void expect(bool ok, const char* what, int line) {
 }
 #define EXPECT(x) expect((x), #x, __LINE__)
 
-// `frames` frames of `took` ns each, with repeats of `repeat` ns each (0: none); the last result other than kSame.
-VsyncCheck::Result run(VsyncCheck& c, int frames, uint64_t took, uint64_t asked, int hz, uint64_t repeat = 0) {
+// `frames` frames of `took` ns each; the last result other than kSame.
+VsyncCheck::Result run(VsyncCheck& c, int frames, uint64_t took, uint64_t asked, int hz) {
     VsyncCheck::Result r = VsyncCheck::kSame;
     for (int k = 0; k < frames; k++) {
-        if (repeat && c.trusted(hz)) c.repeated(repeat);
         if (VsyncCheck::Result x = c.frame(took, asked, hz); x != VsyncCheck::kSame) r = x;
     }
     return r;
@@ -51,19 +52,49 @@ void too_fast() {
     EXPECT(run(c, 600, kTick, kTick, 120) == VsyncCheck::kSame && c.trusted(120));         // another display
 }
 
-void too_slow() {
-    VsyncCheck c;
-    EXPECT(run(c, 1000, kTick, kTick, 240, kTick / 4) == VsyncCheck::kSame);
-    EXPECT(run(c, 1000, 4 * kTick, kTick, 240, kTick / 4) == VsyncCheck::kSame && c.trusted(240));  // the GPU is slow
-    EXPECT(run(c, 1000, 4 * kTick, kTick, 60) == VsyncCheck::kSame && c.trusted(60));  // no repeats: nothing to gain
-    EXPECT(run(c, 120, 4 * kTick, kTick, 240, kTick) == VsyncCheck::kTooSlow && !c.trusted(240));  // 60 presents a second
-    EXPECT(run(c, 600, kTick, kTick, 240) == VsyncCheck::kSame && !c.trusted(240));  // 60 fps with the timer: kept
-    EXPECT(run(c, 600, 3 * kTick, kTick, 240) == VsyncCheck::kSame && !c.trusted(240));
-    EXPECT(run(c, 120, 4 * kTick, 2 * kTick, 60, 2 * kTick) == VsyncCheck::kTooSlow);  // 30 fps on 60 Hz, a limit of 30
-    VsyncCheck d;
-    EXPECT(run(d, 120, 4 * kTick, kTick, 120, 2 * kTick) == VsyncCheck::kTooSlow);
-    EXPECT(run(d, 120, 4 * kTick, kTick, 120) == VsyncCheck::kSlowAnyway && d.trusted(120));
-    EXPECT(run(d, 1200, 4 * kTick, kTick, 120, 2 * kTick) == VsyncCheck::kSame && d.trusted(120));  // not tried again
+// `frames` frames with repeats, like the last one of each part; how many times it logged.
+struct Frames {
+    SlowPresents slow;
+    int hz, repeats, logged = 0;
+    void run(int frames, double took, double asked, double shortest) {
+        for (int k = 0; k < frames; k++)
+            logged += slow.frame(uint64_t(took * kTick), uint64_t(asked * kTick), uint64_t(shortest * kTick), hz, repeats);
+    }
+};
+
+void slow_presents() {
+    for (auto [hz, interval] : {std::pair{60, 2}, {120, 1}, {120, 2}, {240, 1}, {240, 2}}) {
+        const double refresh = 60.0 / hz;
+        Frames f{{}, hz, interval * hz / 60 - 1};
+        f.run(1000, interval, interval, refresh);
+        f.run(1000, 3 * interval, interval, refresh);  // the GPU or the CPU is slow, not the presents
+        for (double ms : {700.0, 1500.0, 5000.0}) {     // single stalls, in the repeat too
+            f.run(400, interval, interval, refresh);
+            f.run(1, ms * 1e6 / double(kTick), interval, ms * 1e6 / double(kTick));
+        }
+        f.run(150, 2 * interval, interval, 2 * refresh);  // a heavy area whose repeats wait for the GPU, a light one
+        f.run(1000, interval, interval, refresh);
+        for (int k = 0; k < 20; k++) f.run(100, 2 * interval, interval, 2 * refresh), f.run(20, interval, interval, refresh);
+        EXPECT(f.logged == 0);
+        for (int k = 0; k < 20; k++) {  // slow all the time, but with a stall in each 100 frames: says nothing
+            f.run(100, 4 * interval, interval, 4 * refresh);
+            f.run(1, 60, interval, 60);
+        }
+        EXPECT(f.logged == 0);
+    }
+    for (auto [interval, repeats] : {std::pair{1, 3}, {2, 7}}) {  // 240 Hz, 60 presents a second: 15 and 7.5 fps
+        Frames f{{}, 240, repeats};
+        f.run(239, 4 * interval, interval, 1);
+        EXPECT(f.logged == 0);
+        f.run(5000, 4 * interval, interval, 1);
+        EXPECT(f.logged == 1 && std::fabs(f.slow.speed() - 0.25) < 0.01 && std::fabs(f.slow.present_ms() - 16.67) < 0.01);
+        f.run(500, interval, interval, 0.25);
+        f.run(5000, 4 * interval, interval, 1);
+        EXPECT(f.logged == 1);  // once
+    }
+    Frames f{{}, 0, 1};  // the rate is not known
+    f.run(1000, 4, 1, 1);
+    EXPECT(f.logged == 0);
 }
 
 // The wake-ups of a thread that waits for each vblank: `late` ms after it on average (exponential), and none for those
@@ -175,7 +206,7 @@ void vblanks_measured_again() {
 
 int main() {
     too_fast();
-    too_slow();
+    slow_presents();
     vblanks_as_before();
     vblanks_measured_again();
     if (!g_failed) std::printf("pacing_test: ok\n");
