@@ -285,6 +285,8 @@ uint8_t g_kbd_keys[32] = {};
 std::atomic<bool> g_typing{false};
 std::atomic<bool> g_typing_known{false};  // the game reports its text entry (plat::keyboard_text_entry)
 std::atomic<int64_t> g_keycode_ms{0};  // the last GetKeyCode
+std::atomic<uint64_t> g_keycodes{0};   // how many there were
+std::atomic<uint64_t> g_kbd_read{0};   // the frame of the last GetKeyboardState
 int64_t g_probe_ms = 0;                // a typing key pressed while typing, not yet turned into a character
 constexpr int64_t kTypingProbeMs = 250;
 
@@ -296,6 +298,7 @@ int64_t now_ms() {
 void GetDebugPadState(CPU& c) { *as<DebugPadState>(c.x[0]) = {}; }
 
 void GetKeyboardState(CPU& c) {
+    g_kbd_read = g_frame.load();
     std::lock_guard lk(g_kbd_lock);
     auto* out = as<KeyboardState>(c.x[0]);
     out->sampling_number = int64_t(g_sampling);
@@ -307,9 +310,10 @@ void GetKeyboardState(CPU& c) {
 const char* const kGetKeyCodeName =
     "_ZN2nn3hid10GetKeyCodeEPtiNS_4util10BitFlagSetILi32ENS0_16KeyboardModifierEEENS2_7BitPackIjNS0_14KeyboardLayoutEEE";
 
-// The SDK's own GetKeyCode, called through: only the time is noted.
+// The SDK's own GetKeyCode, called through: only noted.
 void GetKeyCode(CPU& c) {
     g_keycode_ms = now_ms();
+    g_keycodes++;
     if (!g_typing_known && !g_typing.exchange(true))
         log("hid: the game types with the keyboard: its keys no longer drive the pad");
     static const uint64_t real = find_symbol(kGetKeyCodeName);
@@ -662,6 +666,8 @@ void keyboard_text_entry(bool open) {
 }
 
 bool keyboard_state_known() { return g_typing_known; }
+uint64_t keyboard_typed() { return g_keycodes; }
+bool keyboard_read() { return g_frame <= g_kbd_read + 2; }
 
 // A position across the picture (0..1) on the touch screen, whose 1280x720 are the 16:9 UI in the picture's middle:
 // `size` of its pixels span 1 / `wider` of the picture.

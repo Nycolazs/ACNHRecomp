@@ -158,6 +158,9 @@ bool keyboard_typing();
 // from then on, not the GetKeyCode guess (the game turns keys into characters whether its text entry is up or not).
 void keyboard_text_entry(bool open);
 bool keyboard_state_known();
+// How many keys the game turned into characters so far, and whether it reads the keyboard at all now (pad_keys.h).
+uint64_t keyboard_typed();
+bool keyboard_read();
 // Keys that type a character (letters, digits, space, punctuation): the ones whose press tells typing from playing.
 inline bool key_types(int usage) { return (usage >= 4 && usage <= 39) || (usage >= 44 && usage <= 56); }
 // Touch controls to draw over the picture (touch_layout.cpp): circles at x, y (0..1
