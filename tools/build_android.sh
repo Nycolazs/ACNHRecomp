@@ -65,13 +65,16 @@ if [ ! -f "$TOOLS/zig/zig" ] || [ ! -f "$TOOLS/zig/sizes.txt" ]; then
   python3 tools/fetch_zig.py aarch64-linux "$TOOLS/zig" --android ||
     { echo "zig could not be downloaded into $TOOLS/zig (no network?): the APK carries it to prepare the game"; exit 1; }
 fi
-if [ ! -f "$TOOLS/shaders/spirv_harness" ]; then
+# Built again when .NET's licence texts are not beside it (one built before they were copied): the APK needs them.
+if [ ! -f "$TOOLS/shaders/spirv_harness" ] || [ ! -s "$TOOLS/shaders/LICENSE-dotnet.txt" ] ||
+   [ ! -s "$TOOLS/shaders/THIRD-PARTY-NOTICES-dotnet.txt" ]; then
   echo "== the shader tool for the phone (tools/build_shader_tool.py linux-bionic-arm64)"
   if [ "$(uname)" != Linux ] || ! dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
     echo "The shader tool the APK carries (spirv_harness, NativeAOT for linux-bionic-arm64) is built with the .NET 10"
     echo "SDK on Linux: not found here ($(uname); dotnet SDKs: $(dotnet --list-sdks 2>/dev/null | cut -d' ' -f1 | tr '\n' ' '))."
     echo "Install it (https://dotnet.microsoft.com/download/dotnet/10.0) and run this again, or put a spirv_harness"
-    echo "built on Linux with tools/build_shader_tool.py linux-bionic-arm64 <dest> into $TOOLS/shaders/."
+    echo "built on Linux with tools/build_shader_tool.py linux-bionic-arm64 <dest> into $TOOLS/shaders/, with the two"
+    echo "licence texts it leaves beside it (LICENSE-dotnet.txt, THIRD-PARTY-NOTICES-dotnet.txt)."
     exit 1
   fi
   ANDROID_NDK_ROOT=$NDK PATH="$NDK/toolchains/llvm/prebuilt/$HOST/bin:$PATH" \
@@ -173,8 +176,8 @@ cp "$BUILD/_deps/adrenotools-src/lib/linkernsbypass/LICENSE" "$OUT/assets/licens
 cp "$NDK/NOTICE.toolchain" "$OUT/assets/licenses/NOTICE-ndk-toolchain.txt"
 # .NET's, from the runtime package the shader tool was built with (tools/build_shader_tool.py leaves them beside it)
 for f in LICENSE-dotnet.txt THIRD-PARTY-NOTICES-dotnet.txt; do
-  [ -f "$TOOLS/shaders/$f" ] && cp "$TOOLS/shaders/$f" "$OUT/assets/licenses/" ||
-    echo "WARNING: no $f beside the shader tool: before a release, delete $TOOLS/shaders so that it is built again"
+  [ -s "$TOOLS/shaders/$f" ] && cp "$TOOLS/shaders/$f" "$OUT/assets/licenses/" ||
+    { echo "ERROR: no $f beside the shader tool in $TOOLS/shaders"; exit 1; }
 done
 # Turnip: Mesa's own licence documents, of the release the driver says it is (no list of what each of its files has)
 if [ -f "$OUT/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
