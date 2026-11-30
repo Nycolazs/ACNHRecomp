@@ -1,4 +1,4 @@
-// fma and fmaf of the game libraries built at x86-64-v2 (prepare/gamelib/soft_fma.c). Known results first: ties and
+// nx_fma and nx_fmaf, the std::fma of code built at x86-64-v2 (prepare/gamelib/soft_fma.c, soft_fma.h). Known results first: ties and
 // double roundings, subnormals, zeros, overflow and NaN. Then, on a CPU with FMA, against its instructions over
 // random operands: any bits, near exponents, short significands (exact products, ties) and near cancellations.
 #include <cstdint>
@@ -7,11 +7,10 @@
 #include <cstring>
 #include <immintrin.h>
 #include <limits>
+#include <type_traits>
 
+#include "soft_fma.h"
 #include "x86_level.h"
-
-extern "C" float fmaf(float, float, float);
-extern "C" double fma(double, double, double);
 
 namespace {
 
@@ -27,8 +26,8 @@ void check(F x, F y, F z, F got, F want) {
         std::printf("FAIL: %s %a * %a + %a = %a, not %a\n", sizeof(F) == 4 ? "fmaf" : "fma", double(x), double(y),
                     double(z), double(got), double(want));
 }
-void f(float x, float y, float z, float want) { check(x, y, z, fmaf(x, y, z), want); }
-void d(double x, double y, double z, double want) { check(x, y, z, fma(x, y, z), want); }
+void f(float x, float y, float z, float want) { check(x, y, z, nx_fmaf(x, y, z), want); }
+void d(double x, double y, double z, double want) { check(x, y, z, nx_fma(x, y, z), want); }
 
 __attribute__((target("fma"))) float hw(float x, float y, float z) {
     return _mm_cvtss_f32(_mm_fmadd_ss(_mm_set_ss(x), _mm_set_ss(y), _mm_set_ss(z)));
@@ -67,6 +66,13 @@ int main() {
     d(-0x1.e54e8p+15, -0x1.040c0a8p-8, 0x1.5c835daeed8c6p+18, 0x1.5cc0fd00a0436p+18);
     d(0x1.80dbbap+20, 0x1.feeb6p-10, 0x1.e1c618b02faa7p+21, 0x1.e2261ba301eeep+21);
     d(0x1.0000000000001p0, 0x1.0000000000001p0, -0x1.0000000000002p0, 0x1p-104);
+
+    // std::fma through soft_fma.h: its overloads' types, and not the C runtime's
+    static_assert(std::is_same_v<decltype(std::fma(1.0f, 1.0f, 1.0f)), float>);
+    static_assert(std::is_same_v<decltype(std::fma(1.0, 1.0f, 1.0f)), double>);
+    static_assert(std::is_same_v<decltype(std::fma(1, 1, 1)), double>);
+    check(0x1.000002p0f, 0x1.fffffcp-25f, 0x1.000002p0f, std::fma(0x1.000002p0f, 0x1.fffffcp-25f, 0x1.000002p0f),
+          0x1.000002p0f);
 
     const bool fma3 = nx::x86::host() >= nx::x86::kV3;
     if (!fma3) std::puts("no FMA on this CPU: compared with the known results only");

@@ -45,7 +45,8 @@ nx_embed(NX_GL_DATA
     nx/runtime.h "${NX_PREPARE_ROOT}/runtime/include/nx/runtime.h"
     game_abi.cpp "${NX_PREPARE_ROOT}/runtime/src/game_abi.cpp"
     cpu_model.c "${NX_PREPARE_DIR}/gamelib/cpu_model.c"
-    soft_fma.c "${NX_PREPARE_DIR}/gamelib/soft_fma.c")
+    soft_fma.c "${NX_PREPARE_DIR}/gamelib/soft_fma.c"
+    soft_fma.h "${NX_PREPARE_DIR}/gamelib/soft_fma.h")
 set(NX_GL_INC "${CMAKE_BINARY_DIR}/prepare_gamelib")
 file(WRITE "${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_DATA}")
 configure_file("${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_INC}/gamelib_data.inc" COPYONLY)

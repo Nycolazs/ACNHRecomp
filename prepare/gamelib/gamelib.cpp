@@ -56,7 +56,7 @@ std::string u8s(const fs::path& p) {
 namespace {
 
 // ACNHRecomp's runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h), runtime/src/game_abi.cpp and
-// cpu_model.c and soft_fma.c, built in (gamelib_data.inc, made by prepare/prepare.cmake)
+// cpu_model.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
     const char* text;
@@ -694,8 +694,10 @@ int build(const Options& o, std::string& error) {
     const int level = x86 ? (o.x86_level ? o.x86_level : default_x86_level()) : 0;
     if (x86 && level != nx::x86::kV2 && level != nx::x86::kV3)
         return error = "no such x86-64 level: " + std::to_string(level), 1;
-    if (level == nx::x86::kV2)
+    if (level == nx::x86::kV2) {  // no FMA instructions: std::fma is soft_fma.c's (soft_fma.h)
         std::replace(base.begin(), base.end(), std::string("-mcpu=x86_64_v3"), std::string("-mcpu=x86_64_v2"));
+        base.insert(base.end(), {"-include", u8s(work / "runtime" / "soft_fma.h")});
+    }
     if (opt_flags(o.opt).empty()) return error = "no such optimisation level: " + o.opt, 1;
 
     // With a hot list for this game (hot/<build id>.txt): its functions at o.opt, the rest at "fast", regrouped into
@@ -805,10 +807,10 @@ int build(const Options& o, std::string& error) {
         if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
         if (step(c, u8s(work / "cpu.log")) != 0) return error = failed("cpu_model.c: " + slurp_tail(u8s(work / "cpu.log"), 2000)), 1;
     }
-    // x86-64-v2: no FMA instructions, and the fma and fmaf the guest's fused multiply-adds then call must be exact
+    // x86-64-v2: the exact nx_fma and nx_fmaf soft_fma.h has the code call
     if (level == nx::x86::kV2) {
         std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-mcpu=x86_64_v2", "-O2", "-ffp-contract=off",
-                                      "-fno-builtin", "-c", u8s(work / "runtime" / "soft_fma.c"), "-o", u8s(work / "soft_fma.o")};
+                                      "-c", u8s(work / "runtime" / "soft_fma.c"), "-o", u8s(work / "soft_fma.o")};
         if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
         if (step(c, u8s(work / "fma.log")) != 0) return error = failed("soft_fma.c: " + slurp_tail(u8s(work / "fma.log"), 2000)), 1;
     }
