@@ -952,6 +952,8 @@ std::vector<std::string> romfs_mod_roots() {
     return v;
 }
 
+// As the game would read it without virtual files: from an enabled mod when one has it, else the RomFS (loose or
+// romfs.pak). Described here rather than in nx/runtime.h, whose text is part of NX_GAME_ABI.
 std::string read_game_file(const std::string& relative_to_romfs) {
     std::string s;
     fs::path p = romfs_root() / fs::u8path(relative_to_romfs);
