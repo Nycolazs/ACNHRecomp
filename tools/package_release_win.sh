@@ -1,7 +1,8 @@
 #!/bin/bash
 # The Windows release package, made on Windows (Git Bash) in a Visual Studio x64 environment with clang-cl, as the
 # game's library is (the player and game/windows-x64/acnh_game.dll share C++ exceptions: one compiler family): the
-# launcher and the player (acnh.exe, built with NX_GAME_FROM_FOLDER: no game code), SDL3.dll (zlib) and the Visual C++
+# launcher and the player (built with NX_GAME_FROM_FOLDER: no game code) twice, acnh.exe for x86-64-v3 (AVX2) and
+# acnh_compat.exe for x86-64-v2, which the launcher starts on older CPUs, SDL3.dll (zlib) and the Visual C++
 # runtime (redistributable) beside them, and "Start ACNHRecomp.bat". The launcher prepares the game folder from the
 # player's extracted ExeFS and RomFS (prepare/README.md) with the tools beside it, tools/zig (tools/fetch_zig.py) and
 # tools/shaders (tools/build_shader_tool.py), and acnh_prepare.exe, its command line; the player plays that folder
@@ -60,11 +61,18 @@ cmake -S . -B "$BUILD" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON \
         "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
 cmake --build "$BUILD" --target acnhrecomp_launcher acnh acnh_prepare
+# the player alone again for x86-64-v2
+echo "== player for CPUs without AVX2"
+cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNX_GAME=acnh \
+        -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON -DNX_LAUNCHER=OFF \
+        -DNX_X86_LEVEL=v2 "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
+cmake --build "$BUILD-v2" --target acnh
 
 R=$OUT/ACNHRecomp
 mkdir -p "$R"
 cp "$BUILD/acnhrecomp_launcher.exe" "$R/ACNHRecomp Launcher.exe"
 cp "$BUILD/acnh.exe" "$R/acnh.exe"
+cp "$BUILD-v2/acnh.exe" "$R/acnh_compat.exe"
 cp "$BUILD/acnh_prepare.exe" "$R/acnh_prepare.exe"
 cp "$SDL/lib/x64/SDL3.dll" "$R/"
 # The FidelityFX and DLSS DLLs the player loads at run time (the build copies them beside acnh.exe only when it
@@ -80,7 +88,7 @@ cp private/third_party/dlss/LICENSE.txt "$R/licenses/DLSS-LICENSE.txt"
 CRT=$(ls -d "$(cygpath -u "$VCToolsRedistDir")"/x64/Microsoft.VC*.CRT | head -1)
 cp "$CRT"/vcruntime140*.dll "$CRT"/msvcp140*.dll "$R/"  # msvcp140_1 too (the player's <memory_resource>)
 # Each DLL the executables import is a system one or beside them.
-for exe in "$R/acnh.exe" "$R/ACNHRecomp Launcher.exe" "$R/acnh_prepare.exe"; do
+for exe in "$R/acnh.exe" "$R/acnh_compat.exe" "$R/ACNHRecomp Launcher.exe" "$R/acnh_prepare.exe"; do
     for dll in $(MSYS_NO_PATHCONV=1 dumpbin /nologo /dependents "$(cygpath -w "$exe")" | tr -d '\r' |
                  awk '/^ +[^ ]+\.(dll|DLL)$/ {print $1}'); do
         case "${dll,,}" in api-ms-win-*|kernel32.dll|user32.dll|shell32.dll|imm32.dll|winmm.dll|dxgi.dll|ole32.dll|\
