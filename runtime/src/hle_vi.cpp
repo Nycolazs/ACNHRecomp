@@ -1,9 +1,9 @@
 // nn::vi (display/layers) and nv:: (graphics driver setup) at the API level. The layer is the platform's window
 // (Win32 window / Android surface); its handle is the "native window" the game hands to vkCreateViSurfaceNN, which
 // the Vulkan bridge turns into the platform's surface.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <memory>
@@ -14,6 +14,7 @@
 
 #include "kernel.h"
 #include "platform.h"
+#include "vblank_rate.h"
 
 namespace nx {
 
@@ -34,7 +35,8 @@ uint64_t display_period_ns() {
 // 4th one is a 60 Hz tick). A timed 60 Hz tick drifts against the display's own (59.94 / 60.02 Hz panels): every so
 // often a frame lands on the other side of a vblank and shows for 3 vblanks, the next for 1, a hitch felt in motion
 // although the count stays at 30 fps. With them, the vsync event fires on the display's ticks, the present pacing
-// uses their period, and each present is held until the vblank before its own (vblank_hold).
+// uses their period, and each present is held until the vblank before its own (vblank_hold). The rate is measured all
+// the while (vblank_rate.h): on another one the timed tick takes over, or the ticks follow it.
 // NX_REAL_VSYNC=0: the timed tick, as before.
 std::atomic<uint64_t> g_vblanks{0};       // real vblanks seen
 std::atomic<int> g_per_tick{0};           // real vblanks per 60 Hz tick; 0: none (timed)
@@ -61,9 +63,13 @@ void vblank_hold() {
     if (!last || due <= seen) due = seen + 1;
     if (due - 1 > seen) {
         std::unique_lock lk(g_vb_lock);
-        g_vb_cv.wait_for(lk, std::chrono::milliseconds(100), [&] { return g_vblanks.load(std::memory_order_acquire) >= due - 1; });
+        g_vb_cv.wait_for(lk, std::chrono::milliseconds(100), [&] {
+            return g_vblanks.load(std::memory_order_acquire) >= due - 1 || !g_per_tick.load(std::memory_order_relaxed);
+        });
     }
-    last = due;
+    // Shown at the next vblank at the latest, also when the wait ran out: counted from its own due one, each frame fell
+    // further behind and waited the whole 100 ms.
+    last = std::min(due, g_vblanks.load(std::memory_order_acquire) + 1);
 }
 
 namespace {
@@ -97,56 +103,81 @@ void nv_noop(CPU&) {}
 // SystemEvent (AttachSystemEvent with our read/write handles, auto clear: each wait consumes one vsync).
 std::shared_ptr<EventState> g_vsync = std::make_shared<EventState>();
 
-// Drives the vsync event from the display's vblanks; returns when there are none (or they stop) to fall back to the
-// timed tick.
+// No vblanks to tick on (per_tick 0: the timed tick of vsync_thread), or from now on these.
+void set_vblank_ticks(int per_tick, double period) {
+    g_tick_period = uint64_t(period * per_tick);
+    {
+        std::lock_guard lk(g_vb_lock);
+        g_per_tick = per_tick;
+    }
+    g_vb_cv.notify_all();
+}
+
+// Drives the vsync event from the display's vblanks while its rate allows it, on its own thread.
 void real_vsync() {
     if (std::getenv("NX_DISPLAY_HZ")) return;
     if (const char* e = std::getenv("NX_REAL_VSYNC"); e && e[0] == '0') return;
-    uint64_t t0 = plat::wait_vblank(), t = t0;
-    if (!t0) return;
-    for (int i = 0; i < 30; i++)
-        if (!(t = plat::wait_vblank())) return;
-    double p = double(t - t0) / 30.0;
-    double r = 16'666'667.0 / p;
-    int k = int(std::lround(r));
-    if (k < 1 || k > 4 || std::fabs(r - k) > 0.03 * k) {
-        log("vi: the display refreshes at %.2f Hz, not a multiple of 60: timed vsync", 1e9 / p);
-        return;
-    }
-    log("vi: vsync from the display's vblanks (%.2f Hz, %d per 60 Hz tick)", 1e9 / p, k);
-    double period = p;
-    uint64_t prev = t;
-    g_tick_period = uint64_t(period * k);
-    g_per_tick = k;
-    for (uint64_t n = 0;;) {
-        uint64_t now = plat::wait_vblank();
-        if (!now) break;
-        double d = double(now - prev);
+    VblankRate rate;
+    uint64_t prev = plat::wait_vblank(), ticked = 0, changed = 0;
+    if (!prev) return;
+    plat::set_thread_name("vblanks");
+    rate.vblank(prev);
+    int per_tick = 0, changes = 0;
+    for (bool known = false, lost = false;;) {
+        const uint64_t now = plat::wait_vblank();
+        if (!now) {  // the display went (unplugged, the driver was reset): looked for again
+            if (!lost) log("vi: the display's vblanks stopped: timed vsync");
+            lost = true, known = false, per_tick = 0;
+            set_vblank_ticks(0, 0);
+            rate = {};
+            plat::sleep_ns(2'000'000'000);
+            continue;
+        }
+        if (now - prev < 300'000) plat::sleep_ns(1'000'000);  // a display that is off may not wait at all
         prev = now;
-        if (d > 0.5 * p && d < 1.5 * p) period = period * 0.99 + d * 0.01;
+        if (rate.vblank(now)) {
+            // With FreeSync or G-Sync the vblanks may follow the game's presents: held back for them in turn, the game
+            // could end up slower and slower. A rate that changes again and again is not used.
+            changes = now - changed < 30'000'000'000 ? changes + 1 : 1;
+            changed = now;
+            if (changes > 6) {
+                set_vblank_ticks(0, 0);
+                log("vi: the display's refresh rate keeps changing (%.2f Hz now): timed vsync", 1e9 / rate.measured());
+                return;
+            }
+            per_tick = rate.per_tick();
+            if (per_tick)
+                log("vi: vsync from the display's vblanks (%.2f Hz%s, %d per 60 Hz tick)", 1e9 / rate.measured(),
+                    known ? " now" : "", per_tick);
+            else
+                log("vi: the display refreshes at %.2f Hz%s, not a multiple of 60: timed vsync", 1e9 / rate.measured(),
+                    known ? " now" : "");
+            known = true, lost = false;
+            set_vblank_ticks(per_tick, rate.period());
+        }
+        if (!per_tick) continue;
+        uint64_t seen;
         {
             std::lock_guard lk(g_vb_lock);
-            g_vblanks.fetch_add(1, std::memory_order_release);
+            seen = g_vblanks.fetch_add(uint64_t(rate.count()), std::memory_order_release) + uint64_t(rate.count());
         }
         g_vb_cv.notify_all();
-        if (++n % uint64_t(k)) continue;
-        g_tick_period.store(uint64_t(period * k), std::memory_order_relaxed);
+        if (seen / uint64_t(per_tick) == ticked) continue;
+        ticked = seen / uint64_t(per_tick);
+        g_tick_period.store(uint64_t(rate.period() * per_tick), std::memory_order_relaxed);
         g_vsync->signaled = true;
         notify_all();
     }
-    g_per_tick = 0;
-    g_tick_period = 0;
-    log("vi: the display's vblanks stopped: timed vsync");
 }
 
 void vsync_thread() {
     plat::set_thread_name("vsync");
-    real_vsync();
     uint64_t next = plat::monotonic_ns();
     for (;;) {
         next += display_period_ns();
         int64_t wait = int64_t(next - plat::monotonic_ns());
         if (wait > 0) plat::sleep_ns(wait);
+        if (g_per_tick.load(std::memory_order_relaxed)) continue;  // real_vsync
         g_vsync->signaled = true;
         notify_all();
     }
@@ -163,7 +194,10 @@ void GetDisplayVsyncEvent(CPU& c) {  // (os::SystemEventType*, Display*)
     call(c, attach);
     for (int k = 0; k < 8; k++) c.x[k] = saved[k];
     static std::once_flag once;
-    std::call_once(once, [] { std::thread(vsync_thread).detach(); });
+    std::call_once(once, [] {
+        std::thread(vsync_thread).detach();
+        std::thread(real_vsync).detach();
+    });
     c.x[0] = 0;
 }
 

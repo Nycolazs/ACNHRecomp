@@ -112,13 +112,16 @@ uint64_t wait_vblank() {
     static IDXGIOutput* output = nullptr;
     static HMONITOR monitor = nullptr;
     static uint64_t checked = 0;
-    static bool failed = false;
-    if (failed) return 0;
     const uint64_t now = monotonic_ns();
     if (!output || now - checked > 2000000000ull) {
         checked = now;
+        if (factory && !factory->IsCurrent()) {  // monitors changed: this one still lists the earlier ones
+            factory->Release();
+            factory = nullptr;
+            monitor = nullptr;
+        }
         if (!factory && FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-            failed = true;
+            factory = nullptr;
             return 0;
         }
         HWND hwnd = static_cast<HWND>(sdl_native_window());
@@ -140,12 +143,13 @@ uint64_t wait_vblank() {
                 output = found, monitor = m;
             }
         }
-        if (!output) {
-            failed = true;
-            return 0;
-        }
+        if (!output) return 0;
     }
-    if (FAILED(output->WaitForVBlank())) return 0;
+    if (FAILED(output->WaitForVBlank())) {  // gone: looked up again at the next call
+        output->Release();
+        output = nullptr;
+        return 0;
+    }
     return monotonic_ns();
 }
 
