@@ -322,16 +322,14 @@ static void sample_input() {
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
     // The keys also go to the game as a USB keyboard (hle_hid.cpp). While its text entry takes them, they type and
-    // only the arrows, Enter and Backspace stay on the pad (cursor, confirm, delete); otherwise they drive the pad: a
-    // key that types only once it is not the first letter typed there if it is a button, at once if it is a stick
-    // direction, which only moves the text entry's cursor (pad_keys.h).
+    // only the arrows, Enter and Backspace stay on the pad (cursor, confirm, delete); otherwise they drive the pad, a
+    // button with a key that types only once it cannot be a first letter typed there (pad_keys.h).
     uint8_t usb[32] = {};
     uint64_t mods = 0;
     const bool focused = g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     const bool typing = nx::plat::keyboard_typing();
     g_keys.update(focused ? SDL_GetKeyboardState(nullptr) : nullptr, SDL_GetTicks(),
-                  {nx::g_frame, nx::plat::keyboard_typed(), nx::plat::keyboard_state_known(), typing,
-                   nx::plat::keyboard_read()});
+                  {nx::g_frame, nx::plat::keyboard_state_known(), typing});
     // The settings screen's text fields: SDL only sends typed characters while text input is on.
     static bool text_on = false;
     if (g_window && nx::ui::ui_text_field() != text_on) {
@@ -340,15 +338,15 @@ static void sample_input() {
         else SDL_StopTextInput(g_window);
     }
     if (focused && typing) {
-        if (g_keys.down(SDL_SCANCODE_UP)) p.buttons |= kUp;
-        if (g_keys.down(SDL_SCANCODE_DOWN)) p.buttons |= kDown;
-        if (g_keys.down(SDL_SCANCODE_LEFT)) p.buttons |= kLeft;
-        if (g_keys.down(SDL_SCANCODE_RIGHT)) p.buttons |= kRight;
-        if (g_keys.down(SDL_SCANCODE_RETURN) || g_keys.down(SDL_SCANCODE_KP_ENTER)) p.buttons |= kPlus;
-        if (g_keys.down(SDL_SCANCODE_BACKSPACE)) p.buttons |= kB;
+        static const std::pair<int, uint64_t> keys[] = {
+            {SDL_SCANCODE_UP, kUp},       {SDL_SCANCODE_DOWN, kDown},         {SDL_SCANCODE_LEFT, kLeft},
+            {SDL_SCANCODE_RIGHT, kRight}, {SDL_SCANCODE_RETURN, kPlus},       {SDL_SCANCODE_KP_ENTER, kPlus},
+            {SDL_SCANCODE_BACKSPACE, kB},
+        };
+        for (auto [key, bits] : keys)
+            if (g_keys.button(key)) p.buttons |= bits;
     } else if (focused && !nx::ui::ui_text_field()) {
-        auto stick = [&](int i) { return g_keys.down(opt.keys[i]) || g_keys.down(opt.keys2[i]); };
-        auto button = [&](int i) { return g_keys.button(opt.keys[i]) || g_keys.button(opt.keys2[i]); };
+        auto stick = [&](int i) { return g_keys.held(opt.keys[i]) || g_keys.held(opt.keys2[i]); };
         if (stick(2)) p.lx = -kStickMax;
         if (stick(3)) p.lx = kStickMax;
         if (stick(0)) p.ly = kStickMax;
@@ -359,12 +357,13 @@ static void sample_input() {
         if (stick(5)) p.ry = -kStickMax;
         static const uint64_t bits[14] = {kA, kB, kX, kY, kL, kR, kZL, kZR, kPlus, kMinus, kUp, kDown, kLeft, kRight};
         for (int i = 0; i < 14; i++)
-            if (button(8 + i)) p.buttons |= bits[i];
-        if (g_keys.down(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE) p.buttons |= kMinus;
+            for (int key : {int(opt.keys[8 + i]), int(opt.keys2[8 + i])})
+                if (g_keys.button(key)) p.buttons |= bits[i];
+        if (g_keys.button(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE) p.buttons |= kMinus;
     }
     if (focused) {
         for (int u = 4; u < 232; u++) {
-            if (!g_keys.down(u)) continue;
+            if (!g_keys.held(u)) continue;
             bool pad = typing && (u == SDL_SCANCODE_UP || u == SDL_SCANCODE_DOWN || u == SDL_SCANCODE_LEFT ||
                                   u == SDL_SCANCODE_RIGHT || u == SDL_SCANCODE_RETURN || u == SDL_SCANCODE_KP_ENTER ||
                                   u == SDL_SCANCODE_BACKSPACE);
@@ -744,7 +743,6 @@ void sdl_main_loop() {
                 break;
             }
             case SDL_EVENT_KEY_DOWN:
-                if (!e.key.repeat) g_keys.pressed(e.key.scancode);
                 if ((e.key.scancode == SDL_SCANCODE_F11 ||
                      (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))) && g_window)
                     SDL_SetWindowFullscreen(g_window, !(SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN));
