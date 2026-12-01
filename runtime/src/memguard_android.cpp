@@ -25,6 +25,7 @@
 #include <nx/runtime.h>
 
 #include "platform.h"
+#include "platform_android.h"
 
 namespace nx::plat {
 
@@ -133,6 +134,7 @@ void start_memory_guard() {
             if (f > limit) {
                 log("memory: %.2f GB is over the %.1f GB limit (NX_MEM_LIMIT_GB): stopping",
                     double(f) / double(1ull << 30), gb);
+                plat::driver_trial_left();  // the memory, not the GPU driver
                 log_flush();
                 _exit(3);
             }

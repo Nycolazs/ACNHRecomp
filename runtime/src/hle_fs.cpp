@@ -979,12 +979,14 @@ std::vector<std::string> romfs_mod_roots() {
 // As the game would read it without virtual files: from an enabled mod when one has it, else the RomFS (loose or
 // romfs.pak). Described here rather than in nx/runtime.h, whose text is part of NX_GAME_ABI.
 std::string read_game_file(const std::string& relative_to_romfs) {
-    std::string s;
-    fs::path p = romfs_root() / fs::u8path(relative_to_romfs);
+    std::string s, inside = relative_to_romfs;  // a name can come from a mod's .json (nookkit.cpp)
+    while (!inside.empty() && (inside[0] == '/' || inside[0] == '\\')) inside.erase(0, 1);
+    if (!contain_guest_path(inside)) return {};
+    fs::path p = romfs_root() / fs::u8path(inside);
     std::error_code ec;
     for (const fs::path& root : mod_roots())  // LayeredFS, as resolve()
-        if (fs::is_regular_file(root / fs::u8path(relative_to_romfs), ec)) {
-            p = root / fs::u8path(relative_to_romfs);
+        if (fs::is_regular_file(root / fs::u8path(inside), ec)) {
+            p = root / fs::u8path(inside);
             break;
         }
     std::string rel;

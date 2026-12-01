@@ -44,7 +44,8 @@ void ui_toggle();
 void ui_open_online();  // the settings screen, on its Online page: from any thread
 void ui_must_quit();    // any thread: the save was swapped under the game; the settings screen opens and only offers to quit
 // Any thread: a short message over the game for a few seconds (the screenshot key: "Screenshot saved: <file>").
-void ui_notice(const std::string& text);
+void ui_notice(const std::string& text, float seconds = 2.5f);
+bool ui_quit_pending();  // ui_must_quit was called, or the settings screen swapped the save itself
 void ui_screenshot_saved(const std::string& file);
 // Touch screens (Android): one finger as the mouse, in pixels of the presented image. Returns true when the menu
 // took the touch (it is open): the game must not see it.

@@ -709,7 +709,7 @@ bool set_enabled(const std::string& data_root, const std::string& id, bool on, s
     if (!valid_id(id)) return set_err(error, "invalid mod id"), false;
     // from before names were kept free of them: "a,b" in game.mods would turn on the mods "a" and "b" instead
     if (on && id.find_first_of(",\r\n") != std::string::npos)
-        return set_err(error, "this mod's name has a comma: rename it first"), false;
+        return set_err(error, "this mod's name has a comma or a line break: rename it first"), false;
     std::vector<std::string> cur = read_enabled(data_root);
     auto it = std::find(cur.begin(), cur.end(), id);
     if (on) {

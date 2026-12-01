@@ -426,7 +426,8 @@ std::shared_ptr<Service> make_olsc(const char* name) {
 // 3 s may be a save still in progress, which would make a torn backup: the next boot backs it up instead.
 void olsc_backup_on_exit() {
     try {
-        if (!backup_due()) return;
+        // an import or a restore changed the save: not the island the player was on
+        if (ui::ui_quit_pending() || !backup_due()) return;
         const fs::path main = fs::u8path(saves::save_dir()) / "main.dat";
         std::error_code ec;
         const auto t = fs::last_write_time(main, ec);

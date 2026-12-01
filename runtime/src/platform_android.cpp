@@ -73,7 +73,7 @@ void boot();
 
 namespace nx::plat {
 
-void driver_trial_left();     // the GPU driver's trial, with load_vulkan
+void driver_trial_paused(bool paused);  // the GPU driver's trial, with load_vulkan
 void driver_trial_picture();
 
 std::string g_native_lib_dir;  // ApplicationInfo.nativeLibraryDir: Turnip and libadrenotools' hooks
@@ -908,11 +908,12 @@ bool driver_finds_gpu(void* gipa_ptr) {
 }
 
 // The trial of a driver chosen in the settings (driver_trial.h). It ends kTrialTime after the first picture; a start
-// that the player ended or left for another app before then doesn't count.
+// that the player ended or left for another app before then doesn't count, nor one the memory limit ended.
 constexpr auto kTrialTime = std::chrono::seconds(20);
 std::mutex g_trial_mu;
-std::unique_ptr<nx::DriverTrial> g_trial;  // null: none, or it ended
+std::unique_ptr<nx::DriverTrial> g_trial;  // null: none
 std::string g_trial_notice;                // the driver was changed: told once there is a picture
+bool g_trial_paused = false;               // the app is in the background
 
 std::string custom_driver_id() {
     const std::string so = custom_driver_file();
@@ -927,21 +928,30 @@ std::string driver_trial_start(const std::string& pick) {
     if (g_cache_dir.empty()) return pick;
     const std::string custom = custom_driver_id();
     std::lock_guard lk(g_trial_mu);
+    if (g_trial_paused) return pick;  // left already: Android may end the app
     g_trial = std::make_unique<nx::DriverTrial>(g_cache_dir + "/driver_trial.txt");
     const std::string to = g_trial->start(pick == "custom" && !custom.empty() ? custom : pick, custom);
-    if (!g_trial->on_trial()) g_trial.reset();
+    if (g_trial->notice()) {
+        nx::ui::ui_set_language(nx::config_get("ui.language", "auto"));  // the settings screen sets it only later
+        g_trial_notice = nx::ui::tr("video.gpu_driver.recovered");
+    }
     if (to.empty()) return pick;
     nx::log("vulkan: the game ended early %d times in a row with video.gpu_driver = %s: %s instead",
             nx::DriverTrial::kStarts, pick.c_str(), to.c_str());
     nx::config_set("video.gpu_driver", to);
     if (!nx::config_save()) nx::log("vulkan: config.ini could not be saved");
-    g_trial_notice = nx::ui::tr("video.gpu_driver.recovered");
     return to;
 }
 
 void driver_trial_left() {
     std::lock_guard lk(g_trial_mu);
-    if (g_trial) g_trial->left(), g_trial.reset();
+    if (g_trial) g_trial->left();
+}
+
+void driver_trial_paused(bool paused) {
+    std::lock_guard lk(g_trial_mu);
+    g_trial_paused = paused;
+    if (paused && g_trial) g_trial->left();
 }
 
 void driver_trial_picture() {
@@ -953,10 +963,11 @@ void driver_trial_picture() {
             std::thread([] {
                 std::this_thread::sleep_for(kTrialTime);
                 std::lock_guard lk(g_trial_mu);
-                if (g_trial) g_trial->worked(), g_trial.reset();
+                g_trial->worked();
+                if (!g_trial_paused) g_trial->notice_shown();
             }).detach();
     }
-    if (!notice.empty()) nx::ui::ui_notice(notice);
+    if (!notice.empty()) nx::ui::ui_notice(notice, 10.0f);
 }
 
 void* load_vulkan() {
@@ -1384,7 +1395,7 @@ void on_cmd(android_app* app, int32_t cmd) {
             input_lost();
             break;
         case APP_CMD_PAUSE:  // home, app switcher, screen off: the game holds (no window), so does its sound
-            nx::plat::driver_trial_left();  // Android or the player may end the app from there: no fault of the driver
+            nx::plat::driver_trial_paused(true);  // Android or the player may end the app from there: no fault of the driver
             audio_pause(true);
             rumble_resumed(false);
             input_lost();
@@ -1392,6 +1403,7 @@ void on_cmd(android_app* app, int32_t cmd) {
             nx::game_clock_save();  // a faster clock's gained time: Android may end the app from the background
             break;
         case APP_CMD_RESUME:
+            nx::plat::driver_trial_paused(false);
             keep_signal_handlers();  // back from Nextendo's sign-in screen, whose WebView may have set its own
             audio_pause(false);
             rumble_resumed(true);

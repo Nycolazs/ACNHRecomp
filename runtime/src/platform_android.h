@@ -12,6 +12,7 @@
 namespace nx::plat {
 
 ANativeWindow* android_window();                   // platform_android.cpp: the current window, or null
+void driver_trial_left();                          // platform_android.cpp: this start says nothing of the GPU driver
 JavaVM* java_vm();                                 // platform_android.cpp; null before android_main
 // platform_android_rumble.cpp: the controller (its device id) the player used last, whose motors plat::rumble drives
 // (-1: the touch screen; nothing vibrates), and whether the app has the focus and is resumed: nothing vibrates unless

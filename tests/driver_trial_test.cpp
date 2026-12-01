@@ -2,6 +2,7 @@
 #include "driver_trial.h"
 
 #include <cstdio>
+#include <random>
 
 static int g_failed = 0;
 #define CHECK(c) ((c) ? void() : void((std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c), g_failed++)))
@@ -11,8 +12,7 @@ using nx::DriverTrial;
 
 int main() {
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path() / ("nx_driver_trial_" + std::to_string(std::rand()) + "_" +
-                                                      std::to_string(fs::file_time_type::clock::now().time_since_epoch().count()));
+    const fs::path dir = fs::temp_directory_path() / ("nx_driver_trial_" + std::to_string(std::random_device{}()));
     fs::create_directories(dir);
     const fs::path file = dir / "driver_trial.txt";
     const std::string a = "custom:a.so:10:1", b = "custom:b.so:20:2";
@@ -60,6 +60,32 @@ int main() {
     fs::remove(file);
     CHECK(start("system") == "" && start("turnip") == "" && start("turnip") == "" && start("turnip") == "auto");
 
+    // Once left, the run is no proof of the driver either; and its start is only taken back once.
+    fs::remove(file);
+    CHECK(start("system") == "");
+    {
+        DriverTrial t(file);
+        CHECK(t.start("system", "") == "");
+        t.left();
+        t.left();
+        t.worked();
+        CHECK(t.on_trial());
+    }
+    CHECK(start("system") == "" && start("system") == "auto");
+
+    // The player is told of a change once, also when the next starts end early too.
+    fs::remove(file);
+    CHECK(start("system") == "" && !DriverTrial(file).notice() && start("system") == "" && start("system") == "auto");
+    CHECK(start("auto") == "" && DriverTrial(file).notice());
+    {
+        DriverTrial t(file);
+        CHECK(t.start("auto", "") == "" && t.notice());
+        t.worked();
+        CHECK(t.notice());
+        t.notice_shown();
+    }
+    CHECK(!DriverTrial(file).notice() && start("auto") == "" && !DriverTrial(file).notice());
+
     // Custom drivers: another file is another driver, and one that worked is only used while it is the same file.
     fs::remove(file);
     CHECK(works(a, a) == "");
@@ -77,6 +103,16 @@ int main() {
     // It can't be written: the choice stands.
     const fs::path none = dir / "missing" / "driver_trial.txt";
     for (int i = 0; i < 5; i++) CHECK(DriverTrial(none).start("system", "") == "");
+    // Not any more: the count in the file may be an old one. A folder in the temporary file's place stops the writing,
+    // also for root.
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "turnip\nsystem\n2\n0\n";
+    fs::create_directories(dir / "driver_trial.txt.tmp" / "x");
+    for (int i = 0; i < 3; i++) {
+        DriverTrial t(file);
+        CHECK(t.start("system", "") == "" && !t.notice());
+    }
+    fs::remove_all(dir / "driver_trial.txt.tmp");
+    CHECK(start("system") == "turnip");
     CHECK(!fs::exists(dir / "missing") && !fs::exists(dir / "driver_trial.txt.tmp"));
 
     fs::remove_all(dir, ec);

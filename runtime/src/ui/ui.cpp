@@ -76,6 +76,7 @@ std::atomic<bool> g_hdr_panel{false};  // F2: the HDR settings over the game (se
 std::mutex g_notice_lock;
 std::string g_notice;
 std::atomic<int64_t> g_notice_ns{0};
+std::atomic<float> g_notice_seconds{2.5f};
 int64_t now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -581,7 +582,7 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
     if (opened) opened_at = clock::now();
     was_visible = visible;
     const float notice_t = g_notice_ns ? float(now_ns - g_notice_ns) / 1e9f : -1.0f;
-    const bool notice = notice_t >= 0 && notice_t < 2.5f;
+    const bool notice = notice_t >= 0 && notice_t < g_notice_seconds;
     if ((!visible && !hint && !show_fps && !g_hdr_panel && !notice) || !extent.width || !extent.height) return;
     if (!init_imgui(format)) return;
     ImGuiIO& io = ImGui::GetIO();
@@ -616,7 +617,7 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
             std::lock_guard lk(g_notice_lock);
             text = g_notice;
         }
-        const float a = std::clamp((2.5f - notice_t) / 0.5f, 0.0f, 1.0f);
+        const float a = std::clamp((g_notice_seconds - notice_t) / 0.5f, 0.0f, 1.0f);
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
         const float pad = 14.0f * scale, h = ts.y + 16.0f * scale, w = ts.x + pad * 2;
@@ -974,10 +975,13 @@ std::string ui_key_label(const std::string& name) {
 }
 #endif
 
-void ui_notice(const std::string& text) {
+bool ui_quit_pending() { return settings_quit_pending(); }
+
+void ui_notice(const std::string& text, float seconds) {
     {
         std::lock_guard lk(g_notice_lock);
         g_notice = text;
+        g_notice_seconds = seconds;
     }
     g_notice_ns = now_ns();
 }
