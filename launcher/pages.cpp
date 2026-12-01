@@ -2909,6 +2909,12 @@ void saves_popup() {
         ImGui::PushStyleColor(ImGuiCol_Text, col4(kInkSoft));
         ImGui::TextWrapped("%s", tr("launcher.profiles.hint"));
         ImGui::PopStyleColor();
+        if (!g_banner.empty()) {  // the page that shows it is behind this window: why a switch was refused, ...
+            ImGui::Dummy(ImVec2(0, S(4)));
+            ImGui::PushStyleColor(ImGuiCol_Text, col4(rgb(170, 70, 70)));
+            ImGui::TextWrapped("%s", g_banner.c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::Dummy(ImVec2(0, S(10)));
 
         const char* new_l = tr("launcher.profiles.new");
@@ -2935,8 +2941,9 @@ void saves_popup() {
             float avail = ImGui::GetContentRegionAvail().x, gap = S(12);
             const int cols = 2;
             float tile_w = (avail - gap * float(cols - 1)) / float(cols);
-            // Size tiles so roughly two rows fit in the visible grid.
-            float tile_h = std::max(S(100), (grid_h - S(24) - gap) / 2.f);
+            // Size tiles so roughly two rows fit in the visible grid, but never so low that the buttons cover the date:
+            // the grid scrolls.
+            float tile_h = std::max(S(118), (grid_h - S(24) - gap) / 2.f);
             float action_w = std::min(S(110), std::max(S(72), (tile_w - S(28)) / 2.f));
 
             for (size_t i = 0; i < g_save_profiles.size(); ++i) {
