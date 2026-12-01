@@ -117,7 +117,7 @@ class HttpStatusWatch {
     char line_[13] = {};  // "HTTP/1.1 200" and what ends the number
     size_t n_ = 0;
     size_t end_ = 0;  // how much of the "\r\n\r\n" that ends a 1xx answer was read
-    bool waiting_ = false, skipping_ = false;
+    bool waiting_ = false, skipping_ = false, interim_ = false;
 
     int take_line() {
         const std::string_view l(line_, sizeof line_);
@@ -135,10 +135,10 @@ public:
     // changes nothing.
     bool sent(const uint8_t* p, size_t size) {  // whether it is the start of a request
         const std::string_view text(reinterpret_cast<const char*>(p), std::min<size_t>(size, 8));
-        for (const char* method : {"GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD "})
+        for (const char* method : {"GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD ", "OPTIONS "})
             if (text.starts_with(method)) {
                 std::fill(std::begin(line_), std::end(line_), '\0');
-                n_ = end_ = 0, waiting_ = true, skipping_ = false;
+                n_ = end_ = 0, waiting_ = true, skipping_ = interim_ = false;
                 return true;
             }
         return false;
@@ -156,7 +156,7 @@ public:
             if (n_ < sizeof line_) continue;
             const int status = take_line();
             if (status / 100 == 1 && status != 101) {
-                skipping_ = true;
+                skipping_ = interim_ = true;
                 continue;
             }
             waiting_ = false;
@@ -164,23 +164,40 @@ public:
         }
         return 0;
     }
+    bool interim() const { return interim_; }  // a 1xx answer came for the last request
     bool unanswered() const { return waiting_; }  // a request was sent, and its last answer's status hasn't come
 };
+
+// A server's name for the log. Only what is clearly a name ("api.example.com"): no address in any form, no port, and
+// nothing else a host name could be made to hold.
+inline std::string server_label(const std::string& host) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const size_t dot = host.rfind('.');
+    bool name = dot != std::string::npos && dot > 0 && dot + 1 < host.size() && host.size() <= 253;
+    for (size_t i = 0; name && i < host.size(); i++) {
+        const char c = host[i];
+        name = letter(c) || i == dot || (i < dot && ((c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'));
+    }
+    return name ? host : "a server not given by name";
+}
 
 // What the log says about a TLS connection and the last request on it: times, counts, the status and how it ended.
 // Nothing of what was sent or received is given to it. Times are in ms, from any start.
 struct OnlineConn {
     int id = 0;
     std::string host;
-    int64_t opened = 0, connected = -1;                  // its first handshake call; the handshake done
-    int64_t sent = -1, wrote = -1, first = -1, last = -1;  // the request: its start and last bytes; the answer's first and last
+    int64_t opened = 0, connected = -1;  // its first handshake call; the handshake done
+    int64_t sent = -1, wrote = -1;       // the request: its start and its last bytes
+    int64_t early = -1;                  // the first bytes received for it, a 1xx answer's too
+    int64_t first = -1, last = -1;       // the answer: its start and its last bytes
+    int64_t later = -1;                  // the last write since the answer began (WebSocket frames after a 101)
     int64_t ended = -1;
     int requests = 0, status = 0;
-    uint64_t bytes = 0;  // of the answer, its headers included
-    bool write_waits = false, http = false;
+    uint64_t early_bytes = 0, bytes = 0;  // headers included; the answer's are from the read that had its status on
+    bool write_waits = false, http = false, interim = false;  // interim: a 1xx answer came first (100 Continue)
     std::string end;
 
-    // "#3 <host>: opened 14.1 s ago, TLS after 0.2 s; request 2 sent 11.9 s ago (no answer yet); open"
+    // "#3 <host>: opened 14.1 s ago, TLS after 0.2 s; request 2 sent 11.9 s ago, no answer; open"
     std::string text(int64_t now) const {
         const auto s = [](int64_t ms) {
             char b[32];
@@ -192,13 +209,17 @@ struct OnlineConn {
         if (sent < 0)
             t += "; nothing sent";
         else {
-            t += http ? "; request " + std::to_string(requests) : std::string("; data that isn't a request");
+            t += http ? "; request " + std::to_string(requests) : std::string("; data that isn't a known request");
             t += " sent " + s(now - sent) + " ago" + (wrote > sent ? " (in " + s(wrote - sent) + ")" : "");
-            if (first < 0)
-                t += ", no answer";
+            if (interim) t += ", a 1xx answer after " + s(early - sent);
+            if (first >= 0)
+                t += ", answer " + (status ? std::to_string(status) + " " : std::string()) + "after " +
+                     s(first - sent) + ", " + std::to_string(bytes) + " bytes, the last " + s(now - last) + " ago";
+            else if (interim)
+                t += ", no final answer";
             else
-                t += ", answer " + (status ? std::to_string(status) + " " : std::string()) + "after " + s(first - sent) + ", " +
-                     std::to_string(bytes) + " bytes, the last " + s(now - last) + " ago";
+                t += early_bytes ? ", only " + std::to_string(early_bytes) + " bytes of an answer" : ", no answer";
+            if (later >= 0) t += ", another write " + s(now - later) + " ago";
         }
         if (write_waits) t += ", a write waits";
         return t + "; " + (ended < 0 ? std::string("open") : end + " " + s(now - ended) + " ago");
@@ -218,43 +239,63 @@ class OnlineTrace {
     }
 
 public:
-    int open(const std::string& host, int64_t now) {
-        if (conns_.size() >= kKept) {  // one that ended first, else the oldest
-            const auto ended = std::find_if(conns_.begin(), conns_.end(), [](const OnlineConn& c) { return c.ended >= 0; });
-            conns_.erase(ended != conns_.end() ? ended : conns_.begin());
+    int open(const std::string& label, int64_t now) {
+        // Full: the one that ended longest ago goes (the first one opened may have just failed), else the oldest.
+        if (conns_.size() >= kKept) {
+            auto out = conns_.end();
+            for (auto c = conns_.begin(); c != conns_.end(); ++c)
+                if (c->ended >= 0 && (out == conns_.end() || c->ended < out->ended)) out = c;
+            conns_.erase(out != conns_.end() ? out : conns_.begin());
         }
         OnlineConn c;
-        c.id = ++next_, c.host = host, c.opened = now;
+        c.id = ++next_, c.host = label, c.opened = now;
         conns_.push_back(c);
         return c.id;
     }
     void connected(int id, int64_t now) {
         if (OnlineConn* c = find(id)) c->connected = now;
     }
-    // Bytes went out: the start of a request, or the rest of one (or something else, when none was sent before).
+    // Bytes went out: the start of a request (HttpStatusWatch::sent), the rest of one, or something else.
     void sent(int id, bool request, int64_t now) {
         OnlineConn* c = find(id);
         if (!c) return;
         c->write_waits = false;
         if (request || c->sent < 0) {
-            c->sent = now, c->first = c->last = -1, c->status = 0, c->bytes = 0, c->http = request;
+            c->sent = c->wrote = now, c->early = c->first = c->last = c->later = -1;
+            c->status = 0, c->early_bytes = c->bytes = 0, c->http = request, c->interim = false;
             c->requests += request;
+        } else if (c->first >= 0) {
+            c->later = now;
+        } else {
+            c->wrote = now;
         }
-        c->wrote = now;
     }
     void write_waits(int id) {
         if (OnlineConn* c = find(id)) c->write_waits = true;
     }
-    void received(int id, size_t bytes, int status, int64_t now) {
+    // Bytes came in. `status`, `waiting` and `interim` are HttpStatusWatch's after them: while it waits for the final
+    // status, they are no answer yet.
+    void received(int id, size_t bytes, int status, bool waiting, bool interim, int64_t now) {
         OnlineConn* c = find(id);
         if (!c || !bytes) return;
-        if (c->first < 0) c->first = now;
+        if (c->first < 0 && c->early < 0) c->early = now;
+        if (interim) c->interim = true;
+        if (waiting) return void(c->early_bytes += bytes);
+        if (c->first < 0) {
+            c->first = c->interim ? now : c->early;
+            if (!c->interim) c->bytes = c->early_bytes;
+        }
         c->last = now, c->bytes += bytes;
         if (status) c->status = status;
     }
     // Only the first end counts: the game closes its side after any other.
     void end(int id, const std::string& how, int64_t now) {
         if (OnlineConn* c = find(id); c && c->ended < 0) c->ended = now, c->end = how;
+    }
+    std::string line(int id, int64_t now) const {
+        for (const OnlineConn& c : conns_)
+            if (c.id == id) return c.text(now);
+        return {};
     }
     std::vector<std::string> report(int64_t now) const {
         std::vector<std::string> out;

@@ -165,12 +165,27 @@ static void diag_test() {
     sent(two, "GET /d");
     CHECK(got(two, "HTTP/1.1 204 No") == 204);
 
-    // A connection's line in the log: how far its last request got, and how the connection ended.
+    // Only names of servers: no address, port or anything else.
+    for (const char* name : {"api.example.com", "a-b_c.d1.example", "EXAMPLE.net", "1.2.example"}) CHECK(server_label(name) == name);
+    for (const char* other : {"", "localhost", "1", "a", "..", "a..", ".", ".com", "example.", "203.0.113.7", "203.0.113.7:443", "example.com:443",
+                              "2001:db8::7", "::ffff:203.0.113.7", "[2001:db8::7]", "0xCB007107", "0xCB.0x0.0x71.0x7", "1.2.3.4a",
+                              "user@example.com", "example.com/path", "a b.com", "exa\nmple.com", "ex\xc3\xa4mple.com", "a.b%20c"})
+        CHECK(server_label(other) == "a server not given by name");
+    CHECK(server_label(std::string("exa\0mple.com", 12)) != std::string("exa\0mple.com", 12));
+    CHECK(server_label(std::string(250, 'a') + ".com") == "a server not given by name");
+
+    // A connection's line in the log: how far its last request got, and how the connection ended. The bytes go through
+    // HttpStatusWatch, as in hle_ssl.cpp.
     OnlineTrace trace;
-    const auto line = [&](int id, int64_t now) {
-        for (const std::string& l : trace.report(now))
-            if (l.starts_with("#" + std::to_string(id) + " ")) return l;
-        return std::string();
+    HttpStatusWatch w1;
+    const auto line = [&](int id, int64_t now) { return trace.line(id, now); };
+    const auto write = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
+        const bool request = w.sent(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+        trace.sent(id, request, now);
+    };
+    const auto read = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
+        const int status = w.received(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+        trace.received(id, data.size(), status, w.unanswered(), w.interim(), now);
     };
     const int c1 = trace.open("api.example", 1000);
     CHECK(line(c1, 13000) == "#1 api.example: opened 12.0 s ago, TLS not done; nothing sent; open");
@@ -178,43 +193,93 @@ static void diag_test() {
     CHECK(line(c1, 13000) == "#1 api.example: opened 12.0 s ago, TLS after 0.2 s; nothing sent; open");
     trace.write_waits(c1);
     CHECK(has(line(c1, 13000), "nothing sent, a write waits; open"));
-    trace.sent(c1, true, 2000);
+    write(c1, w1, "POST /secret", 2000);
     CHECK(has(line(c1, 13000), "; request 1 sent 11.0 s ago, no answer; open"));
-    trace.sent(c1, false, 2500);  // its body
+    write(c1, w1, "the body", 2500);
     trace.write_waits(c1);
     CHECK(has(line(c1, 13000), "; request 1 sent 11.0 s ago (in 0.5 s), no answer, a write waits; open"));
-    trace.sent(c1, false, 2600);
-    trace.received(c1, 0, 0, 2700);  // nothing
+    write(c1, w1, "more of it", 2600);
+    read(c1, w1, "", 2700);
     CHECK(has(line(c1, 13000), "(in 0.6 s), no answer; open"));
-    trace.received(c1, 5, 0, 3000);
-    CHECK(has(line(c1, 13000), ", answer after 1.0 s, 5 bytes, the last 10.0 s ago; open"));
-    trace.received(c1, 95, 403, 3500);
-    trace.received(c1, 100, 0, 4000);
-    CHECK(has(line(c1, 13000), ", answer 403 after 1.0 s, 200 bytes, the last 9.0 s ago; open"));
-    trace.sent(c1, true, 5000);  // the next one on the same connection: nothing is left of the first
+    read(c1, w1, "HTTP/", 3000);  // not the whole status line
+    CHECK(has(line(c1, 13000), "(in 0.6 s), only 5 bytes of an answer; open"));
+    read(c1, w1, "1.1 403 Forbidden\r\n\r\n", 3500);
+    read(c1, w1, std::string(73, 'x'), 4000);
+    CHECK(has(line(c1, 13000), ", answer 403 after 1.0 s, 99 bytes, the last 9.0 s ago; open"));
+    write(c1, w1, "GET /next", 5000);  // on the same connection: nothing is left of the first
     CHECK(has(line(c1, 13000), "; request 2 sent 8.0 s ago, no answer; open"));
     trace.end(c1, "closed by the server", 12500);
     trace.end(c1, "closed by the game", 12900);
     CHECK(has(line(c1, 13000), ", no answer; closed by the server 0.5 s ago"));
+    write(c1, w1, "OPTIONS /x", 12950);
+    CHECK(has(line(c1, 13000), "; request 3 sent") && !has(line(c1, 13000), "answer 403"));
+
+    // 100 Continue isn't the answer: in its own read, in pieces, or with the final one in the same read.
+    const std::string go = "HTTP/1.1 100 Continue\r\n\r\n", busy = "HTTP/1.1 503 Busy\r\n\r\n";
+    for (size_t piece : {1, 7, 13, 14, 1000}) {
+        OnlineTrace t;
+        HttpStatusWatch w;
+        const int id = t.open("api.example", 0);
+        const auto feed = [&](const std::string& data, int64_t now) {
+            for (size_t at = 0; at < data.size(); at += piece) {
+                const std::string part = data.substr(at, piece);
+                const int status = w.received(reinterpret_cast<const uint8_t*>(part.data()), part.size());
+                t.received(id, part.size(), status, w.unanswered(), w.interim(), now);
+            }
+        };
+        t.sent(id, w.sent(reinterpret_cast<const uint8_t*>("POST /x"), 7), 0);
+        feed(go, 100);
+        CHECK(has(t.line(id, 11000), "sent 11.0 s ago, a 1xx answer after 0.1 s, no final answer; open"));
+        feed(busy, 10500);
+        CHECK(has(t.line(id, 11000), ", a 1xx answer after 0.1 s, answer 503 after 10.5 s, "));
+        t.sent(id, w.sent(reinterpret_cast<const uint8_t*>("GET /y"), 6), 12000);
+        CHECK(has(t.line(id, 12000), "request 2 sent 0.0 s ago, no answer; open"));
+        feed(go + busy, 12500);
+        CHECK(has(t.line(id, 13000), ", a 1xx answer after 0.5 s, answer 503 after 0.5 s, "));
+    }
+    // A WebSocket: what is written after its 101 isn't part of the request.
+    OnlineTrace sockets;
+    HttpStatusWatch w2;
+    const int ws = sockets.open("nex.example", 0);
+    sockets.sent(ws, w2.sent(reinterpret_cast<const uint8_t*>("GET /ws"), 7), 0);
+    const std::string up = "HTTP/1.1 101 Switching\r\n\r\n";
+    const int switched = w2.received(reinterpret_cast<const uint8_t*>(up.data()), up.size());
+    sockets.received(ws, up.size(), switched, w2.unanswered(), w2.interim(), 200);
+    sockets.sent(ws, false, 60000);
+    sockets.received(ws, 10, 0, w2.unanswered(), w2.interim(), 61000);
+    CHECK(has(sockets.line(ws, 62000), "request 1 sent 62.0 s ago, answer 101 after 0.2 s, 36 bytes, the last 1.0 s ago, "
+                                       "another write 2.0 s ago; open"));
+
+    HttpStatusWatch w3;
     const int c2 = trace.open("nex.example", 1000);  // not HTTP
-    trace.sent(c2, false, 2000);
-    trace.sent(c2, false, 4000);
-    CHECK(has(line(c2, 5000), "; data that isn't a request sent 3.0 s ago (in 2.0 s), no answer; open"));
+    write(c2, w3, "\x01\x02", 2000);
+    write(c2, w3, "\x03", 4000);
+    CHECK(has(line(c2, 5000), "; data that isn't a known request sent 3.0 s ago (in 2.0 s), no answer; open"));
+    read(c2, w3, "abc", 4500);
+    CHECK(has(line(c2, 5000), ", answer after 2.5 s, 3 bytes, the last 0.5 s ago; open"));
     trace.end(c2, "closed by the game", 900);  // a clock that went back: no negative time
     CHECK(has(line(c2, 500), "opened 0.0 s ago") && has(line(c2, 500), "closed by the game 0.0 s ago"));
-    // 12 are kept: the ended ones go first, then the oldest; one that went, or 0 (no connection yet), changes nothing.
-    for (int i = 0; i < 10; i++) trace.open("more.example", 6000);
-    CHECK(trace.report(7000).size() == 12 && !line(c1, 7000).empty());
-    const int c13 = trace.open("last.example", 6000);
-    CHECK(trace.report(7000).size() == 12 && line(c1, 7000).empty() && !line(c2, 7000).empty() && !line(c13, 7000).empty());
-    trace.open("last.example", 6000), trace.open("last.example", 6000);
-    CHECK(trace.report(7000).size() == 12 && line(c2, 7000).empty() && line(3, 7000).empty() && !line(4, 7000).empty());
-    const std::vector<std::string> kept = trace.report(7000);
-    for (int id : {0, c1, c2, 99}) {
-        trace.connected(id, 6500), trace.sent(id, true, 6500), trace.write_waits(id);
-        trace.received(id, 5, 200, 6500), trace.end(id, "closed", 6500);
+
+    // 12 are kept. The one that ended longest ago goes first: not the oldest, which may have just failed. With none
+    // ended, the oldest goes. One that went, or 0 (no connection yet), changes nothing.
+    OnlineTrace many;
+    std::vector<int> ids;
+    for (int i = 0; i < 12; i++) ids.push_back(many.open("more.example", 1000));
+    for (int i = 11; i > 0; i--) many.end(ids[size_t(i)], "closed by the game", 2000 + 12 - i);
+    many.end(ids[0], "closed by the game", 600000);
+    many.open("more.example", 600100), many.open("more.example", 600100);
+    CHECK(many.report(600200).size() == 12 && !many.line(ids[0], 600200).empty());
+    CHECK(many.line(ids[11], 600200).empty() && many.line(ids[10], 600200).empty() && !many.line(ids[9], 600200).empty());
+    OnlineTrace opened;
+    for (int i = 0; i < 14; i++) opened.open("more.example", 1000);
+    CHECK(opened.report(2000).size() == 12 && opened.line(2, 2000).empty() && !opened.line(3, 2000).empty());
+    const std::vector<std::string> kept = opened.report(7000);
+    for (int id : {0, 1, 2, 99}) {
+        opened.connected(id, 6500), opened.sent(id, true, 6500), opened.write_waits(id);
+        opened.received(id, 5, 200, false, false, 6500), opened.end(id, "closed", 6500);
+        CHECK(opened.line(id, 7000).empty());
     }
-    CHECK(trace.report(7000) == kept);
+    CHECK(opened.report(7000) == kept);
 
     LogLimit limit{3, 1000};  // 3 lines, then one a second
     CHECK(limit.take(5000) && limit.take(5000) && limit.take(5999) && !limit.take(5999));

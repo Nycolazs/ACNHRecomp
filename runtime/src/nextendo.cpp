@@ -403,10 +403,10 @@ bool exchange_token(const std::string& form, Account& out) {
                           "application/x-www-form-urlencoded");
     if (r.status != 200) {
         std::string err = r.error.empty() ? ("token exchange failed (HTTP " + std::to_string(r.status) + ")") : r.error;
-        if (!r.body.empty()) {
-            std::string snip = r.body.size() > 180 ? r.body.substr(0, 180) + "…" : r.body;
-            err += ": " + snip;
-        }
+        // Of the body, only OAuth's error code ("invalid_grant"): this text goes into the log, which players post.
+        const std::string code = json_str(r.body, "error");
+        if (!code.empty() && code.size() <= 40 && code.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos)
+            err += ": " + code;
         set_error(err);
         return false;
     }

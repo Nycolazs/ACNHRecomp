@@ -126,7 +126,7 @@ bool nextendo_peer_pinned(const mbedtls_ssl_context* ssl, const std::string& hos
     const mbedtls_x509_crt* crt = mbedtls_ssl_get_peer_cert(ssl);
     const std::string key = crt ? spki_sha256_b64(*crt) : std::string();
     if (key.empty()) {
-        log("ssl: %s: no server certificate; refused", host.c_str());
+        log("ssl: %s: no server certificate; refused", server_label(host).c_str());
         return false;
     }
     for (const char* pin : kNextendoPins)
@@ -140,7 +140,8 @@ bool nextendo_peer_pinned(const mbedtls_ssl_context* ssl, const std::string& hos
         if (!pin.empty() && pin == key) return true;
         i = e + 1;
     }
-    log("ssl: %s: the server's key (sha256/%s) is not Nextendo's; refused", host.c_str(), key.c_str());
+    log("ssl: %s: the server's key (sha256/%s) is not Nextendo's; refused", server_label(host).c_str(),
+        key.c_str());
     return false;
 }
 
@@ -203,11 +204,6 @@ bool is_ip_literal(const std::string& h) {
 }
 
 // ---- the log (online_diag.h) -------------------------------------------------------------------------------------
-
-// A server's name for the log, and no address.
-std::string log_host(const std::string& host) {
-    return host.empty() ? "a server without a name" : is_ip_literal(host) ? "a server given by its address" : host;
-}
 
 std::mutex g_conn_trace_mu;
 OnlineTrace g_conn_trace;
@@ -278,7 +274,7 @@ uint32_t map_error(int e) {
 void log_tls_error(const char* what, const Conn& c, int e) {
     char msg[128];
     mbedtls_strerror(e, msg, sizeof msg);
-    log("ssl: %s %s failed: %s (-0x%04x)", what, log_host(c.host).c_str(), msg, unsigned(-e));
+    log("ssl: %s %s failed: %s (-0x%04x)", what, server_label(c.host).c_str(), msg, unsigned(-e));
     trace_end(c, std::string(what) + " error " + tls_error(e));
 }
 
@@ -310,7 +306,7 @@ bool configure(Conn& c) {
     if (c.host.empty()) c.host = sni;
     c.configured = true;
     std::lock_guard lk(g_conn_trace_mu);
-    c.trace = g_conn_trace.open(log_host(c.host), now_ms());
+    c.trace = g_conn_trace.open(server_label(c.host), now_ms());
     return true;
 }
 
@@ -326,7 +322,11 @@ uint32_t handshake(Conn& c) {
     }
     if (!nextendo_peer_pinned(&c.ssl, c.host)) {  // before the game writes anything on it
         c.refused = true;
-        trace_end(c, "refused: not the server expected");
+        {
+            std::lock_guard lk(g_conn_trace_mu);
+            g_conn_trace.connected(c.trace, now_ms());
+        }
+        trace_end(c, "refused (not the server expected)");
         mbedtls_ssl_close_notify(&c.ssl);
         return kConnectionAbort;
     }
@@ -335,7 +335,7 @@ uint32_t handshake(Conn& c) {
         std::lock_guard lk(g_conn_trace_mu);
         g_conn_trace.connected(c.trace, now_ms());
     }
-    log("ssl: connected to %s (%s)", log_host(c.host).c_str(), mbedtls_ssl_get_version(&c.ssl));
+    log("ssl: connected to %s (%s)", server_label(c.host).c_str(), mbedtls_ssl_get_version(&c.ssl));
     return kOk;
 }
 
@@ -348,7 +348,19 @@ void note_status(const Conn& c, int status) {
         std::lock_guard lk(mu);
         if (!limit.take(now_ms())) return;
     }
-    log("online: %s answered HTTP %d", log_host(c.host).c_str(), status);
+    log("online: %s answered HTTP %d", server_label(c.host).c_str(), status);
+}
+
+// The game let a connection go with a request unanswered: its line, also when no error is shown later.
+void note_unanswered(const Conn& c) {
+    static LogLimit limit{20, 60'000};
+    std::string line;
+    {
+        std::lock_guard lk(g_conn_trace_mu);
+        if (!limit.take(now_ms())) return;
+        line = g_conn_trace.line(c.trace, now_ms());
+    }
+    if (!line.empty()) log("online: no answer to a request: connection %s", line.c_str());
 }
 
 // Plaintext from the TLS layer; 0 at the peer's close_notify.
@@ -356,13 +368,17 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
     for (;;) {
         const int r = mbedtls_ssl_read(&c.ssl, buf, n);
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;  // TLS 1.3 housekeeping, not data
-        if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || (r == 0 && n)) trace_end(c, "closed by the server");
+        if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) trace_end(c, "closed by the server");
+        else if (r == MBEDTLS_ERR_NET_CONN_RESET)  // bio_recv's end of the connection
+            trace_end(c, "closed by the other side without TLS's close");
+        else if (r < 0 && r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE)
+            trace_end(c, "read error " + tls_error(r));  // here for Peek too
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
         if (r > 0) {
             const int status = c.status.received(buf, size_t(r));
             {
                 std::lock_guard lk(g_conn_trace_mu);
-                g_conn_trace.received(c.trace, size_t(r), status, now_ms());
+                g_conn_trace.received(c.trace, size_t(r), status, c.status.unanswered(), c.status.interim(), now_ms());
             }
             if (status >= 400) note_status(c, status);
         }
@@ -431,7 +447,10 @@ void ConnectionDestroy(CPU& c) {
             g_conns.erase(it);
         }
     }
-    if (conn) trace_end(*conn, "closed by the game");
+    if (conn) {
+        trace_end(*conn, "closed by the game");
+        if (conn->status.unanswered()) note_unanswered(*conn);
+    }
     if (conn && conn->handshaken) mbedtls_ssl_close_notify(&conn->ssl);
     st<uint64_t>(obj, 0);
     c.x[0] = kOk;
@@ -653,7 +672,7 @@ void ssl_report() {
         if (!limit.take(now_ms())) return;
         lines = g_conn_trace.report(now_ms());
     }
-    if (lines.empty()) log("online: no TLS connection was tried");
+    if (lines.empty()) log("online: no TLS handshake was started");
     for (const std::string& l : lines) log("online: connection %s", l.c_str());
 }
 
