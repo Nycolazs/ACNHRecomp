@@ -4,6 +4,7 @@
 //   cache: -> private/user/cache<index>
 //   add-on content (MountAddOnContent) -> private/aoc/<index>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -25,6 +26,7 @@
 #include <nx/guest.h>
 #include <nx/runtime.h>
 
+#include "guest_path.h"
 #include "nookkit.h"
 #include "platform.h"
 #include "types/fs.h"
@@ -228,7 +230,7 @@ fs::path romfs_root() {
     return p;
 }
 
-// "mount:/a/b" -> host path; empty when the mount is unknown.
+// "mount:/a/b" -> host path; empty when the mount is unknown, or the path would leave its folder (guest_path.h).
 fs::path resolve(const std::string& guest) {
     auto colon = guest.find(':');
     if (colon == std::string::npos) return {};
@@ -236,6 +238,11 @@ fs::path resolve(const std::string& guest) {
     if (it == g_mounts.end()) return {};
     std::string rest = guest.substr(colon + 1);
     while (!rest.empty() && (rest[0] == '/' || rest[0] == '\\')) rest.erase(0, 1);
+    if (!contain_guest_path(rest)) {
+        static std::atomic<int> lines{0};
+        if (lines++ < 10) log("fs: refused a path that leaves its folder: %s", guest.c_str());
+        return {};
+    }
     static const fs::path romfs = romfs_root();
     // The button icons of the chosen controller style (glyphs.cpp: a redrawn copy of the game's icon font).
     if (it->second == romfs && !rest.empty())
