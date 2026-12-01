@@ -21,7 +21,7 @@
 
 namespace nx {
 
-std::string ssl_recent_status();  // hle_ssl.cpp
+void ssl_report();  // hle_ssl.cpp
 
 namespace {
 
@@ -97,7 +97,7 @@ void online_error(const std::string& code) {
         log("online: on Windows, its firewall may also drop the other player's packets (a declined or hidden prompt, or "
             "a block rule for this program's path): Windows Security > Firewall > Allow an app");
 #endif
-    if (const std::string s = ssl_recent_status(); !s.empty()) log("online: the servers' last answers: %s", s.c_str());
+    ssl_report();
     hostnet_report();
     ui::ui_notice(ui::trf("online.error.notice", code));
 }

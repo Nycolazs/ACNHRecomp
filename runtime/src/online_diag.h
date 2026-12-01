@@ -9,6 +9,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nx {
 
@@ -132,14 +133,15 @@ class HttpStatusWatch {
 public:
     // The game sends something. Only the start of a request counts, by its method: the rest of one, or of its body,
     // changes nothing.
-    void sent(const uint8_t* p, size_t size) {
+    bool sent(const uint8_t* p, size_t size) {  // whether it is the start of a request
         const std::string_view text(reinterpret_cast<const char*>(p), std::min<size_t>(size, 8));
         for (const char* method : {"GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD "})
             if (text.starts_with(method)) {
                 std::fill(std::begin(line_), std::end(line_), '\0');
                 n_ = end_ = 0, waiting_ = true, skipping_ = false;
-                return;
+                return true;
             }
+        return false;
     }
     // Bytes received: the status once the last answer's line has been read, else 0.
     int received(const uint8_t* p, size_t size) {
@@ -163,6 +165,102 @@ public:
         return 0;
     }
     bool unanswered() const { return waiting_; }  // a request was sent, and its last answer's status hasn't come
+};
+
+// What the log says about a TLS connection and the last request on it: times, counts, the status and how it ended.
+// Nothing of what was sent or received is given to it. Times are in ms, from any start.
+struct OnlineConn {
+    int id = 0;
+    std::string host;
+    int64_t opened = 0, connected = -1;                  // its first handshake call; the handshake done
+    int64_t sent = -1, wrote = -1, first = -1, last = -1;  // the request: its start and last bytes; the answer's first and last
+    int64_t ended = -1;
+    int requests = 0, status = 0;
+    uint64_t bytes = 0;  // of the answer, its headers included
+    bool write_waits = false, http = false;
+    std::string end;
+
+    // "#3 <host>: opened 14.1 s ago, TLS after 0.2 s; request 2 sent 11.9 s ago (no answer yet); open"
+    std::string text(int64_t now) const {
+        const auto s = [](int64_t ms) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1f s", double(ms < 0 ? 0 : ms) / 1000);
+            return std::string(b);
+        };
+        std::string t = "#" + std::to_string(id) + " " + host + ": opened " + s(now - opened) + " ago, ";
+        t += connected < 0 ? "TLS not done" : "TLS after " + s(connected - opened);
+        if (sent < 0)
+            t += "; nothing sent";
+        else {
+            t += http ? "; request " + std::to_string(requests) : std::string("; data that isn't a request");
+            t += " sent " + s(now - sent) + " ago" + (wrote > sent ? " (in " + s(wrote - sent) + ")" : "");
+            if (first < 0)
+                t += ", no answer";
+            else
+                t += ", answer " + (status ? std::to_string(status) + " " : std::string()) + "after " + s(first - sent) + ", " +
+                     std::to_string(bytes) + " bytes, the last " + s(now - last) + " ago";
+        }
+        if (write_waits) t += ", a write waits";
+        return t + "; " + (ended < 0 ? std::string("open") : end + " " + s(now - ended) + " ago");
+    }
+};
+
+// The last connections, oldest first. Not locked: its user's lock covers it.
+class OnlineTrace {
+    static constexpr size_t kKept = 12;
+    std::vector<OnlineConn> conns_;
+    int next_ = 0;
+
+    OnlineConn* find(int id) {
+        for (OnlineConn& c : conns_)
+            if (c.id == id) return &c;
+        return nullptr;  // none, or left out since
+    }
+
+public:
+    int open(const std::string& host, int64_t now) {
+        if (conns_.size() >= kKept) {  // one that ended first, else the oldest
+            const auto ended = std::find_if(conns_.begin(), conns_.end(), [](const OnlineConn& c) { return c.ended >= 0; });
+            conns_.erase(ended != conns_.end() ? ended : conns_.begin());
+        }
+        OnlineConn c;
+        c.id = ++next_, c.host = host, c.opened = now;
+        conns_.push_back(c);
+        return c.id;
+    }
+    void connected(int id, int64_t now) {
+        if (OnlineConn* c = find(id)) c->connected = now;
+    }
+    // Bytes went out: the start of a request, or the rest of one (or something else, when none was sent before).
+    void sent(int id, bool request, int64_t now) {
+        OnlineConn* c = find(id);
+        if (!c) return;
+        c->write_waits = false;
+        if (request || c->sent < 0) {
+            c->sent = now, c->first = c->last = -1, c->status = 0, c->bytes = 0, c->http = request;
+            c->requests += request;
+        }
+        c->wrote = now;
+    }
+    void write_waits(int id) {
+        if (OnlineConn* c = find(id)) c->write_waits = true;
+    }
+    void received(int id, size_t bytes, int status, int64_t now) {
+        OnlineConn* c = find(id);
+        if (!c || !bytes) return;
+        if (c->first < 0) c->first = now;
+        c->last = now, c->bytes += bytes;
+        if (status) c->status = status;
+    }
+    // Only the first end counts: the game closes its side after any other.
+    void end(int id, const std::string& how, int64_t now) {
+        if (OnlineConn* c = find(id); c && c->ended < 0) c->ended = now, c->end = how;
+    }
+    std::vector<std::string> report(int64_t now) const {
+        std::vector<std::string> out;
+        for (const OnlineConn& c : conns_) out.push_back(c.text(now));
+        return out;
+    }
 };
 
 // Whether an error shown now is Local Play's, when that ended at ended_ms (0: no session, or the game has opened an

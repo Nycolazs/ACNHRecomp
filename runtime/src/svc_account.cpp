@@ -153,10 +153,15 @@ std::shared_ptr<Service> manager_for_application() {
     s->cmds[2] = [](IpcCtx& c) {
         c.push_object(async_context([] {
             if (!nextendo::online_services_active()) return kNsaUnavailable;
-            if (!nextendo::ensure_online_identity()) {
-                log("account: Nextendo token renewal failed: %s", nextendo::last_error().c_str());
+            // how long it took, also when it worked: the game may wait for it in "Connecting to the internet..."
+            const auto start = std::chrono::steady_clock::now();
+            const bool ok = nextendo::ensure_online_identity();
+            const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            if (!ok) {
+                log("account: Nextendo token renewal failed after %.1f s: %s", s, nextendo::last_error().c_str());
                 return kNsaUnavailable;
             }
+            if (s >= 1) log("account: the Nextendo tokens were ready after %.1f s", s);
             return 0u;
         }));
         return 0u;
@@ -166,7 +171,10 @@ std::shared_ptr<Service> manager_for_application() {
     s->cmds[3] = [](IpcCtx& c) {
         if (!nextendo::online_services_active()) return kNsaUnavailable;
         const std::string tok = nextendo::baas_id_token(nextendo::game_version_string());
-        if (tok.empty()) return kNsaUnavailable;
+        if (tok.empty()) {
+            log("account: no id_token for the game");
+            return kNsaUnavailable;
+        }
         Buffer out = c.out_buf(0);
         if (!out.addr || out.size <= tok.size()) {
             log("account: id_token (%zu bytes) does not fit the game's buffer (%llu)", tok.size(),

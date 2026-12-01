@@ -14,7 +14,6 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -174,6 +173,7 @@ struct Conn {
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     HttpStatusWatch status;       // the status of the server's answers, for the log
+    int trace = 0;                // its entry in g_conn_trace, 0 before the first handshake call
     std::vector<uint8_t> peeked;  // plaintext Peek took off the TLS layer, handed out first by Read
     const char* alpn_list[2] = {"http/1.1", nullptr};
 
@@ -200,6 +200,26 @@ std::shared_ptr<Conn> conn_of(uint64_t obj) {
 
 bool is_ip_literal(const std::string& h) {
     return !h.empty() && h.find_first_not_of("0123456789.") == std::string::npos;
+}
+
+// ---- the log (online_diag.h) -------------------------------------------------------------------------------------
+
+// A server's name for the log, and no address.
+std::string log_host(const std::string& host) {
+    return host.empty() ? "a server without a name" : is_ip_literal(host) ? "a server given by its address" : host;
+}
+
+std::mutex g_conn_trace_mu;
+OnlineTrace g_conn_trace;
+int64_t now_ms() { return int64_t(plat::monotonic_ns() / 1'000'000); }
+void trace_end(const Conn& c, const std::string& how) {
+    std::lock_guard lk(g_conn_trace_mu);
+    g_conn_trace.end(c.trace, how, now_ms());
+}
+std::string tls_error(int e) {
+    char b[32];
+    std::snprintf(b, sizeof b, "-0x%04x", unsigned(-e));
+    return b;
 }
 
 // ---- transport: the guest fd's host socket --------------------------------------------------------------------
@@ -258,7 +278,8 @@ uint32_t map_error(int e) {
 void log_tls_error(const char* what, const Conn& c, int e) {
     char msg[128];
     mbedtls_strerror(e, msg, sizeof msg);
-    log("ssl: %s %s failed: %s (-0x%04x)", what, c.host.c_str(), msg, unsigned(-e));
+    log("ssl: %s %s failed: %s (-0x%04x)", what, log_host(c.host).c_str(), msg, unsigned(-e));
+    trace_end(c, std::string(what) + " error " + tls_error(e));
 }
 
 // First handshake call: the TLS configuration, built once the host name and socket are known.
@@ -288,6 +309,8 @@ bool configure(Conn& c) {
     mbedtls_ssl_set_bio(&c.ssl, &c, bio_send, bio_recv, nullptr);
     if (c.host.empty()) c.host = sni;
     c.configured = true;
+    std::lock_guard lk(g_conn_trace_mu);
+    c.trace = g_conn_trace.open(log_host(c.host), now_ms());
     return true;
 }
 
@@ -303,26 +326,29 @@ uint32_t handshake(Conn& c) {
     }
     if (!nextendo_peer_pinned(&c.ssl, c.host)) {  // before the game writes anything on it
         c.refused = true;
+        trace_end(c, "refused: not the server expected");
         mbedtls_ssl_close_notify(&c.ssl);
         return kConnectionAbort;
     }
     c.handshaken = true;
-    log("ssl: connected to %s (%s)", c.host.c_str(), mbedtls_ssl_get_version(&c.ssl));
+    {
+        std::lock_guard lk(g_conn_trace_mu);
+        g_conn_trace.connected(c.trace, now_ms());
+    }
+    log("ssl: connected to %s (%s)", log_host(c.host).c_str(), mbedtls_ssl_get_version(&c.ssl));
     return kOk;
 }
 
-// The last answers' statuses, oldest first. A status and its server's name, never the request, the headers (the
+// An answer of 400 or more, as it comes. The status and the server's name, never the request, the headers (the
 // account's token is in them) or the answer.
-std::mutex g_status_mu;
-std::deque<std::string> g_statuses;
-void note_status(const std::string& host, int status) {  // 0: the connection closed with a request not answered
+void note_status(const Conn& c, int status) {
+    static std::mutex mu;
     static LogLimit limit{20, 60'000};  // 20 lines, then one a minute
-    std::lock_guard lk(g_status_mu);
-    g_statuses.push_back(host + " " + (status ? std::to_string(status) : std::string("no answer")));
-    if (g_statuses.size() > 6) g_statuses.pop_front();
-    if ((status && status < 400) || !limit.take(int64_t(plat::monotonic_ns() / 1'000'000))) return;
-    if (status) log("online: %s answered HTTP %d", host.c_str(), status);
-    else log("online: %s: the connection was closed before an answer", host.c_str());
+    {
+        std::lock_guard lk(mu);
+        if (!limit.take(now_ms())) return;
+    }
+    log("online: %s answered HTTP %d", log_host(c.host).c_str(), status);
 }
 
 // Plaintext from the TLS layer; 0 at the peer's close_notify.
@@ -330,9 +356,16 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
     for (;;) {
         const int r = mbedtls_ssl_read(&c.ssl, buf, n);
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;  // TLS 1.3 housekeeping, not data
+        if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || (r == 0 && n)) trace_end(c, "closed by the server");
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
-        if (r > 0)
-            if (const int status = c.status.received(buf, size_t(r))) note_status(c.host, status);
+        if (r > 0) {
+            const int status = c.status.received(buf, size_t(r));
+            {
+                std::lock_guard lk(g_conn_trace_mu);
+                g_conn_trace.received(c.trace, size_t(r), status, now_ms());
+            }
+            if (status >= 400) note_status(c, status);
+        }
         return r;
     }
 }
@@ -398,7 +431,7 @@ void ConnectionDestroy(CPU& c) {
             g_conns.erase(it);
         }
     }
-    if (conn && conn->status.unanswered()) note_status(conn->host, 0);
+    if (conn) trace_end(*conn, "closed by the game");
     if (conn && conn->handshaken) mbedtls_ssl_close_notify(&conn->ssl);
     st<uint64_t>(obj, 0);
     c.x[0] = kOk;
@@ -536,9 +569,17 @@ void Write(CPU& c) {
     const int r = mbedtls_ssl_write(&k.ssl, buf, n);
     if (r < 0) {
         if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) log_tls_error("write", k, r);
+        else {
+            std::lock_guard lk(g_conn_trace_mu);
+            g_conn_trace.write_waits(k.trace);
+        }
         return void(c.x[0] = map_error(r));
     }
-    if (r > 0) k.status.sent(buf, size_t(r));
+    if (r > 0) {
+        const bool request = k.status.sent(buf, size_t(r));
+        std::lock_guard lk(g_conn_trace_mu);
+        g_conn_trace.sent(k.trace, request, now_ms());
+    }
     if (out) st<int32_t>(out, r);
     c.x[0] = kOk;
 }
@@ -603,12 +644,17 @@ void GetNextAlpnProto(CPU& c) {
 
 }  // namespace
 
-// hle_net.cpp: the last servers' answers ("<host> <status>, ..."), when the game shows an online error.
-std::string ssl_recent_status() {
-    std::lock_guard lk(g_status_mu);
-    std::string out;
-    for (const std::string& s : g_statuses) out += (out.empty() ? "" : ", ") + s;
-    return out;
+// hle_net.cpp, when the game shows an online error: the last connections, and what their last request came to.
+void ssl_report() {
+    std::vector<std::string> lines;
+    {
+        std::lock_guard lk(g_conn_trace_mu);
+        static LogLimit limit{4, 30'000};  // 4 reports, then one every 30 s
+        if (!limit.take(now_ms())) return;
+        lines = g_conn_trace.report(now_ms());
+    }
+    if (lines.empty()) log("online: no TLS connection was tried");
+    for (const std::string& l : lines) log("online: connection %s", l.c_str());
 }
 
 // Library

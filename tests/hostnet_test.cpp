@@ -165,6 +165,57 @@ static void diag_test() {
     sent(two, "GET /d");
     CHECK(got(two, "HTTP/1.1 204 No") == 204);
 
+    // A connection's line in the log: how far its last request got, and how the connection ended.
+    OnlineTrace trace;
+    const auto line = [&](int id, int64_t now) {
+        for (const std::string& l : trace.report(now))
+            if (l.starts_with("#" + std::to_string(id) + " ")) return l;
+        return std::string();
+    };
+    const int c1 = trace.open("api.example", 1000);
+    CHECK(line(c1, 13000) == "#1 api.example: opened 12.0 s ago, TLS not done; nothing sent; open");
+    trace.connected(c1, 1200);
+    CHECK(line(c1, 13000) == "#1 api.example: opened 12.0 s ago, TLS after 0.2 s; nothing sent; open");
+    trace.write_waits(c1);
+    CHECK(has(line(c1, 13000), "nothing sent, a write waits; open"));
+    trace.sent(c1, true, 2000);
+    CHECK(has(line(c1, 13000), "; request 1 sent 11.0 s ago, no answer; open"));
+    trace.sent(c1, false, 2500);  // its body
+    trace.write_waits(c1);
+    CHECK(has(line(c1, 13000), "; request 1 sent 11.0 s ago (in 0.5 s), no answer, a write waits; open"));
+    trace.sent(c1, false, 2600);
+    trace.received(c1, 0, 0, 2700);  // nothing
+    CHECK(has(line(c1, 13000), "(in 0.6 s), no answer; open"));
+    trace.received(c1, 5, 0, 3000);
+    CHECK(has(line(c1, 13000), ", answer after 1.0 s, 5 bytes, the last 10.0 s ago; open"));
+    trace.received(c1, 95, 403, 3500);
+    trace.received(c1, 100, 0, 4000);
+    CHECK(has(line(c1, 13000), ", answer 403 after 1.0 s, 200 bytes, the last 9.0 s ago; open"));
+    trace.sent(c1, true, 5000);  // the next one on the same connection: nothing is left of the first
+    CHECK(has(line(c1, 13000), "; request 2 sent 8.0 s ago, no answer; open"));
+    trace.end(c1, "closed by the server", 12500);
+    trace.end(c1, "closed by the game", 12900);
+    CHECK(has(line(c1, 13000), ", no answer; closed by the server 0.5 s ago"));
+    const int c2 = trace.open("nex.example", 1000);  // not HTTP
+    trace.sent(c2, false, 2000);
+    trace.sent(c2, false, 4000);
+    CHECK(has(line(c2, 5000), "; data that isn't a request sent 3.0 s ago (in 2.0 s), no answer; open"));
+    trace.end(c2, "closed by the game", 900);  // a clock that went back: no negative time
+    CHECK(has(line(c2, 500), "opened 0.0 s ago") && has(line(c2, 500), "closed by the game 0.0 s ago"));
+    // 12 are kept: the ended ones go first, then the oldest; one that went, or 0 (no connection yet), changes nothing.
+    for (int i = 0; i < 10; i++) trace.open("more.example", 6000);
+    CHECK(trace.report(7000).size() == 12 && !line(c1, 7000).empty());
+    const int c13 = trace.open("last.example", 6000);
+    CHECK(trace.report(7000).size() == 12 && line(c1, 7000).empty() && !line(c2, 7000).empty() && !line(c13, 7000).empty());
+    trace.open("last.example", 6000), trace.open("last.example", 6000);
+    CHECK(trace.report(7000).size() == 12 && line(c2, 7000).empty() && line(3, 7000).empty() && !line(4, 7000).empty());
+    const std::vector<std::string> kept = trace.report(7000);
+    for (int id : {0, c1, c2, 99}) {
+        trace.connected(id, 6500), trace.sent(id, true, 6500), trace.write_waits(id);
+        trace.received(id, 5, 200, 6500), trace.end(id, "closed", 6500);
+    }
+    CHECK(trace.report(7000) == kept);
+
     LogLimit limit{3, 1000};  // 3 lines, then one a second
     CHECK(limit.take(5000) && limit.take(5000) && limit.take(5999) && !limit.take(5999));
     CHECK(limit.take(6000) && !limit.take(6000) && !limit.take(6999) && limit.take(7000));  // counted from the first
