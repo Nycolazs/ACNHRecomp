@@ -221,16 +221,29 @@ bool written_indirect(VkCommandBuffer cb, const uint8_t* p) {
 
 bool draw_inputs(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, const Cmd& c, DrawInputs& in) {
     // Vertex buffers: the bound ranges of the streams the vertex shader reads (the pipeline declares no others).
+    // Maxwell stops a vertex buffer at its bound end: past it a fetch reads zeros. A Vulkan binding has no end here, so
+    // a draw of more instances than it bound data for (the effects draw 256 sprites whatever is alive) fetched the
+    // uploads after it: giant sprites across the screen for a frame (issue #79). Zeros up to the last instance instead.
+    // shortcut: instance streams only (per-vertex streams never ran past in NX_CHECK_VERTS), and a range inside a
+    // larger compute-written one reads that one's bytes; widen if NX_CHECK_VERTS logs either.
+    uint64_t need[15] = {};
     for (const ShaderIo& io : vs->refl.inputs)
-        if (io.location < (*g_state).attribs.size() && (*g_state).attribs[io.location].stream < 15)
-            in.used |= 1u << (*g_state).attribs[io.location].stream;
+        if (io.location < (*g_state).attribs.size() && (*g_state).attribs[io.location].stream < 15) {
+            const VertexAttrib& a = (*g_state).attribs[io.location];
+            in.used |= 1u << a.stream;
+            if (a.stream >= (*g_state).streams.size() || !(*g_state).streams[a.stream].divisor) continue;
+            const VertexStream& st = (*g_state).streams[a.stream];
+            const uint64_t last = (uint64_t(uint32_t(c.i[2])) + uint32_t(std::max(1, c.i[3])) - 1) / st.divisor;
+            need[a.stream] = std::max(need[a.stream], last * st.stride + a.offset + vk_block_bytes(vk_vertex_format(a.format)));
+        }
     for (uint32_t s = 0; s < 15; s++) {
         if (!(in.used >> s & 1)) continue;
         const Range& r = (*g_state).vertex_buffers[s];
         const uint8_t* p = r.address ? guest_bytes(r.address) : nullptr;
         uint64_t size = p ? std::min<uint64_t>(r.size, 64ull << 20) : 0;
-        if (p && zero_copy_range(r.address, size, 4, in.vertex[s])) continue;  // in place (nvn_zero_copy.cpp)
-        in.vertex[s] = read_upload(cb, p, size, std::max<uint64_t>((size + 15) & ~15ull, 16), 16);
+        const uint64_t reach = std::max(size, std::min<uint64_t>(need[s], 64ull << 20));
+        if (p && reach == size && zero_copy_range(r.address, size, 4, in.vertex[s])) continue;  // in place (nvn_zero_copy.cpp)
+        in.vertex[s] = read_upload(cb, p, size, std::max<uint64_t>((reach + 15) & ~15ull, 16), 16);
     }
     if (!indexed) return true;
     uint32_t count = uint32_t(c.i[0]);

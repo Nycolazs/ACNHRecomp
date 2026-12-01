@@ -138,11 +138,17 @@ void raster_dynamic(VkCommandBuffer cb, bool slack) {
     // register the driver writes (units * 2); the API value needs no scaling. What does differ: D24 targets are
     // D32 float here (nvn_format.cpp), where r is not 2^-24 but 2^(exponent of the primitive's depth - 23): the
     // same for depths in 0.5..1, smaller below. NX_DEPTH_BIAS_UNITS=<scale> and NX_DEPTH_BIAS_FACTOR=<scale> scale
-    // units and slope factor to prevent shadow acne and z-fighting on Apple Silicon Metal D32F.
+    // units and slope factor; only Apple has a default above 1 (shadow acne and z-fighting on Apple Silicon): elsewhere
+    // it erased contact shadows, and the game's shadow maps are D16 and its depth D32F, the same on both sides.
+#if defined(__APPLE__)
+    constexpr float kUnitsScale = 2.5f, kFactorScale = 2.0f;
+#else
+    constexpr float kUnitsScale = 1.0f, kFactorScale = 1.0f;
+#endif
     static const char* scale_env = std::getenv("NX_DEPTH_BIAS_UNITS");
-    static const float units_scale = scale_env ? float(std::atof(scale_env)) : 2.5f;
+    static const float units_scale = scale_env ? float(std::atof(scale_env)) : kUnitsScale;
     static const char* factor_env = std::getenv("NX_DEPTH_BIAS_FACTOR");
-    static const float factor_scale = factor_env ? float(std::atof(factor_env)) : 2.0f;
+    static const float factor_scale = factor_env ? float(std::atof(factor_env)) : kFactorScale;
     // A non-zero clamp needs the depthBiasClamp feature (MoltenVK has it: Metal's setDepthBias clamp).
     float clamp = vk_features().depthBiasClamp ? s.bias_clamp : 0.0f;
     float units = s.bias_units * units_scale, factor = s.bias_factor * factor_scale;
