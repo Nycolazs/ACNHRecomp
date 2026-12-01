@@ -55,6 +55,7 @@ void BindProgram(CPU& c) {
     cmd.a[0] = c.x[1];
     cmd.mask = uint32_t(c.x[2]);
     record(c.x[0], cmd);
+    program_bound(c.x[1]);
     static const bool trace = std::getenv("NX_TRACE_PROGRAMS") != nullptr;  // binds of skinned programs (input 6)
     static int logged = 0;
     if (const auto* sh = trace && logged < 40 ? program_shaders(c.x[1]) : nullptr)

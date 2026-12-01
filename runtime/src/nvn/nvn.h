@@ -473,6 +473,7 @@ uint64_t gpu_write_back_serial();  // the last submit that writes guest memory (
 struct ShaderInfo;
 const std::vector<const ShaderInfo*>* program_shaders(uint64_t program);
 uint32_t program_missing_stages(uint64_t program);  // stages bound without a SPIR-V translation (nvn_shaders.cpp)
+void program_bound(uint64_t program);  // BindProgram: the first time, its stages are built ahead of the draws
 
 // A format's block (width, height in texels; bytes), from the SDK driver's format table (nvn_texture_layout.cpp).
 void format_block(uint32_t format, uint32_t& block_w, uint32_t& block_h, uint32_t& bytes);

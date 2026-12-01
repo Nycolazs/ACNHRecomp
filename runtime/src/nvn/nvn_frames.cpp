@@ -68,9 +68,9 @@ struct Slot {
     int split_part = -1;                  // pipelined: the part that ends with the last dispatch
     bool ok = true;                       // the current part is recording (a failed begin leaves nothing to queue)
     VkSemaphore acquired = VK_NULL_HANDLE;          // a present's swapchain image
-    VkDescriptorPool descriptors = VK_NULL_HANDLE;  // made on first use (presents need none)
-    bool descriptors_used = false;
-    uint32_t sets_used = 0, descs_used[16] = {};  // allocated from the pool since its reset (peak logged by frame_log)
+    std::vector<VkDescriptorPool> descriptors;      // made on first use (presents need none), another when one is full
+    uint32_t descriptors_used = 0;                  // of them since their reset; the last is the one allocated from
+    uint32_t sets_used = 0, descs_used[16] = {};    // allocated since that reset (peak logged by frame_log)
     std::atomic<bool> reset_done{true};  // the janitor reset its pools (nvn_janitor.cpp); frame_begin waits for it
     uint64_t serial = 0;    // in flight until retired; 0: free
     uint64_t ring_end = 0;  // the ring position after this submit's data
@@ -89,6 +89,13 @@ struct Slot {
 
 Slot g_slots[kMaxSlots];
 uint32_t g_family = 0;  // the queue family, for the workers' command pools
+
+void reset_descriptors(Slot& s) {
+    for (uint32_t k = 0; k < s.descriptors_used; k++)
+        if (s.descriptors[k]) p_vkResetDescriptorPool(vk_device(), s.descriptors[k], 0);
+    s.descriptors_used = s.sets_used = 0;
+    std::fill(std::begin(s.descs_used), std::end(s.descs_used), 0u);
+}
 
 // After the slot's submits completed: its workers' command buffers and sets are free again.
 void reset_worker_pools(Slot& s) {
@@ -129,6 +136,27 @@ uint64_t g_staging_count = 0, g_staging_bytes = 0;  // staging_alloc's buffers, 
 VkBuffer g_ring = VK_NULL_HANDLE;
 uint8_t* g_ring_ptr = nullptr;
 uint64_t g_ring_size = 0, g_head = 0, g_tail = 0, g_begin = 0;
+
+// Where uploads go that find the ring full: blocks of their own, a submit's alone until it is retired, destroyed once
+// no submit took them for 2 s. Under g_upload_lock.
+struct Spill {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint8_t* ptr = nullptr;
+    uint64_t size = 0, used = 0;
+    uint64_t serial = 0;  // the submit that used it last
+};
+std::mutex g_upload_lock;
+std::vector<Spill> g_spills;
+uint64_t g_spilled = 0;  // bytes of the submit being recorded
+constexpr uint64_t kSpillBlock = 32ull << 20;
+#if defined(__ANDROID__)
+constexpr bool kSpillFirst = false;  // waits for the submits in flight first: memory is scarcer than time
+constexpr uint64_t kStageAs = 0;
+#else
+constexpr bool kSpillFirst = true;
+constexpr uint64_t kStageAs = 256ull << 20;  // textures get staging buffers of their own as with a 256 MB ring
+#endif
 
 // Images of destroyed textures, with the serial of the last submit that may still use them.
 std::mutex g_grave_lock;
@@ -251,16 +279,13 @@ bool retire_oldest() {
         s->reset_done.store(false, std::memory_order_relaxed);
         janitor_run([s] {
             if (g_slot_pools && s->pool_used) p_vkResetCommandPool(vk_device(), s->pool, 0);
-            if (s->descriptors_used) p_vkResetDescriptorPool(vk_device(), s->descriptors, 0);
-            s->pool_used = s->descriptors_used = false;
+            s->pool_used = false;
+            reset_descriptors(*s);
             reset_worker_pools(*s);
-            s->sets_used = 0, std::fill(std::begin(s->descs_used), std::end(s->descs_used), 0u);
             s->reset_done.store(true, std::memory_order_release);
         });
     } else {
-        if (s->descriptors_used) p_vkResetDescriptorPool(vk_device(), s->descriptors, 0);
-        s->descriptors_used = false;
-        s->sets_used = 0, std::fill(std::begin(s->descs_used), std::end(s->descs_used), 0u);
+        reset_descriptors(*s);
         reset_worker_pools(*s);
     }
     g_tail = std::max(g_tail, s->ring_end);
@@ -565,6 +590,16 @@ void frame_init(VkCommandPool pool, uint32_t family, VkBuffer ring, uint8_t* rin
         log("nvn/vk: asynchronous submits (NX_ASYNC_GPU): %u frames in flight, %u slots", frames, g_slot_count);
 }
 
+static void spills_trim() {
+    std::lock_guard lk(g_upload_lock);
+    g_spilled = 0;
+    std::erase_if(g_spills, [](const Spill& s) {
+        if (s.serial + 120 > g_completed) return false;  // a replay and a present a frame
+        p_vkDestroyBuffer(vk_device(), s.buffer, nullptr), p_vkFreeMemory(vk_device(), s.memory, nullptr);
+        return true;
+    });
+}
+
 VkCommandBuffer frame_begin(bool replay) {
     // NX_ASYNC_GPU: this replay may read the results of the last submit that had write-backs. Pipelined: they are
     // in guest memory since that submit returned.
@@ -576,6 +611,7 @@ VkCommandBuffer frame_begin(bool replay) {
     s.pool_used = true;
     g_next = (g_next + 1) % g_slot_count;
     g_begin = g_head;
+    spills_trim();
     s.replay = replay, s.part = s.queued = s.waited = 0, s.split_part = -1, s.ok = true;
     s.begin_ns = plat::monotonic_ns();
     g_plan_dispatches = g_seen_dispatches = 0;
@@ -769,8 +805,8 @@ void frame_wait_all() {
     for (uint32_t k = 0; k < g_slot_count; k++) janitor_wait(g_slots[k].reset_done);
 }
 
-uint64_t frame_upload_used() { return g_head - g_begin; }
-uint64_t frame_ring_size() { return async_gpu() ? g_ring_size : 0; }
+uint64_t frame_upload_used() { return g_head - g_begin + g_spilled; }
+uint64_t frame_ring_size() { return async_gpu() ? std::max(g_ring_size, kStageAs) : 0; }
 
 void frame_log(uint64_t frames) {
     gpu_busy_log(frames);
@@ -779,7 +815,7 @@ void frame_log(uint64_t frames) {
             (unsigned long long)waits, double(g_game_wait_ns.exchange(0)) / 1e6 / double(frames));
     if (g_peak_sets) {
         log("nvn/vk: descriptor pool peak per submit: %u sets, ubo %u, ubo dynamic %u, ssbo %u, sampler %u, storage image %u, "
-            "texel %u+%u (pool: 32768 sets, 65536 / 65536 / 16384 / 65536 / 4096 / 1024+1024)",
+            "texel %u+%u (a pool: 4096 sets, 8192 / 8192 / 2048 / 8192 / 512 / 128+128)",
             g_peak_sets, g_peak_descs[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER], g_peak_descs[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC],
             g_peak_descs[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER], g_peak_descs[VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER],
             g_peak_descs[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE], g_peak_descs[VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER],
@@ -829,11 +865,37 @@ Upload frame_upload_alloc(uint64_t size, uint64_t align) {
     return {c.buffer, o, c.base + o};
 }
 
+// Null when there is no memory: the ring's own way out then.
+static Upload spill(uint64_t size, uint64_t align) {
+    Spill* b = nullptr;
+    uint64_t at = 0;
+    for (Spill& s : g_spills) {
+        const bool mine = s.serial == g_submitted + 1;
+        if (!mine && s.serial > g_completed) continue;
+        const uint64_t from = mine ? (s.used + align - 1) & ~(align - 1) : 0;
+        if (from + size > s.size || (b && !mine)) continue;
+        b = &s, at = from;
+        if (mine) break;
+    }
+    if (!b) {
+        Spill s;
+        s.size = std::max(size, kSpillBlock);
+        if (!make_upload_buffer(s.size, s.buffer, s.memory, s.ptr)) return {};
+        b = &g_spills.emplace_back(s);
+        static uint64_t made = 0;
+        if (++made <= 4 || made % 100 == 0)
+            log("nvn/vk: upload ring full (%llu bytes in this submit): spill block %llu, %llu MB",
+                (unsigned long long)(frame_upload_used() + size), (unsigned long long)made, (unsigned long long)(s.size >> 20));
+    }
+    b->serial = g_submitted + 1, b->used = at + size;
+    g_spilled += size;
+    return {b->buffer, at, b->ptr + at};
+}
+
 Upload upload_locked(uint64_t size, uint64_t align) {
     // The parallel replay's workers allocate here too (docs/PARALLEL_REPLAY.md); a full ring is only waited for by the
     // replay thread: a worker gets scratch memory (its chunk is replayed again by the replay thread).
-    static std::mutex mx;
-    std::lock_guard lk(mx);
+    std::lock_guard lk(g_upload_lock);
     uint64_t at = (g_head + align - 1) & ~(align - 1);
     if (at % g_ring_size + size > g_ring_size) at += g_ring_size - at % g_ring_size;  // never split: the next lap
     if (at + size > g_tail + g_ring_size && worker_bail("upload ring full")) {
@@ -842,8 +904,11 @@ Upload upload_locked(uint64_t size, uint64_t align) {
         if (scratch.size() < size) scratch.resize(size);
         return {g_ring, 0, scratch.data()};
     }
-    while (at + size > g_tail + g_ring_size)  // the oldest submits' data is still read: wait for them
+    while (at + size > g_tail + g_ring_size) {  // the oldest submits' data is still read: spill, or wait for them
+        if (kSpillFirst)
+            if (Upload u = spill(size, align); u.ptr) return u;
         if (!retire_oldest()) {
+            if (Upload u = spill(size, align); u.ptr) return u;
             // The submit's parts queued so far may still read its data: wait for them first.
             if (g_current && g_current->waited < g_current->part) {
                 VkFence fences[kMaxParts];
@@ -855,6 +920,7 @@ Upload upload_locked(uint64_t size, uint64_t align) {
             replay::dedup_reset();
             break;
         }
+    }
     g_head = at + size;
     uint64_t off = at % g_ring_size;
     return {g_ring, off, g_ring_ptr + off};
@@ -880,8 +946,6 @@ VkDescriptorSet frame_descriptor_set(VkDescriptorSetLayout layout) {
     }
     if (!g_current) return VK_NULL_HANDLE;
     Slot& s = *g_current;
-    if (!s.descriptors) s.descriptors = make_descriptor_pool();
-    s.descriptors_used = true;
     {
         uint32_t c[16] = {};
         descriptor_layout_counts(layout, c);
@@ -890,12 +954,20 @@ VkDescriptorSet frame_descriptor_set(VkDescriptorSetLayout layout) {
         for (int t = 0; t < 16; t++) s.descs_used[t] += c[t], g_peak_descs[t] = std::max(g_peak_descs[t], s.descs_used[t]);
     }
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    ai.descriptorPool = s.descriptors;
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &layout;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    if (p_vkAllocateDescriptorSets(vk_device(), &ai, &set) != VK_SUCCESS) log("nvn/vk: descriptor pool exhausted");
-    return set;
+    auto from = [&](uint32_t k) {
+        if (k == s.descriptors.size()) s.descriptors.push_back(make_descriptor_pool());
+        s.descriptors_used = k + 1;
+        ai.descriptorPool = s.descriptors[k];
+        return ai.descriptorPool && p_vkAllocateDescriptorSets(vk_device(), &ai, &set) == VK_SUCCESS;
+    };
+    if (s.descriptors_used && from(s.descriptors_used - 1)) return set;
+    if (from(s.descriptors_used)) return set;
+    s.descriptors_used--;  // tried again by the next
+    log("nvn/vk: descriptor pool exhausted");
+    return VK_NULL_HANDLE;
 }
 
 // nvn.h: what nvnQueueFenceSync records and nvnSyncWait / nvnQueueFinish wait for. The synchronous path has nothing

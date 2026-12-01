@@ -68,6 +68,8 @@ struct GpuImage {
 VkDevice vk_device();
 bool vk_depth_clip_control();
 bool vk_fragment_interlock();
+bool vk_pipeline_libraries();  // VK_EXT_graphics_pipeline_library with fast linking, enabled (nvn_pipeline.cpp)
+bool vk_object_motion();  // the GPU has what nvn_spirv_motion.cpp's patch needs
 // The core features the device was created with (all the GPU has): depthClamp, depthBiasClamp, depthBounds, ...
 const VkPhysicalDeviceFeatures& vk_features();
 // Reads past a uniform/storage binding (Maxwell: 0). robustBufferAccess2 enabled (Intel's Windows driver, NX_ROBUST2):
@@ -133,7 +135,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
 float temporal_render_ratio();  // the applied one (nvn_ultrawide.cpp's current scale)
 float temporal_wanted_ratio();  // the settings' (nvn_ultrawide.cpp wants it with the screen's scale)
 bool temporal_capable();         // the device and the pipelines are made so temporal AA can be turned on
-bool temporal_object_motion_active();  // object motion kept by the draws now (temporal AA on)
+bool temporal_object_motion_active();  // object motion kept by the submit being replayed (temporal AA on)
 bool temporal_mip_bias_on();     // the modules' texture LOD bias (decided at boot)
 void temporal_update();          // each present: the settings screen's anti-aliasing choice
 // The tonemap reads temporal AA's picture-sized output in place of the smaller scene (sampled_view, nvn_sets.cpp's
@@ -141,9 +143,9 @@ void temporal_update();          // each present: the settings screen's anti-ali
 GpuImage* temporal_sample_redirect(GpuImage* img);
 void temporal_tonemap_done();
 VkInstance vk_instance();
-// Temporal AA's object motion vectors (nvn_temporal.cpp, nvn_spirv_motion.cpp): on with temporal AA; a skinned draw
-// (an integer vertex attribute the vertex shader reads: bone indices) gets the patched pipeline and its push constants
-// (kMotionPushSize bytes; every layout has the range then) set before it is issued.
+// Temporal AA's object motion vectors (nvn_temporal.cpp, nvn_spirv_motion.cpp): with temporal AA on, every draw gets
+// the patched pipeline and its push constants (kMotionPushSize bytes; every layout has the range) set before it is
+// issued.
 constexpr uint32_t kMotionPushSize = 72;
 struct ShaderInfo;
 bool temporal_object_motion_on();
@@ -202,6 +204,7 @@ constexpr VkBufferUsageFlags kUploadUsage =
     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 Upload upload_alloc(uint64_t size, uint64_t align);
+bool make_upload_buffer(uint64_t size, VkBuffer& buffer, VkDeviceMemory& memory, uint8_t*& ptr);
 // nvn_frames.cpp: a buffer of its own for one big texture upload, freed when the submit being recorded retires.
 Upload staging_alloc(uint64_t size);
 // nvn_pipeline_cache.cpp: the on-disk pipeline cache, and the cost of what the replay creates (logged per window).
@@ -221,7 +224,7 @@ Upload upload(const void* data, uint64_t size, uint64_t align);
 
 // Descriptor sets for this submit (freed when it completes).
 VkDescriptorSet descriptor_set(VkDescriptorSetLayout layout);
-VkDescriptorPool make_descriptor_pool();
+VkDescriptorPool make_descriptor_pool(uint32_t scale = 1);  // 4096 sets times that
 bool descriptor_layout_counts(VkDescriptorSetLayout layout, uint32_t (&by_type)[16]);  // descriptors of a layout, by VkDescriptorType (nvn_pipeline.cpp)
 
 // A lost device or a submit running past 2 s: the process ends at once (docs/nvn/DEBUG.md #22).

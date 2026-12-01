@@ -139,6 +139,7 @@ void warm_record(const PipelineKey& k) {
     if (k.fs) std::memcpy(r.fs, k.fs->hash.c_str(), k.fs->hash.size());
     r.key = k;
     r.key.vs = nullptr, r.key.fs = nullptr;
+    r.key.motion = 0;  // prewarmed as temporal AA is then (pipeline_warm_step)
     if (g_known.size() < 16384 && g_known.insert(rec_hash(r)).second) g_new_recs.push_back(r);  // ~700 bytes each
 }
 
