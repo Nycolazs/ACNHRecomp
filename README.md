@@ -209,7 +209,34 @@ with Nextendo; 2.0.7 and 1.0.0 play
 with picture, sound and the mouse; any other version is built as it is ([docs/VERSIONS.md](docs/VERSIONS.md)). The
 setup links to this folder instead of copying it: keep it where it is.
 
-### Computer
+### To play
+
+With a package from the [releases](#downloads), you don't need a compiler, nor what
+[building from source](#to-build-from-source) needs.
+
+| System | What the package needs |
+|---|---|
+| Windows 10 or 11, x64 | A CPU with SSE4.2 (faster with AVX2); a GPU whose driver has Vulkan 1.3 |
+| Linux, x86-64 | The same, and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Debian 12 and newer) |
+| macOS 15 or newer | Apple Silicon (M1 or newer). Intel Macs aren't supported |
+| Android 10 or newer | Snapdragon with an Adreno 6xx or newer GPU and an ARMv8.2 processor ([docs/ANDROID.md](docs/ANDROID.md)). Mali phones have known problems ([#94](https://github.com/Nycolazs/ProjectDodo/issues/94)) |
+
+**Space:** the game's files are about 10.5 GB, and preparing needs more. On a computer, the launcher checks the free
+space before it starts. On a phone, preparing needs about 15 GB free, or about 5 GB when the extracted folder itself
+becomes the game folder.
+
+**There are no tested minimum or recommended specifications for 30 or 60 FPS yet**, nor a tested minimum of memory.
+The speed depends a lot on the place. These are what players reported, or what their logs showed, with 0.12.0. They
+are examples, not promises:
+
+| Hardware | Result |
+|---|---|
+| i5-10400F, RX 6600 (Bazzite) | 60 FPS by the waterfalls, in Happy Home Paradise too; some flicker ([#79](https://github.com/Nycolazs/ProjectDodo/issues/79)) |
+| i7-9700, RTX 2070 (Windows, 2560×1440) | 59 FPS or more in about 80% of the readings; drops in some places, where the processor seems to be the limit ([#97](https://github.com/Nycolazs/ProjectDodo/issues/97)) |
+| POCO F4 (Snapdragon 870) | About 15 FPS in heavy scenes |
+| Moto G15 (Mali) | Preparing and the game work; speed not reported |
+
+### To build from source
 
 | | Linux (x86-64) | macOS (Apple Silicon, untested) |
 |---|---|---|
