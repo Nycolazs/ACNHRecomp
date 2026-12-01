@@ -824,12 +824,18 @@ private:
                                           np::detail::human_size(from.bytes) + " (add-on " + n + ")"});
         }
         // A folder is renamed only once every other add-on whose source is in it is in place: cut short in between, the
-        // next preparation still finds them all (the probe doesn't look in a <n>.old).
+        // next preparation still finds them all (the probe doesn't look in a <n>.old). In it by its path as written too:
+        // a link in the folder moves with it, wherever it leads.
+        auto in_folder = [](const fs::path& p, const fs::path& dir) {
+            std::error_code e;
+            const fs::path rel = fs::absolute(p, e).lexically_normal().lexically_relative(fs::absolute(dir, e).lexically_normal());
+            return within(p, dir) || (!rel.empty() && *rel.begin() != "..");
+        };
         std::vector<Todo> order;
         while (!todo.empty()) {
             const auto next = std::find_if(todo.begin(), todo.end(), [&](const Todo& t) {
                 return std::none_of(todo.begin(), todo.end(),
-                                    [&](const Todo& o) { return &o != &t && within(o.src, t.moved); });
+                                    [&](const Todo& o) { return &o != &t && in_folder(o.src, t.moved); });
             });
             if (next == todo.end()) {
                 fs::remove_all(work, ec);  // only the copies just made
@@ -900,7 +906,17 @@ private:
     // copy is no longer in .import/addons, the swap had ended. True when a folder was put back: to be probed again.
     bool recover_add_ons(const fs::path& folder) {
         if (folder.empty() || !present(addons_swap(folder))) return false;
-        std::istringstream in(read_text(addons_swap(folder), 200));
+        // One that cannot be read is kept: without it, what it says to put back would be left out.
+        std::string text(200, '\0');
+        FILE* f = np::detail::open_file(addons_swap(folder), "rb");
+        const size_t got = f ? std::fread(text.data(), 1, text.size(), f) : 0;
+        const bool read = f && !std::ferror(f);
+        if (f) std::fclose(f);
+        if (!read)
+            refuse("cannot read " + str(addons_swap(folder)) + ", the record of a preparation that was cut short: make it "
+                   "readable and prepare again");
+        text.resize(got);
+        std::istringstream in(text);
         std::string n, old;
         std::error_code ec;
         in >> n >> old;

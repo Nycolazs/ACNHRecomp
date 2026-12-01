@@ -554,6 +554,39 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
         CHECK(fs::exists(aoc / c.first / "Model" / "b.bin") && fs::exists(aoc / c.last / "Model" / "a.bin"));
         CHECK(tree(aoc / (std::string(c.holder) + ".old"), false) == held);
     }
+#ifndef _WIN32
+    // the same with the first one's romfs a link that leads out of the folder: moved last too, the link and where it
+    // leads kept
+    fs::remove_all(aoc);
+    const fs::path away = work / "away-romfs";
+    write_file(away / "b.bin", pattern(300, 4));
+    write_file(aoc / "1000" / "a" / "01006F80023273E8" / "romfs" / "Model" / "a.bin", pattern(700, 3));
+    fs::create_directories(aoc / "1000" / "b" / "01006F800232712C");
+    fs::create_directory_symlink(away, aoc / "1000" / "b" / "01006F800232712C" / "romfs");
+    prep::Options ol = base_options(in2, in2, tool);
+    ol.in_place = true;
+    r = run_prep(ol);
+    const size_t at300 = r.log.find("aoc/300: 1 files"), at1000 = r.log.find("aoc/1000: 1 files");
+    CHECK(r.last.rc == 0 && at300 != std::string::npos && at1000 != std::string::npos && at300 < at1000);
+    CHECK(fs::file_size(aoc / "300" / "b.bin") == 300 && fs::file_size(away / "b.bin") == 300);
+    CHECK(fs::is_symlink(aoc / "1000.old" / "b" / "01006F800232712C" / "romfs"));
+    if (geteuid() != 0) {  // a record that cannot be read: refused, and everything kept for when it can
+        fs::remove_all(aoc);
+        write_file(aoc / "1000.old" / "Model" / "a.bin", pattern(700, 3));
+        write_file(aoc / "1000.old" / "Layout" / "a.bin", pattern(40, 8));
+        write_file(in2 / ".import" / "addons" / "1000" / "half.bin", pattern(10, 1));
+        const fs::path record = in2 / ".import" / "addons.swap";
+        write_text(record, "1000 1000.old\n");
+        fs::permissions(record, fs::perms::none);
+        CHECK(sh(q(cli) + " " + q(in2) + in_place) == 2);
+        CHECK(fs::exists(record) && fs::exists(aoc / "1000.old" / "Model" / "a.bin") && !fs::exists(aoc / "1000"));
+        CHECK(fs::exists(in2 / ".import" / "addons" / "1000" / "half.bin"));
+        std::error_code rec;  // it may be gone: the checks above say so
+        fs::permissions(record, fs::perms::owner_read | fs::perms::owner_write, rec);
+        CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0 && !fs::exists(record));
+        CHECK(fs::exists(aoc / "1000" / "Model" / "a.bin") && !fs::exists(aoc / "1000.old"));
+    }
+#endif
     // each one's source in the folder that the other's copy replaces: refused before anything is renamed
     fs::remove_all(aoc);
     write_file(aoc / "1000" / "x" / "01006F800232712C" / "romfs" / "Model" / "b.bin", pattern(300, 4));
