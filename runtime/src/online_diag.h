@@ -161,13 +161,15 @@ public:
                 continue;
             }
             waiting_ = false;
+            if (!status) overlapped_ = true;  // not a status: maybe the rest of the answer before this request's
             return status;
         }
         return 0;
     }
     bool interim() const { return interim_; }  // a 1xx answer came for the last request
-    // A request was sent while another waited for its answer, or a body looked like one. For good: from then on, an
-    // answer may be to any of them, and a request without its own may still be sending its body.
+    // A request was sent while another waited for its answer, or a body looked like one, or an answer didn't start with
+    // a status. For good: from then on, an answer may be to any request, and one without its own may still be sending
+    // its body.
     bool overlapped() const { return overlapped_; }
     bool unanswered() const { return waiting_; }  // a request was sent, and its last answer's status hasn't come
 };

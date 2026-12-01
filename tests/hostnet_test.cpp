@@ -313,6 +313,25 @@ static void diag_test() {
         CHECK(labels == "GET /api/v1/first;GET /api/v1/second;POST /*;GET /*;GET /*;");
         for (const std::string& l : t.report(1000)) CHECK(!has(l, "secret"));
     }
+    // The rest of A's answer is read after B's headers were sent: it isn't a status, and B's body is still to come.
+    {
+        HttpStatusWatch w;
+        std::string labels;
+        const auto put = [&](const std::string& data) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+            const bool word = !w.unanswered() && !w.overlapped();
+            labels += (w.sent(bytes, data.size()) ? request_label(bytes, data.size(), word) : "") + ";";
+        };
+        const auto take = [&](const std::string& data) {
+            return w.received(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+        };
+        put("GET /api/v1/first HTTP/1.1\r\n\r\n");
+        CHECK(take("HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n") == 200 && !w.overlapped());
+        put("POST /api/v1/second HTTP/1.1\r\n\r\n");
+        CHECK(!w.overlapped() && take("the rest of the first answer") == 0 && !w.unanswered() && w.overlapped());
+        put("GET /api/v1/secretword HTTP/1.1\r\n\r\n");
+        CHECK(labels == "GET /api/v1/first;POST /api/v1/second;GET /*;");
+    }
     // An answer with no request known has no label.
     OnlineTrace unasked;
     unasked.received(unasked.open("api.example", 0), 10, 404, false, false, 0);

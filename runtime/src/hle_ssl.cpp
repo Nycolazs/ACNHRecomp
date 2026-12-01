@@ -382,7 +382,7 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
             int status;
             std::string request;
             {
-                std::lock_guard lk(g_conn_trace_mu);  // both at once: a request sent now isn't taken for this answer's
+                std::lock_guard lk(g_conn_trace_mu);  // one lock: the label can't change between the status and its copy
                 status = c.status.received(buf, size_t(r));
                 g_conn_trace.received(c.trace, size_t(r), status, c.status.unanswered(), c.status.interim(), now_ms());
                 if (status >= 400) request = g_conn_trace.request(c.trace);
