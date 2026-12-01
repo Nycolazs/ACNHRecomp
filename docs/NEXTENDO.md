@@ -24,9 +24,10 @@ Not yet on Nextendo’s side (server updates): best friends between an emulator 
 | Value | Default | Behaviour |
 |---|---|---|
 | `nextendo` | yes | Sign in with a Nextendo account. Airport Online uses Nextendo. |
-| `local` | | Nextendo off: no account, no online services. |
+| `rustendo` | | Rustendo instead of Nextendo: see [RUSTENDO.md](RUSTENDO.md). |
+| `local` | | No online server: no account, no online services. |
 
-Local Play peer visits ([LOCAL_PLAY.md](LOCAL_PLAY.md)) are separate and work in both modes when `online.enabled=1`.
+Local Play peer visits ([LOCAL_PLAY.md](LOCAL_PLAY.md)) are separate and work in every mode when `online.enabled=1`.
 
 ## Requirements
 

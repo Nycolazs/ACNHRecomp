@@ -6,6 +6,7 @@
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
 #include "../hle_ldn.h"
 #include "../nextendo.h"
+#include "../rustendo.h"
 #include "../online_diag.h"
 #include "../save_unlink.h"
 #include "ui/settings.h"
@@ -174,8 +175,10 @@ void save_settings() {
 // desktop's present pass is chosen at start).
 bool needs_restart(const std::string& key) {
     if (key.rfind("online.", 0) == 0) {
-        if (key == "online.mode")
-            ::nx::nextendo::presence_start();  // starts once, when signed in and in Nextendo mode; idles while not online
+        if (key == "online.mode" || key == "online.rustendo_api" || key == "online.rustendo.custom") {
+            ::nx::nextendo::load_account();    // each server keeps its own sign-in
+            ::nx::nextendo::presence_start();  // starts once, when signed in and online; idles while not online
+        }
         return false;  // LDN reads online.enabled at session start; Nextendo reads mode live
     }
 #if defined(__ANDROID__)
@@ -927,10 +930,43 @@ void page_fix_link() {
 }
 #endif
 
-// Network mode: Local Only (no Nextendo at all) or Nextendo (account, server status, friends). Local Play peer visits
-// (docs/LOCAL_PLAY.md) follow their own switch in both.
+// The live Rustendo server, or with "Custom server" on: the website (browser sign-in) and the game servers' address.
+void rustendo_server_rows() {
+    row("online.rustendo.custom", tr("online.rustendo.custom.desc"), [&](float w) {
+        toggle("online.rustendo.custom", false, w);
+    });
+    if (config_get("online.rustendo.custom", "0") != "1") return;
+    row("online.rustendo.api", tr("online.rustendo.api.desc"), [&](float w) {
+        static char api[160] = {};
+        static bool loaded = false;
+        if (!loaded) {
+            loaded = true;
+            std::snprintf(api, sizeof api, "%s", ::nx::rustendo::api().c_str());
+        }
+        ImGui::SetNextItemWidth(w);
+        ImGui::InputText("##rustendo_api", api, sizeof api);
+        page_nav_item();
+        if (ImGui::IsItemDeactivatedAfterEdit()) store("online.rustendo_api", api);
+    });
+    row("online.rustendo.server", tr("online.rustendo.server.desc"), [&](float w) {
+        static char ip[96] = {};
+        static bool loaded = false;
+        if (!loaded) {
+            loaded = true;
+            std::snprintf(ip, sizeof ip, "%s", config_get("online.rustendo.server", "").c_str());
+        }
+        ImGui::SetNextItemWidth(w);
+        ImGui::InputText("##rustendo_server", ip, sizeof ip);
+        page_nav_item();
+        if (ImGui::IsItemDeactivatedAfterEdit()) store("online.rustendo.server", ip);
+    });
+}
+
+// Network mode: Local Only (no online server), Nextendo, or Rustendo (account, friends; Nextendo also server status).
+// Local Play peer visits (docs/LOCAL_PLAY.md) follow their own switch in all of them.
 void page_online() {
-    const bool nextendo = config_get("online.mode", "nextendo") == "nextendo";
+    const std::string mode = config_get("online.mode", "nextendo");
+    const bool rustendo = mode == "rustendo", nextendo = mode == "nextendo" || rustendo;  // nextendo: any online server
     const nxo::Account acc = nxo::account();
     if (g_friends_view && nextendo && acc.signed_in) return page_friends();
     g_friends_view = false;
@@ -939,24 +975,26 @@ void page_online() {
 #endif
     row("online.mode", tr("online.mode.desc"), [&](float w) {
         [[maybe_unused]] const float x = ImGui::GetCursorPosX();  // the control column, on the right
-        combo("online.mode", "nextendo", {{"local", tr("online.mode.local")}, {"nextendo", tr("online.mode.nextendo")}}, w);
+        combo("online.mode", "nextendo",
+              {{"local", tr("online.mode.local")}, {"nextendo", tr("online.mode.nextendo")}, {"rustendo", tr("online.mode.rustendo")}},
+              w);
 #if !defined(__ANDROID__)
         // A save linked on another network (Rustendo, Pretendo, a console) refuses to load here: the red button,
-        // under the dropdown in either mode, opens the page that explains the fix and runs it (save_unlink.h).
+        // under the dropdown in any mode, opens the page that explains the fix and runs it (save_unlink.h).
         ImGui::SetCursorPosX(x);
         if (red_button(tr("online.fix_link"), w)) g_fix_link_view = true;
         page_nav_item();
 #endif
     });
     if (nextendo) {
-        section("online.section.nextendo");
+        section(rustendo ? "online.section.rustendo" : "online.section.nextendo");
         if (!nxo::version_ok_for_nextendo()) {
             ImGui::TextWrapped("%s", tr("online.nextendo.need_303"));
         } else if (acc.signed_in) {
             std::string desc = trf("online.nextendo.signed_in", acc.username);
             if (!acc.friend_code.empty()) desc += "\n" + trf("online.nextendo.friend_code", acc.friend_code);
             desc += std::string("\n") + tr("online.nextendo.requirements");  // the game's only sign is a generic error
-            if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();  // a refused game token says why
+            if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();  // e.g. a refused game token
             row("online.nextendo.account", desc.c_str(), [&](float w) {
                 if (theme_button(tr("online.nextendo.sign_out"), ImVec2(w, 0))) nxo::sign_out();
                 page_nav_item();
@@ -971,16 +1009,20 @@ void page_online() {
                 page_nav_item();
             });
         } else {
-            std::string desc = std::string(tr("online.nextendo.desc")) + "\n" + tr("online.nextendo.requirements");
+            std::string desc = rustendo ? std::string(tr("online.rustendo.desc"))
+                                        : std::string(tr("online.nextendo.desc")) + "\n" + tr("online.nextendo.requirements");
             if (nxo::client_id().empty()) desc += std::string("\n") + tr("online.nextendo.need_client_id");
             if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();
-            row("online.nextendo.account", desc.c_str(), [&](float w) {
+            row(rustendo ? "online.rustendo.account" : "online.nextendo.account", desc.c_str(), [&](float w) {
                 const bool busy = nxo::sign_in_busy();
-                if (theme_button(tr(busy ? "online.nextendo.signing_in" : "online.nextendo.sign_in"), ImVec2(w, 0)) &&
+                if (theme_button(tr(busy ? "online.nextendo.signing_in"
+                                        : rustendo ? "online.rustendo.sign_in" : "online.nextendo.sign_in"),
+                                 ImVec2(w, 0)) &&
                     !busy)
                     nxo::sign_in_start();
                 page_nav_item();
             });
+            if (rustendo) rustendo_server_rows();
         }
         if (const std::string code = online_last_error(); !code.empty()) {
             const OnlineProblem p = online_problem(code);
@@ -989,13 +1031,15 @@ void page_online() {
                                         : p == OnlineProblem::Peer ? "online.error.peer"
                                                                    : "online.error.other"));
         }
-        const std::string sdesc = status_text();
-        row("online.server", sdesc.c_str(), [&](float w) {
-            if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"),
-                              ImVec2(w, 0)))
-                status_check_start();
-            page_nav_item();
-        });
+        if (!rustendo) {  // the status check asks Nextendo's status page
+            const std::string sdesc = status_text();
+            row("online.server", sdesc.c_str(), [&](float w) {
+                if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"),
+                                  ImVec2(w, 0)))
+                    status_check_start();
+                page_nav_item();
+            });
+        }
     }
     section("online.section.local");
     const bool busy = ldn_enabled();  // held until the session ends (hle_ldn.cpp): no switch to touch

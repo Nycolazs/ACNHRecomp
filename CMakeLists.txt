@@ -151,7 +151,7 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(pad_choice_test tests/pad_choice_test.cpp)
     target_include_directories(pad_choice_test PRIVATE runtime/src)
     add_test(NAME pad_choice COMMAND pad_choice_test)
-    add_executable(nextendo_test tests/nextendo_test.cpp runtime/src/nextendo.cpp runtime/src/nextendo_http.cpp)
+    add_executable(nextendo_test tests/nextendo_test.cpp runtime/src/nextendo.cpp runtime/src/rustendo.cpp runtime/src/nextendo_http.cpp)
     target_compile_definitions(nextendo_test PRIVATE NX_LAUNCHER_UI)
     target_include_directories(nextendo_test PRIVATE runtime/src)
     if(WIN32)
@@ -449,6 +449,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/ldn_link.cpp
     runtime/src/ldn_lan.cpp
     runtime/src/nextendo.cpp
+    runtime/src/rustendo.cpp
     runtime/src/nextendo_http.cpp
     runtime/src/hle_audio.cpp
     runtime/src/hle_pl.cpp

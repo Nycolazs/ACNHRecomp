@@ -46,5 +46,7 @@ std::vector<std::string> list_backups();
 // A list_backups name; as import_save, also for `changed`.
 bool restore_backup(const std::string& name, std::string* error, bool* changed);
 std::string backups_folder();  // <data root>/user/backups/<island folder> of the island being played
+// A list_backups backup as a zip at `zip`, files at its root: what import_save takes back.
+bool zip_backup(const std::string& name, const std::string& zip, std::string* error);
 
 }  // namespace nx::saves
