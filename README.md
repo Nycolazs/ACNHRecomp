@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.svg">
-  <img src="./assets/logo.svg" alt="Project Dodo" height="200">
+  <img src="./assets/logo.svg" alt="Project Dodo's logo: a cream dodo on a green tile" height="200">
 </picture>
 
 # Project Dodo — New Horizons Recomp

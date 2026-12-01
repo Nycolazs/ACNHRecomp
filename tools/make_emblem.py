@@ -8,7 +8,8 @@ tiny wing, curly tail feathers and strong legs. No other picture is behind it. T
 Writes assets/acnhrecomp.png (Linux, Discord Rich Presence), .ico (Windows, assets/acnhrecomp.rc), .icns (macOS,
 ACNHRecomp.app), assets/logo.svg and logo-dark.svg (README.md), runtime/src/app_icon_rgba.inc (the windows' icon,
 app_icon.cpp), runtime/src/ui/emblem.inc and android/res/mipmap-*/ic_launcher*.png.
-The logo's name (tools/emblem_name.txt) is Noto Sans Bold (SIL Open Font License 1.1), as outlines.
+The logo's name (tools/emblem_name.txt) is Noto Sans Bold (SIL Open Font License 1.1), as outlines at 170 px: "Project"
+from (500, 225) on the first line, "Dodo" from (500, 405) on the second. Other words need another viewBox in logo().
 Needs Pillow."""
 import io
 import os

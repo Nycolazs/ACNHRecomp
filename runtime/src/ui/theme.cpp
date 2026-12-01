@@ -472,11 +472,15 @@ void theme_emblem(ImDrawList* dl, ImVec2 c, float size) {
 #include "ui/emblem.inc"
     const float u = size / 16.0f;
     auto P = [&](float x, float y) { return ImVec2(c.x + (x - 8) * u, c.y + (y - 8) * u); };
-    dl->AddRectFilled(P(1, 1), P(15, 15), kEmblemTile, 3 * u);
+    // The tile's edges on whole pixels of the screen: sharp. Round circles also on screens with many pixels per unit.
+    const float px = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+    auto snap = [&](ImVec2 p) { return ImVec2(std::round(p.x * px) / px, std::round(p.y * px) / px); };
+    constexpr int kSegments = 24;
+    dl->AddRectFilled(snap(P(1, 1)), snap(P(15, 15)), kEmblemTile, 3 * u);
     for (const auto& s : kEmblemShapes) {
         const auto* p = kEmblemPoints + s.first;
         if (s.kind == 'd') {
-            dl->AddCircleFilled(P(p[0][0], p[0][1]), s.width * u, s.color);
+            dl->AddCircleFilled(P(p[0][0], p[0][1]), s.width * u, s.color, kSegments);
             continue;
         }
         dl->PathClear();
@@ -486,7 +490,8 @@ void theme_emblem(ImDrawList* dl, ImVec2 c, float size) {
             continue;
         }
         dl->PathStroke(s.color, 0, s.width * u);
-        for (int k : {0, s.count - 1}) dl->AddCircleFilled(P(p[k][0], p[k][1]), s.width * u * 0.5f, s.color);
+        for (int k : {0, s.count - 1})
+            dl->AddCircleFilled(P(p[k][0], p[k][1]), s.width * u * 0.5f, s.color, kSegments);
     }
 }
 
