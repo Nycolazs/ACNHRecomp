@@ -233,7 +233,8 @@ bool draw_inputs(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, const C
             in.used |= 1u << a.stream;
             if (a.stream >= (*g_state).streams.size() || !(*g_state).streams[a.stream].divisor) continue;
             const VertexStream& st = (*g_state).streams[a.stream];
-            const uint64_t last = (uint64_t(uint32_t(c.i[2])) + uint32_t(std::max(1, c.i[3])) - 1) / st.divisor;
+            // one step an instance whatever the divisor: the pipeline has no VkVertexInputBindingDivisorDescription
+            const uint64_t last = uint64_t(uint32_t(c.i[2])) + uint32_t(std::max(1, c.i[3])) - 1;
             need[a.stream] = std::max(need[a.stream], last * st.stride + a.offset + vk_block_bytes(vk_vertex_format(a.format)));
         }
     for (uint32_t s = 0; s < 15; s++) {
@@ -297,7 +298,7 @@ void check_vertex_ranges(const ShaderInfo* vs, const ShaderInfo* fs, bool indexe
         if (va.stream >= 15 || va.stream >= (*g_state).streams.size() || !(in.used >> va.stream & 1)) continue;
         const VertexStream& st = (*g_state).streams[va.stream];
         const Range& r = (*g_state).vertex_buffers[va.stream];
-        uint64_t last = st.divisor ? inst_hi / st.divisor : hi;
+        uint64_t last = st.divisor ? inst_hi : hi;  // as draw_inputs: one step an instance
         uint64_t end = last * st.stride + va.offset + vk_block_bytes(vk_vertex_format(va.format));
         uint64_t copied = r.address && guest_bytes(r.address) ? std::min<uint64_t>(r.size, 64ull << 20) : 0;
         if (end <= copied) continue;
