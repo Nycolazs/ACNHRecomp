@@ -467,19 +467,27 @@ void theme_leaf(ImDrawList* dl, ImVec2 c, float size, float turn) {
     }
 }
 
-// tools/make_emblem.py draws the icons from the same numbers (a grid of 16 units): change both together.
+// The shapes tools/make_emblem.py draws the icons with, which it writes to emblem.inc.
 void theme_emblem(ImDrawList* dl, ImVec2 c, float size) {
-    // Edges on whole pixels of the screen: the blocks stay sharp and their two parts meet without a seam.
-    const float px = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x), u = size / 16.0f;
-    auto P = [&](float x, float y) {
-        return ImVec2(std::round((c.x + (x - 8) * u) * px) / px, std::round((c.y + (y - 8) * u) * px) / px);
-    };
-    dl->AddRectFilled(P(1, 1), P(15, 15), IM_COL32(52, 38, 74, 255), 3 * u);
-    const ImU32 first = IM_COL32(255, 128, 92, 255), second = IM_COL32(126, 226, 196, 255);
-    dl->AddRectFilled(P(3, 3), P(10, 6), first);
-    dl->AddRectFilled(P(3, 6), P(7, 9), first);
-    dl->AddRectFilled(P(6, 10), P(13, 13), second);
-    dl->AddRectFilled(P(9, 7), P(13, 10), second);
+#include "ui/emblem.inc"
+    const float u = size / 16.0f;
+    auto P = [&](float x, float y) { return ImVec2(c.x + (x - 8) * u, c.y + (y - 8) * u); };
+    dl->AddRectFilled(P(1, 1), P(15, 15), kEmblemTile, 3 * u);
+    for (const auto& s : kEmblemShapes) {
+        const auto* p = kEmblemPoints + s.first;
+        if (s.kind == 'd') {
+            dl->AddCircleFilled(P(p[0][0], p[0][1]), s.width * u, s.color);
+            continue;
+        }
+        dl->PathClear();
+        for (int k = 0; k < s.count; k++) dl->PathLineTo(P(p[k][0], p[k][1]));
+        if (s.kind == 'f') {
+            dl->PathFillConcave(s.color);
+            continue;
+        }
+        dl->PathStroke(s.color, 0, s.width * u);
+        for (int k : {0, s.count - 1}) dl->AddCircleFilled(P(p[k][0], p[k][1]), s.width * u * 0.5f, s.color);
+    }
 }
 
 void theme_stitch(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float scale) {
