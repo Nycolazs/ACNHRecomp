@@ -400,7 +400,8 @@ FileCheck check_file(Kind kind, const std::string& path) {
     size_t addons = 0;
     if (!g.aoc.empty())
         for (const auto& e : fs::directory_iterator(g.aoc, ec))
-            if (e.is_directory(ec)) addons++;
+            if (e.is_directory(ec) && str(e.path().filename()).find_first_not_of("0123456789") == std::string::npos)
+                addons++;  // not a <n>.old kept by the preparation
     std::string extra = addons ? trf("launcher.game.addons", std::to_string(addons)) : std::string();
     for (const KnownBuild& k : kBuilds)
         if (id == k.id) return ok(Status::Ok, trf("launcher.ok.game", k.version) + extra);

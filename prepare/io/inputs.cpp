@@ -113,10 +113,16 @@ const Text kTexts[] = {
     {"prepare.dlc.other_title", Severity::Error,
      "{} is the content of another title ({}), not an add-on of Animal Crossing: New Horizons"},
     {"prepare.dlc.unknown_index", Severity::Warning,
-     "Which add-on {} holds cannot be told from its folder's name: it is taken as add-on 1 (Happy Home Paradise, the "
+     "Which add-on {} holds cannot be told from its folder's name: it is taken as add-on 1000 (Happy Home Paradise, the "
      "game's one paid add-on). If it is another, name its folder after its title (01006F8002327xxx) or choose its "
      "number"},
     {"prepare.dlc.duplicate", Severity::Error, "{} and {} are both add-on {}"},
+    {"prepare.dlc.kept", Severity::Info, "{} already holds add-on {}: it is kept, and {} is not used (to replace it, move it out of aoc first)"},
+    {"prepare.dlc.no_model", Severity::Error,
+     "{} does not hold Happy Home Paradise's files: pick the folder that has its Model folder directly inside"},
+    {"prepare.dlc.left_out", Severity::Warning,
+     "{} does not hold Happy Home Paradise's files directly (no Model folder), so it is not taken as the add-on (its "
+     "files are not deleted). If the game folder has no other copy of it, pick the add-on's RomFS again"},
     {"prepare.dlc.summary", Severity::Info, "Add-on {}: {} files, {}"},
 };
 
@@ -208,6 +214,24 @@ std::vector<uint64_t> title_ids(const std::string& component) {
         i = j == i ? i + 1 : j;
     }
     return out;
+}
+
+// The add-ons' folders named after their titles in `dir`, a few levels down: a folder above the add-on's RomFS picked
+// (<dir>/dlc/01006F80023273E8/romfs). None in a RomFS, nor in a folder with one as its romfs/: those have their Model
+// folder directly inside.
+void addon_dirs(const fs::path& dir, int levels, std::vector<fs::path>& out) {
+    if (!child(dir, "Model", true).empty()) return;
+    if (const fs::path r = child(dir, "romfs", true); !r.empty() && !child(r, "Model", true).empty()) return;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_symlink(e2) || !it->is_directory(e2)) continue;
+        const std::vector<uint64_t> ids = title_ids(str(it->path().filename()));
+        if (ids.size() == 1 && (ids[0] & ~0xFFFull) == kAocBase)
+            out.push_back(it->path());
+        else if (levels > 1)
+            addon_dirs(it->path(), levels - 1, out);
+    }
 }
 
 struct Walk {
@@ -334,7 +358,7 @@ public:
         if (!romfs_.empty() || !pak_.empty()) check_romfs();
         if (!exefs_.empty() && (!romfs_.empty() || !pak_.empty()))
             add("prepare.input.found", {str(exefs_), str(romfs_.empty() ? pak_ : romfs_)});
-        for (const auto& [d, index] : dlc) dlc_paths_.push_back({u8(d), index});
+        for (const auto& [d, index] : dlc) dlc_paths_.push_back({u8(d), index, false});
         check_dlc();
         r_.ok = r_.count(Severity::Error) == 0;
     }
@@ -362,7 +386,7 @@ private:
             for (fs::directory_iterator it(aoc, ec), end; !ec && it != end; it.increment(ec)) {
                 const std::string n = str(it->path().filename());
                 if (it->is_directory(ec) && !n.empty() && n.find_first_not_of("0123456789") == std::string::npos)
-                    dlc_paths_.push_back({it->path(), -1});
+                    dlc_paths_.push_back({it->path(), n.size() <= 4 ? std::stoi(n) : -1, true});
             }
         const std::vector<uint64_t> ids = title_ids(str(d.filename()));
         if (!ids.empty() && ids[0] == kAcnhProgramId) dump_addons(d.parent_path());
@@ -375,7 +399,7 @@ private:
         for (fs::directory_iterator it(dump, ec), end; !ec && it != end; it.increment(ec)) {
             const std::vector<uint64_t> ids = title_ids(str(it->path().filename()));
             if (ids.size() == 1 && (ids[0] & ~0xFFFull) == kAocBase && it->is_directory(ec))
-                dlc_paths_.push_back({it->path(), -1});
+                dlc_paths_.push_back({it->path(), -1, false});
         }
     }
 
@@ -617,7 +641,21 @@ private:
     void check_dlc() {
         std::set<std::string> seen;
         std::map<int, std::string> by_index;
-        for (const auto& [picked, chosen] : dlc_paths_) {
+        std::set<int> own_index;  // those of a game folder's own aoc/
+        // A game folder's own first: its aoc/<n>, aoc/1 after the others (aoc/1000 comes before it), then those deeper
+        // in one of them. The first good one of an index is taken. Then the picks, in their order.
+        std::vector<std::pair<int, Pick>> picks;
+        for (const Pick& p : dlc_paths_) {
+            std::vector<fs::path> found;
+            addon_dirs(p.path, 3, found);
+            std::sort(found.begin(), found.end());
+            if (found.empty()) picks.push_back({!p.own ? 3 : str(p.path.filename()) == "1" ? 1 : 0, p});
+            for (const fs::path& f : found)  // by its title, deeper in a folder of aoc/
+                picks.push_back({p.own ? 2 : 3, {f, !p.own && found.size() == 1 ? p.index : -1, p.own}});
+        }
+        std::stable_sort(picks.begin(), picks.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [rank, pick] : picks) {
+            const auto& [picked, chosen, own] = pick;
             std::error_code ec;
             const std::string ps = str(picked);
             const std::string canon = str(fs::weakly_canonical(picked, ec));
@@ -631,8 +669,9 @@ private:
             }
             check_containers(picked);
             DlcInfo d;
-            const fs::path rom = child(picked, "romfs", true);  // dump/01006F8002327001/romfs
+            const fs::path rom = child(picked, "romfs", true);  // dump/01006F80023273E8/romfs
             const fs::path dir = rom.empty() ? picked : rom;
+            if (!rom.empty() && !seen.insert(str(fs::weakly_canonical(dir, ec))).second) continue;
             d.path = str(dir);
             d.index = dlc_index_from_path(d.path, &d.title_id);
             if (d.title_id && (d.title_id & ~0xFFFull) != kAocBase) {
@@ -652,6 +691,9 @@ private:
             }
             if (d.index == 0) d.index = -1;  // 01006F8002327000 is no add-on
             if (chosen > 0) d.index = chosen;  // the player's choice wins over the path
+            if (d.index == 1) d.index = kHappyHomeIndex;  // as 0.11 and 0.12.0 named it
+            if (own && by_index.count(d.index < 0 ? kHappyHomeIndex : d.index)) continue;  // a better one of its own
+            const bool own_hhp = own && (d.index < 0 || d.index == kHappyHomeIndex);
             Walk w = walk(dir, {});
             if (!w.error.empty()) {
                 add("prepare.dlc.unreadable", {w.error}, d.path);
@@ -660,22 +702,31 @@ private:
             for (const std::string& c : w.containers) add("prepare.input.container_ignored", {str(u8(c).filename())}, c);
             d.files = w.files, d.bytes = w.bytes;
             if (w.files == 0 && w.dirs == 0) {
-                add("prepare.dlc.empty", {d.path}, d.path);
+                add(own_hhp ? "prepare.dlc.left_out" : "prepare.dlc.empty", {d.path}, d.path);
                 continue;
             }
             if (w.files == 0 || w.empty * 2 > w.files) {
-                add("prepare.dlc.skeleton", {d.path}, d.path);
+                add(own_hhp ? "prepare.dlc.left_out" : "prepare.dlc.skeleton", {d.path}, d.path);
                 continue;
             }
-            if (d.index < 0) {  // ACNH has one paid add-on (Happy Home Paradise, 01006F8002327001)
+            if (d.index < 0) {  // ACNH has one paid add-on (Happy Home Paradise)
                 add("prepare.dlc.unknown_index", {d.path}, d.path);
-                d.index = 1;
+                d.index = kHappyHomeIndex;
+            }
+            // Anything else would make the game take the add-on for owned and not find its files.
+            if (d.index == kHappyHomeIndex && child(dir, "Model", true).empty()) {
+                add(own ? "prepare.dlc.left_out" : "prepare.dlc.no_model", {d.path}, d.path);
+                continue;
             }
             if (auto it = by_index.find(d.index); it != by_index.end()) {
-                add("prepare.dlc.duplicate", {it->second, d.path, std::to_string(d.index)}, d.path);
+                if (own_index.count(d.index) && !own)
+                    add("prepare.dlc.kept", {it->second, std::to_string(d.index), d.path}, d.path);
+                else
+                    add("prepare.dlc.duplicate", {it->second, d.path, std::to_string(d.index)}, d.path);
                 continue;
             } else {
                 by_index[d.index] = d.path;
+                if (own) own_index.insert(d.index);
                 add("prepare.dlc.summary", {std::to_string(d.index), thousands(d.files), detail::human_size(d.bytes)},
                     d.path);
             }
@@ -687,7 +738,12 @@ private:
     ProbeResult& r_;
     fs::path exefs_, romfs_, pak_;
     uint64_t key_present_ = 0, key_empty_ = 0;  // kKeyFiles there, and empty (walk_romfs off)
-    std::vector<std::pair<fs::path, int>> dlc_paths_;  // and the index the player chose (-1: from the path)
+    struct Pick {
+        fs::path path;
+        int index;  // the one the player chose, or a game folder's aoc/<index>/ (-1: from the path)
+        bool own;   // a game folder's aoc/<index>/
+    };
+    std::vector<Pick> dlc_paths_;
     std::set<std::string> checked_;  // folders whose top was checked for packages
 };
 
@@ -741,7 +797,7 @@ int dlc_index_from_path(const std::string& path, uint64_t* title_id) {
         if (!str(c).empty() && str(c) != "/" && str(c) != "\\") parts.push_back(str(c));
     if (title_id) *title_id = 0;
     if (parts.empty()) return -1;
-    // The folder's own name, or its parent's when it is a romfs/ (dump/01006F8002327001/romfs): a title further up is
+    // The folder's own name, or its parent's when it is a romfs/ (dump/01006F80023273E8/romfs): a title further up is
     // only where the player keeps things (ACNH [01006F8002326000]/DLC).
     size_t i = parts.size() - 1;
     if (i > 0 && lower(parts[i]) == "romfs" && title_ids(parts[i]).empty()) i--;

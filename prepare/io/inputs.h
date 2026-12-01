@@ -65,10 +65,14 @@ struct RomfsInfo {
     std::vector<std::string> exclude_root;    // Layout::Mixed: the ExeFS's files at its top, not RomFS
 };
 
+// Happy Home Paradise's add-on index (01006F80023273E8): the game mounts it as DLC01: from this index only. 0.11 and
+// 0.12.0 took it for add-on 1, so 1 (aoc/1, 01006F8002327001) is read as this one.
+inline constexpr int kHappyHomeIndex = 1000;
+
 struct DlcInfo {
     std::string path;   // the add-on's RomFS folder
-    // aoc/<index>/ in the game folder: the player's choice (ProbeOptions::dlc_index), else from the path, else 1 (ACNH
-    // has one paid add-on, Happy Home Paradise) with the warning prepare.dlc.unknown_index
+    // aoc/<index>/ in the game folder: the player's choice (ProbeOptions::dlc_index), else from the path, else
+    // kHappyHomeIndex (ACNH has one paid add-on, Happy Home Paradise) with the warning prepare.dlc.unknown_index
     int index = -1;
     uint64_t title_id = 0;  // from the path, 0 when it names none
     uint64_t files = 0, bytes = 0;

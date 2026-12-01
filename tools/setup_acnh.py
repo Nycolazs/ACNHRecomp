@@ -540,7 +540,7 @@ def main():
             run([py, "-I", "tools/nso2bin.py", nso, out], log=os.path.join(logs, f"nso2bin_{m}.log"))
     print(f"main.bin {os.path.getsize(os.path.join(G, 'analysis', 'main.bin'))} bytes")
     if os.path.isdir(aoc):
-        print(f"add-on content: {sum(1 for e in os.scandir(aoc) if e.is_dir())}")
+        print(f"add-on content: {sum(1 for e in os.scandir(aoc) if e.is_dir() and e.name.isdigit())}")
 
     # ---- mods: a zip with romfs/ at its root (or one folder holding it), extracted to <folder>/mods/<name>/ ---------
     # Without --mod, a pt-BR translation package found in the game folder or in private/translations/ (the player's own

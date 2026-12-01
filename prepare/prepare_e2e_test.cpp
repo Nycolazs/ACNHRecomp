@@ -306,7 +306,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     for (prep::Stage st : {prep::Stage::Check, prep::Stage::ExeFS, prep::Stage::Shaders, prep::Stage::Packs, prep::Stage::Finish})
         CHECK(r.stages.count(st));
     for (const char* said : {"platforms: ", "exefs: analysis/main.bin (", "recompile skipped", "shaders: 2 converted",
-                             "romfs.pak: ", "aoc/1: 2 files", "spirv.pak: 2 shaders", "done: "})
+                             "romfs.pak: ", "aoc/1000: 2 files", "spirv.pak: 2 shaders", "done: "})
         CHECK(r.log.find(said) != std::string::npos);
     CHECK(!r.stages.count(prep::Stage::Recompile) && !r.stages.count(prep::Stage::Compile));
     CHECK(r.last.build_id == kId303 && r.last.version == "3.0.3" && r.last.out == s(fs::weakly_canonical(out1)));
@@ -317,18 +317,18 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     }
     CHECK(pkg && unknown);
     CHECK(r.log.find("warning: ") != std::string::npos && r.log.find("romfs.pak: ") != std::string::npos);
-    check_folder(in, out1, false, 1, hhp);
+    check_folder(in, out1, false, 1000, hhp);
 
     std::puts("prepare again on the same folder: what is right is kept");
     const auto pak_time = fs::last_write_time(out1 / "romfs.pak");
     r = run_prep(o);
     CHECK(r.last.rc == 0);
     CHECK(r.log.find("romfs.pak: written before from this RomFS") != std::string::npos);
-    CHECK(r.log.find("aoc/1: copied before") != std::string::npos);
+    CHECK(r.log.find("aoc/1000: copied before") != std::string::npos);
     CHECK(r.log.find("shaders: converted before, kept") != std::string::npos);
     CHECK(r.log.find("spirv.pak: written before, kept") != std::string::npos);
     CHECK(fs::last_write_time(out1 / "romfs.pak") == pak_time);
-    check_folder(in, out1, false, 1, hhp);
+    check_folder(in, out1, false, 1000, hhp);
 
     std::puts("a stage replacing what a complete folder holds takes its .import/complete away first");
     // the shaders converted again (spirv.pak gone), cancelled: not complete; then to the end: complete again
@@ -340,21 +340,31 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(r.last.rc == 4 && !fs::exists(out1 / ".import" / "complete"));
     r = run_prep(o);
     CHECK(r.last.rc == 0 && fs::exists(out1 / ".import" / "complete"));
-    check_folder(in, out1, false, 1, hhp);
+    check_folder(in, out1, false, 1000, hhp);
 #ifndef _WIN32
     if (geteuid() != 0) {  // permissions bind (root's do not)
-        // the add-on changed, its old copy cannot be removed whole (a folder of it read-only): the stage fails, and
-        // the folder, aoc/1 half gone, is not taken for complete
+        // the add-on changed, and aoc/ is read-only: the stage fails and the old copy is whole
+        const auto before = tree(out1 / "aoc" / "1000", false);
         write_file(hhp / "Model" / "c.bin", pattern(100, 11));
-        fs::permissions(out1 / "aoc" / "1" / "Layout", fs::perms::owner_read | fs::perms::owner_exec);
+        fs::permissions(out1 / "aoc", fs::perms::owner_read | fs::perms::owner_exec);
         r = run_prep(o);
-        fs::permissions(out1 / "aoc" / "1" / "Layout", fs::perms::owner_all);
+        fs::permissions(out1 / "aoc", fs::perms::owner_all);
         CHECK(r.last.rc == 1 && r.last.error.find("aoc") != std::string::npos);
-        CHECK(!fs::exists(out1 / ".import" / "complete"));
+        CHECK(tree(out1 / "aoc" / "1000", false) == before);
+        // a folder of the old copy read-only: the new one takes its place, the old one is kept whole
+        fs::permissions(out1 / "aoc" / "1000" / "Layout", fs::perms::owner_read | fs::perms::owner_exec);
+        r = run_prep(o);
+        fs::permissions(out1 / "aoc" / "1000.old" / "Layout", fs::perms::owner_all);
+        CHECK(r.last.rc == 0 && fs::exists(out1 / ".import" / "complete"));
+        check_folder(in, out1, false, 1000, hhp);
+        CHECK(tree(out1 / "aoc" / "1000.old", false) == before);
+        // and a second one has its own name
         fs::remove(hhp / "Model" / "c.bin");
         r = run_prep(o);
-        CHECK(r.last.rc == 0 && fs::exists(out1 / ".import" / "complete"));
-        check_folder(in, out1, false, 1, hhp);
+        CHECK(r.last.rc == 0 && fs::exists(out1 / "aoc" / "1000.old-2" / "Model" / "c.bin"));
+        CHECK(tree(out1 / "aoc" / "1000.old", false) == before);
+        check_folder(in, out1, false, 1000, hhp);
+        CHECK(!fs::exists(out1 / ".import" / "addons") && !fs::exists(out1 / ".import" / "addons.swap"));
     }
 #endif
 
@@ -374,7 +384,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(r.log.find("romfs.pak: written before") == std::string::npos && r.log.find("romfs.pak: ") != std::string::npos);
     CHECK(first_line(out1 / ".import" / "shaders.build_id") == kId303 &&
           first_line(out1 / ".import" / "romfs.pak.build_id") == kId303);
-    check_folder(in, out1, false, 1, hhp);
+    check_folder(in, out1, false, 1000, hhp);
     // a change of version cut short leaves the new ExeFS beside the old romfs.pak: refused as the RomFS, in place
     write_text(out1 / ".import" / "romfs.pak.build_id", other + "\n");
     prep::Options own = base_options(out1, {}, tool);
@@ -385,7 +395,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     write_text(out1 / ".import" / "romfs.pak.build_id", std::string(kId303) + "\n");
     r = run_prep(own);  // of this version: the folder prepared again from it
     CHECK(r.last.rc == 0 && r.log.find("shaders: converted before, kept") != std::string::npos);
-    check_folder(in, out1, false, 1, hhp);
+    check_folder(in, out1, false, 1000, hhp);
 
     std::puts("cancel while the shader tool runs");
     set_env("NX_FAKE_SHADER_SLEEP", "30");
@@ -466,16 +476,202 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
                 " --out " + q(out2) + " --platforms this --shader-tool " + q(tool));
     CHECK(rc == 0);
     check_folder(in, out2, false, 2, hhp);
-    CHECK(!fs::exists(out2 / "aoc" / "1"));
+    CHECK(!fs::exists(out2 / "aoc" / "1") && !fs::exists(out2 / "aoc" / "1000"));
 
     std::puts("acnh_prepare GAME --in-place: the RomFS stays loose where it is");
     const fs::path in2 = work / "in2" / "ACNH";
     make_inputs(in2);
     write_file(in2 / "aoc" / "1" / "Layout" / "a.bin", pattern(3000, 9));
+    write_file(in2 / "aoc" / "1" / "Model" / "b.bin", pattern(500, 10));
     rc = sh(q(cli) + " " + q(in2) + " --in-place --platforms this --shader-tool " + q(tool));
     CHECK(rc == 0);
-    check_folder(in2, in2, true, 1, in2 / "aoc" / "1");
+    // aoc/1, where 0.11 and 0.12.0 put Happy Home Paradise, is renamed to the index the game uses
+    CHECK(!fs::exists(in2 / "aoc" / "1"));
+    check_folder(in2, in2, true, 1000, in2 / "aoc" / "1000");
+    CHECK(fs::file_size(in2 / "aoc" / "1000" / "Layout" / "a.bin") == 3000);
     CHECK(fs::exists(in2 / "Animal Crossing [01006F8002326000][v3.0.3].nsp"));  // left where it was
+    // one with the RomFS deeper in it (a folder above it was picked, as 0.12.0 took it whole): the RomFS is copied,
+    // and what was there stays
+    fs::rename(in2 / "aoc" / "1000", work / "hhp-romfs");
+    fs::create_directories(in2 / "aoc" / "1" / "dlc" / "01006F80023273E8");
+    fs::rename(work / "hhp-romfs", in2 / "aoc" / "1" / "dlc" / "01006F80023273E8" / "romfs");
+    rc = sh(q(cli) + " " + q(in2) + " --in-place --platforms this --shader-tool " + q(tool));
+    CHECK(rc == 0);
+    check_folder(in2, in2, true, 1000, in2 / "aoc" / "1" / "dlc" / "01006F80023273E8" / "romfs");
+
+    std::puts("acnh_prepare GAME --in-place: nothing in aoc/ is lost");
+    const std::string in_place = " --in-place --platforms this --shader-tool " + q(tool);
+    const fs::path aoc = in2 / "aoc";
+    // the sources inside the folder that their copies replace, with the player's own files beside them
+    fs::remove_all(aoc);
+    const fs::path inside = aoc / "1000" / "01006F80023273E8";
+    write_file(inside / "romfs" / "Model" / "a.bin", pattern(700, 3));
+    write_file(inside / "romfs" / "Layout" / "a.bin", pattern(40, 8));
+    write_file(inside / "exefs" / "mine.bin", pattern(50, 4));
+    write_file(aoc / "1000" / "01006F800232712C" / "romfs" / "f.bin", pattern(90, 5));
+    write_text(aoc / "1000" / "keep.nsp", "mine");
+    const auto all = tree(aoc / "1000", false);
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+    CHECK(tree(aoc / "1000.old", false) == all);
+    check_folder(in2, in2, true, 1000, aoc / "1000.old" / "01006F80023273E8" / "romfs");
+    CHECK(tree(aoc / "300") == tree(aoc / "1000.old" / "01006F800232712C" / "romfs"));
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0 && !fs::exists(aoc / "1000.old-2"));  // and again: nothing to do
+    // a swap cut short between its two renames (the record, what was there as .old, the copy, whatever it holds, still in
+    // .import/addons): what was there is put back, then the preparation starts over from it. The same from romfs/ picked.
+    for (const fs::path& pick : {in2, in2 / "romfs"}) {
+        fs::remove_all(aoc);
+        write_file(inside / "romfs" / "Model" / "a.bin", pattern(700, 3));
+        write_file(inside / "romfs" / "Layout" / "a.bin", pattern(40, 8));
+        write_text(aoc / "1000" / "keep.nsp", "mine");
+        const auto whole = tree(aoc / "1000", false);
+        fs::rename(aoc / "1000", aoc / "1000.old");
+        write_file(in2 / ".import" / "addons" / "1000" / "Model" / "half.bin", pattern(10, 1));
+        write_text(in2 / ".import" / "addons.swap", "1000 1000.old\n");
+        const std::string cmd = pick == in2 ? q(in2) : "--exefs " + q(in2 / "exefs") + " --romfs " + q(pick);
+        CHECK(sh(q(cli) + " " + cmd + in_place) == 0);
+        if (pick != in2) CHECK(fs::exists(aoc / "1000" / "keep.nsp"));  // put back; its add-ons are not in those picks
+        else check_folder(in2, in2, true, 1000, aoc / "1000.old" / "01006F80023273E8" / "romfs");
+        CHECK(tree(pick == in2 ? aoc / "1000.old" : aoc / "1000", false) == whole);
+        CHECK(!fs::exists(in2 / ".import" / "addons.swap") && !fs::exists(in2 / ".import" / "addons"));
+    }
+    // two add-ons, the source of one in the folder that the other's copy replaces: that folder is moved last, so cut
+    // short in between, both are still found; the log tells the order
+    struct Both { const char *holder, *first, *last, *first_id, *last_id; };
+    for (const Both& c : {Both{"1000", "300", "1000", "01006F800232712C", "01006F80023273E8"},
+                          Both{"300", "1000", "300", "01006F80023273E8", "01006F800232712C"}}) {
+        fs::remove_all(aoc);
+        write_file(aoc / c.holder / "a" / c.last_id / "romfs" / "Model" / "a.bin", pattern(700, 3));
+        write_file(aoc / c.holder / "b" / c.first_id / "romfs" / "Model" / "b.bin", pattern(300, 4));
+        write_text(aoc / c.holder / "keep.nsp", "mine");
+        const auto held = tree(aoc / c.holder, false);
+        prep::Options ob = base_options(in2, in2, tool);
+        ob.in_place = true;
+        r = run_prep(ob);
+        CHECK(r.last.rc == 0 && fs::exists(in2 / ".import" / "complete"));
+        const size_t one = r.log.find("aoc/" + std::string(c.first) + ": 1 files"),
+                     two = r.log.find("aoc/" + std::string(c.last) + ": 1 files");
+        CHECK(one != std::string::npos && two != std::string::npos && one < two);
+        CHECK(fs::exists(aoc / c.first / "Model" / "b.bin") && fs::exists(aoc / c.last / "Model" / "a.bin"));
+        CHECK(tree(aoc / (std::string(c.holder) + ".old"), false) == held);
+    }
+    // each one's source in the folder that the other's copy replaces: refused before anything is renamed
+    fs::remove_all(aoc);
+    write_file(aoc / "1000" / "x" / "01006F800232712C" / "romfs" / "Model" / "b.bin", pattern(300, 4));
+    write_file(aoc / "300" / "x" / "01006F80023273E8" / "romfs" / "Model" / "a.bin", pattern(700, 3));
+    const auto crossed = tree(aoc, false);
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 1 && tree(aoc, false) == crossed);
+    CHECK(!fs::exists(in2 / ".import" / "addons"));
+    // a swap cut short in a game folder below the pick (an emulator's dump folder): found from its RomFS, by the same
+    // command; the record of another game folder, above the one prepared, is not touched
+    const fs::path dump = work / "dump", dgame = dump / "01006F8002326000", dinside = dgame / "aoc" / "1000" / "01006F80023273E8";
+    make_inputs(dgame);
+    write_file(dinside / "romfs" / "Model" / "a.bin", pattern(700, 3));
+    write_file(dinside / "romfs" / "Layout" / "a.bin", pattern(40, 8));
+    const auto dwhole = tree(dgame / "aoc" / "1000", false);
+    fs::rename(dgame / "aoc" / "1000", dgame / "aoc" / "1000.old");
+    write_file(dgame / ".import" / "addons" / "1000" / "Model" / "half.bin", pattern(10, 1));
+    write_text(dgame / ".import" / "addons.swap", "1000 1000.old\n");
+    write_text(work / ".import" / "addons.swap", "1000 1000.old\n");
+    write_file(work / "aoc" / "1000.old" / "x.bin", pattern(10, 1));
+    write_file(work / ".import" / "addons" / "1000" / "x.bin", pattern(10, 1));
+    CHECK(sh(q(cli) + " " + q(dump) + in_place) == 0);
+    CHECK(fs::exists(dgame / "aoc" / "1000" / "Model" / "a.bin") && tree(dgame / "aoc" / "1000.old", false) == dwhole);
+    CHECK(!fs::exists(dgame / ".import" / "addons.swap"));
+    CHECK(fs::exists(work / ".import" / "addons.swap") && fs::exists(work / "aoc" / "1000.old") && !fs::exists(work / "aoc" / "1000"));
+    fs::remove_all(work / ".import");
+    fs::remove_all(work / "aoc");
+    // one that had ended (its copy no longer in .import/addons), or a record of something else: nothing is put back
+    for (const char* rec : {"1000 1000.old\n", "1000 ../1000.old\n", "x 1000.old\n", "1000 300.old\n", ""}) {
+        fs::remove_all(aoc);
+        fs::remove_all(in2 / ".import" / "addons");
+        write_file(aoc / "1000.old" / "Model" / "old.bin", pattern(10, 1));
+        write_text(in2 / ".import" / "addons.swap", rec);
+        if (std::string(rec) != "1000 1000.old\n") write_file(in2 / ".import" / "addons" / "1000" / "x", pattern(5, 1));
+        CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+        CHECK(!fs::exists(aoc / "1000") && fs::exists(aoc / "1000.old" / "Model" / "old.bin"));
+    }
+    // a copy left by a preparation cut short before its swap is never put in place
+    fs::remove_all(aoc);
+    write_file(in2 / ".import" / "addons" / "300" / "f.bin", pattern(10, 1));
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+    CHECK(!fs::exists(aoc / "300") && !fs::exists(in2 / ".import" / "addons"));
+    // the player's own <n>.new and <n>.part are never touched, also when one of them is picked
+    fs::remove_all(aoc);
+    write_file(aoc / "1000" / "stuff.bin", pattern(20, 1));
+    write_file(aoc / "1000.new" / "mine.bin", pattern(21, 1));
+    write_file(aoc / "1000.part" / "Model" / "a.bin", pattern(700, 3));
+    write_file(aoc / "1000.part" / "Layout" / "a.bin", pattern(40, 8));
+    const auto picked = tree(aoc / "1000.part", false);
+    CHECK(sh(q(cli) + " " + q(in2) + " --dlc " + q(aoc / "1000.part") + in_place) == 0);
+    CHECK(tree(aoc / "1000", false) == picked);
+    CHECK(tree(aoc / "1000.part", false) == picked && fs::file_size(aoc / "1000.new" / "mine.bin") == 21);
+    CHECK(fs::file_size(aoc / "1000.old" / "stuff.bin") == 20);
+    // a temporary copy of the preparation picked: refused before anything is deleted
+    fs::remove_all(aoc);
+    const fs::path temp = in2 / ".import" / "addons" / "1000";
+    write_file(temp / "Model" / "a.bin", pattern(700, 3));
+    CHECK(sh(q(cli) + " " + q(in2) + " --dlc " + q(temp) + in_place) == 1 && fs::exists(temp / "Model" / "a.bin"));
+    fs::remove_all(in2 / ".import" / "addons");
+    // an add-on in aoc/<n>/romfs, prepared twice
+    write_file(aoc / "1" / "romfs" / "Model" / "a.bin", pattern(700, 3));
+    write_file(aoc / "1" / "romfs" / "Layout" / "a.bin", pattern(40, 8));
+    for (int k = 0; k < 2; k++) {
+        CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+        check_folder(in2, in2, true, 1000, aoc / "1" / "romfs");
+    }
+    // what is not the add-on's, replaced by one picked, is kept
+    fs::remove_all(aoc);
+    write_file(aoc / "1000" / "MyStuff" / "unique.bin", pattern(60, 6));
+    CHECK(sh(q(cli) + " " + q(in2) + " --dlc " + q(hhp) + in_place) == 0);
+    check_folder(in2, in2, true, 1000, hhp);
+    CHECK(fs::file_size(aoc / "1000.old" / "MyStuff" / "unique.bin") == 60);
+    // an add-on deeper in aoc/1, prepared twice
+    fs::remove_all(aoc);
+    write_file(aoc / "1" / "dlc" / "01006F800232712C" / "romfs" / "f.bin", pattern(90, 5));
+    for (int k = 0; k < 2; k++) {
+        CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+        CHECK(tree(aoc / "300") == tree(aoc / "1" / "dlc" / "01006F800232712C" / "romfs"));
+    }
+    // a bad aoc/1000 beside a good aoc/1
+    fs::remove_all(aoc);
+    write_file(aoc / "1000" / "stuff.bin", pattern(20, 1));
+    write_file(aoc / "1" / "Model" / "a.bin", pattern(700, 3));
+    write_file(aoc / "1" / "Layout" / "a.bin", pattern(40, 8));
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+    check_folder(in2, in2, true, 1000, aoc / "1");
+    CHECK(fs::file_size(aoc / "1000.old" / "stuff.bin") == 20);
+#ifndef _WIN32
+    // aoc/1 a link to the player's folder: the link is renamed, never the folder
+    fs::remove_all(aoc);
+    const fs::path mine = work / "my-hhp";
+    write_file(mine / "Model" / "a.bin", pattern(700, 3));
+    fs::create_directories(aoc);
+    fs::create_directory_symlink(mine, aoc / "1");
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);
+    CHECK(fs::is_symlink(aoc / "1000") && !fs::is_symlink(aoc / "1") && fs::file_size(aoc / "1000" / "Model" / "a.bin") == 700);
+    CHECK(!fs::is_symlink(mine) && fs::file_size(mine / "Model" / "a.bin") == 700);
+    // aoc/ itself a link to the player's folder: nothing is written or renamed there
+    fs::remove_all(aoc);
+    const fs::path shared = work / "shared-aoc";
+    write_file(shared / "1000" / "stuff.bin", pattern(20, 1));
+    write_file(shared / "1" / "Model" / "a.bin", pattern(700, 3));
+    const auto linked = tree(shared, false);
+    fs::create_directory_symlink(shared, aoc);
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 1 && tree(shared, false) == linked);
+    fs::remove_all(shared / "1000");
+    CHECK(sh(q(cli) + " " + q(in2) + in_place) == 0);  // aoc/1 stays there, where the player reads it as 1000
+    CHECK(fs::file_size(shared / "1" / "Model" / "a.bin") == 700 && !fs::exists(shared / "1000"));
+    fs::remove(aoc);
+    if (geteuid() != 0) {  // aoc/ read-only: aoc/1 stays, where the player reads it as 1000
+        fs::remove_all(aoc);
+        write_file(aoc / "1" / "Model" / "a.bin", pattern(700, 3));
+        fs::permissions(aoc, fs::perms::owner_read | fs::perms::owner_exec);
+        rc = sh(q(cli) + " " + q(in2) + in_place);
+        fs::permissions(aoc, fs::perms::owner_all);
+        CHECK(rc == 0 && fs::file_size(aoc / "1" / "Model" / "a.bin") == 700);
+        CHECK(text(in2 / ".import" / "index.tsv").find("\taoc/1/Model/a.bin\n") != std::string::npos);
+    }
+#endif
 
     std::puts("folders named with accents (UTF-8 paths, Windows too): the API, then acnh_prepare GAME --in-place");
     const fs::path acc = work / kAccents, in3 = acc / "ACNH", hhp3 = acc / fs::path(u8"Cora\u00e7\u00e3o");
@@ -487,7 +683,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     oa.dlc_index = {1};
     r = run_prep(oa);
     CHECK(r.last.rc == 0 && r.last.out == s(fs::weakly_canonical(acc / "jogo")));
-    check_folder(in3, acc / "jogo", false, 1, hhp3);
+    check_folder(in3, acc / "jogo", false, 1000, hhp3);
     rc = sh(q(cli) + " " + q(in3) + " --in-place --platforms this --shader-tool " + q(tool));
     CHECK(rc == 0);
     check_folder(in3, in3, true, 0, {});

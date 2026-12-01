@@ -698,9 +698,16 @@ public class Prepare extends Activity {
         PT.put("prepare.dlc.other_title", "{} é o conteúdo de outro título ({}), não um conteúdo adicional do Animal "
                 + "Crossing: New Horizons");
         PT.put("prepare.dlc.unknown_index", "Pelo nome da pasta não dá para saber qual conteúdo adicional {} tem: ele "
-                + "é tomado como o conteúdo adicional 1 (Happy Home Paradise, o único pago do jogo). Se for outro, dê "
+                + "é tomado como o conteúdo adicional 1000 (Happy Home Paradise, o único pago do jogo). Se for outro, dê "
                 + "à pasta o nome do título dele (01006F8002327xxx)");
         PT.put("prepare.dlc.duplicate", "{} e {} são ambos o conteúdo adicional {}");
+        PT.put("prepare.dlc.kept", "{} já tem o conteúdo adicional {}: ela é mantida, e {} não é usada (para "
+                + "substituí-la, tire-a antes da pasta aoc)");
+        PT.put("prepare.dlc.no_model", "{} não tem os arquivos do Happy Home Paradise: escolha a pasta que tem a pasta "
+                + "Model logo dentro dela");
+        PT.put("prepare.dlc.left_out", "{} não tem os arquivos do Happy Home Paradise logo dentro dela (falta a pasta "
+                + "Model), por isso não é usada como o conteúdo adicional (os arquivos dela não são apagados). Se a pasta "
+                + "do jogo não tiver outra cópia dele, escolha de novo o RomFS do conteúdo adicional");
         PT.put("prepare.dlc.summary", "Conteúdo adicional {}: {} arquivos, {}");
     }
 }

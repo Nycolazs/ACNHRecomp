@@ -40,7 +40,9 @@ ACNHRecomp-Importer v1.0.7 (`src/nxcore_api.cpp`): its stages after the extracti
 
 `--in-place` (taken on its own when the RomFS already is the game folder's `romfs/`): the RomFS stays loose where it
 is, as the game folder's `romfs/` or `extract/romfs/`; `--out` defaults to the folder holding it. An add-on whose
-index its folder's name does not give (`01006F8002327xxx`, `aoc/<n>`) is add-on 1, Happy Home Paradise, with a note;
+index its folder's name does not give (`01006F8002327xxx`, `aoc/<n>`) is add-on 1000, Happy Home Paradise, with a note
+(add-on 1 is read as 1000: 0.11 and 0.12.0 wrote it there, and `aoc/1` is renamed; a folder in `aoc/` that a new copy
+replaces is kept as `aoc/<n>.old`);
 `--dlc DIR:index` chooses. `NX_PREPARE_SKIP_RECOMP=1` (tests): no recompile; the compile builds `gen/` as it is when
 there is one (`tools/make_fake_gen.py`'s stand-in).
 

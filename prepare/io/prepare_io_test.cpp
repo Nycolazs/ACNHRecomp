@@ -394,7 +394,7 @@ static void test_layouts() {
 
 static void test_dlc() {
     uint64_t id = 0;
-    CHECK(dlc_index_from_path("/home/x/yuzu/dump/01006F8002327001/romfs", &id) == 1 && id == 0x01006F8002327001ull);
+    CHECK(dlc_index_from_path("/home/x/yuzu/dump/01006F80023273E8/romfs", &id) == 1000 && id == 0x01006F80023273E8ull);
     CHECK(dlc_index_from_path("C:\\Games\\Happy Home Paradise [01006f800232700A]\\romfs") == 10);
     CHECK(dlc_index_from_path("/games/Happy Home Paradise [01006f800232700A]/romfs", &id) == 10);
     CHECK(dlc_index_from_path("/g/aoc/3") == 3);
@@ -407,13 +407,13 @@ static void test_dlc() {
     const fs::path ydump = g_tmp / "yuzu" / "dump";
     make_exefs(ydump / "01006F8002326000" / "exefs", g_ids["3.0.3"]);
     make_romfs(ydump / "01006F8002326000" / "romfs");
-    write_file(ydump / "01006F8002327001" / "romfs" / "Model" / "hhp.bin", pattern(500, 5));
+    write_file(ydump / "01006F80023273E8" / "romfs" / "Model" / "hhp.bin", pattern(500, 5));
     write_file(ydump / "0100000000010000" / "romfs" / "other.bin", pattern(50, 5));  // another game's dump
     ProbeResult r = probe({s(ydump)}, quiet());
     if (!r.ok) dump(r);
     CHECK(r.ok && r.layout == Layout::EmulatorDump && r.dlc.size() == 1);
-    CHECK(r.dlc.size() == 1 && r.dlc[0].index == 1 && r.dlc[0].files == 1 && r.dlc[0].bytes == 500);
-    CHECK(r.dlc.size() == 1 && r.dlc[0].path == s(ydump / "01006F8002327001" / "romfs"));
+    CHECK(r.dlc.size() == 1 && r.dlc[0].index == 1000 && r.dlc[0].files == 1 && r.dlc[0].bytes == 500);
+    CHECK(r.dlc.size() == 1 && r.dlc[0].path == s(ydump / "01006F80023273E8" / "romfs"));
     // The game's title folder picked: the add-on beside it found too.
     r = probe({s(ydump / "01006F8002326000")}, quiet());
     CHECK(r.ok && r.layout == Layout::Parent && r.dlc.size() == 1);
@@ -424,6 +424,7 @@ static void test_dlc() {
     make_romfs(g / "romfs");
     const fs::path hhp = g_tmp / "Happy Home Paradise", tid = g_tmp / "dl" / "01006F8002327002";
     write_file(hhp / "Layout" / "a.bin", pattern(10, 1));
+    write_file(hhp / "Model" / "a.bin", pattern(10, 2));
     write_file(tid / "Layout" / "b.bin", pattern(20, 1));
     ProbeOptions o = quiet();
     o.dlc = {s(hhp)};
@@ -431,11 +432,11 @@ static void test_dlc() {
     if (!r.ok) dump(r);
     CHECK(r.ok && r.layout == Layout::Parent && r.dlc.size() == 2);
     CHECK(r.has("prepare.dlc.unknown_index") && r.find("prepare.dlc.unknown_index")->severity == Severity::Warning);
-    CHECK(r.find("prepare.dlc.unknown_index")->text.find("add-on 1") != std::string::npos);
+    CHECK(r.find("prepare.dlc.unknown_index")->text.find("add-on 1000 ") != std::string::npos);
     bool idx2 = false, unknown = false;
-    for (const DlcInfo& d : r.dlc) idx2 |= d.index == 2 && d.path == s(tid), unknown |= d.index == 1 && d.path == s(hhp);
-    CHECK(idx2 && unknown);  // no index in its name: add-on 1, the game's one paid add-on
-    // The index the player chose, over the path's; two with no index are both add-on 1.
+    for (const DlcInfo& d : r.dlc) idx2 |= d.index == 2 && d.path == s(tid), unknown |= d.index == 1000 && d.path == s(hhp);
+    CHECK(idx2 && unknown);  // no index in its name: add-on 1000, the game's one paid add-on
+    // The index the player chose, over the path's; two with no index are both add-on 1000.
     o.dlc = {s(hhp), s(tid)};
     o.dlc_index = {3, 4};
     r = probe({s(g)}, o);
@@ -443,19 +444,140 @@ static void test_dlc() {
     CHECK(r.ok && r.dlc.size() == 2 && !r.has("prepare.dlc.unknown_index"));
     CHECK(r.dlc.size() == 2 && r.dlc[0].index == 3 && r.dlc[1].index == 4);
     const fs::path other = g_tmp / "Other DLC";
-    write_file(other / "Layout" / "c.bin", pattern(30, 3));
+    write_file(other / "Model" / "c.bin", pattern(30, 3));
     o.dlc = {s(hhp), s(other)};
     o.dlc_index = {};
     r = probe({s(g)}, o);
-    CHECK(!r.ok && r.has("prepare.dlc.duplicate") && args_are(r, "prepare.dlc.duplicate", {s(hhp), s(other), "1"}));
+    CHECK(!r.ok && r.has("prepare.dlc.duplicate") && args_are(r, "prepare.dlc.duplicate", {s(hhp), s(other), "1000"}));
     o.dlc_index = {-1, 2};
     CHECK(probe({s(g)}, o).ok);
-    // A game folder's aoc/<index>/.
+    // Add-on 1, as 0.11 and 0.12.0 named Happy Home Paradise: by its folder's name or chosen.
+    const fs::path named = g_tmp / "old" / "01006F8002327001";
+    write_file(named / "Model" / "d.bin", pattern(30, 4));
+    o.dlc = {s(named)};
+    o.dlc_index = {};
+    r = probe({s(g)}, o);
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000 && !r.has("prepare.dlc.unknown_index"));
+    o.dlc = {s(hhp)};
+    o.dlc_index = {1};
+    r = probe({s(g)}, o);
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000);
+    o.dlc_index = {};
+    // A game folder's aoc/<index>/: aoc/1 is read as 1000, and left out when there is an aoc/1000.
+    write_file(g / "aoc" / "300" / "Model" / "f.bin", pattern(30, 6));
     write_file(g / "aoc" / "1" / "Model" / "x.bin", pattern(30, 2));
     r = probe({s(g)}, quiet());
-    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1);
-    // The same index twice, another title's content, the game's own RomFS as an add-on, an empty one.
-    o.dlc = {s(ydump / "01006F8002327001")};
+    CHECK(r.ok && r.dlc.size() == 2);
+    bool free300 = false, old1 = false;
+    for (const DlcInfo& d : r.dlc)
+        free300 |= d.index == 300, old1 |= d.index == 1000 && d.path == s(g / "aoc" / "1");
+    CHECK(free300 && old1);
+    fs::remove_all(g / "aoc" / "300");
+    write_file(g / "aoc" / "1000" / "Model" / "x.bin", pattern(30, 2));
+    r = probe({s(g)}, quiet());
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000 && r.dlc[0].path == s(g / "aoc" / "1000"));
+    // Picked again, the game folder's own is kept, with a note.
+    const fs::path hhp_rom = ydump / "01006F80023273E8" / "romfs";
+    o.dlc = {s(ydump / "01006F80023273E8")};
+    r = probe({s(g)}, o);
+    if (!r.ok) dump(r);
+    CHECK(r.ok && !r.has("prepare.dlc.duplicate") && r.dlc.size() == 1 && r.dlc[0].path == s(g / "aoc" / "1000"));
+    CHECK(r.has("prepare.dlc.kept") && args_are(r, "prepare.dlc.kept", {s(g / "aoc" / "1000"), "1000", s(hhp_rom)}));
+    // The game folder's own without the add-on's files directly in it is left out, and the one picked is taken.
+    fs::remove_all(g / "aoc");
+    write_file(g / "aoc" / "1000" / "stuff" / "Model" / "x.bin", pattern(30, 2));
+    r = probe({s(g)}, quiet());
+    CHECK(r.ok && r.dlc.empty() && r.has("prepare.dlc.left_out"));
+    r = probe({s(g)}, o);
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].path == s(hhp_rom) && r.has("prepare.dlc.left_out"));
+    // A bad or empty aoc/1000 does not hide a good aoc/1; a good one does, whatever aoc/1 holds.
+    for (bool empty : {false, true}) {
+        fs::remove_all(g / "aoc");
+        if (empty)
+            fs::create_directories(g / "aoc" / "1000");
+        else
+            write_file(g / "aoc" / "1000" / "stuff.bin", pattern(30, 2));
+        write_file(g / "aoc" / "1" / "Model" / "x.bin", pattern(30, 2));
+        r = probe({s(g)}, quiet());
+        if (!r.ok) dump(r);
+        CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000 && r.dlc[0].path == s(g / "aoc" / "1"));
+        CHECK(r.has("prepare.dlc.left_out"));
+    }
+    fs::remove_all(g / "aoc");
+    write_file(g / "aoc" / "1000" / "Model" / "x.bin", pattern(30, 2));
+    fs::create_directories(g / "aoc" / "1");
+    r = probe({s(g)}, quiet());
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].path == s(g / "aoc" / "1000") && !r.has("prepare.dlc.left_out"));
+    // Its own with the RomFS as romfs/: the number is its folder's (1 is 1000), and a second one is no error.
+    fs::remove_all(g / "aoc");
+    write_file(g / "aoc" / "1" / "romfs" / "Model" / "x.bin", pattern(30, 2));
+    write_file(g / "aoc" / "300" / "romfs" / "f.bin", pattern(30, 7));
+    r = probe({s(g)}, quiet());
+    if (!r.ok) dump(r);
+    CHECK(r.ok && r.dlc.size() == 2 && !r.has("prepare.dlc.unknown_index"));
+    CHECK(r.dlc.size() == 2 && r.dlc[0].index == 300 && r.dlc[1].index == 1000);
+    write_file(g / "aoc" / "1000" / "Model" / "x.bin", pattern(30, 2));
+    r = probe({s(g)}, quiet());
+    if (!r.ok) dump(r);
+    CHECK(r.ok && r.dlc.size() == 2 && r.has("prepare.dlc.duplicate") == false);
+    bool flat = false;
+    for (const DlcInfo& d : r.dlc) flat |= d.index == 1000 && d.path == s(g / "aoc" / "1000");
+    CHECK(flat);
+    // aoc/1000 with no data (an empty Model folder) does not hide a good aoc/1.
+    fs::remove_all(g / "aoc");
+    fs::create_directories(g / "aoc" / "1000" / "Model");
+    write_file(g / "aoc" / "1" / "Model" / "x.bin", pattern(30, 2));
+    r = probe({s(g)}, quiet());
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].path == s(g / "aoc" / "1") && r.has("prepare.dlc.left_out"));
+    // One of its own directly in aoc/ comes before the same one deeper in another, in any order: no error.
+    fs::remove_all(g / "aoc");
+    write_file(g / "aoc" / "1" / "dlc" / "01006F800232712C" / "romfs" / "f.bin", pattern(30, 7));
+    write_file(g / "aoc" / "300" / "f.bin", pattern(30, 7));
+    r = probe({s(g)}, quiet());
+    if (!r.ok) dump(r);
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 300 && r.dlc[0].path == s(g / "aoc" / "300"));
+    // The RomFS deeper in aoc/1 (a folder above it was picked in 0.12.0) and in a picked folder, whatever its name.
+    fs::remove_all(g / "aoc");
+    const fs::path deep = g / "aoc" / "1" / "dlc" / "01006F80023273E8" / "romfs";
+    write_file(deep / "Model" / "x.bin", pattern(30, 2));
+    r = probe({s(g)}, quiet());
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000 && r.dlc[0].path == s(deep));
+    fs::remove_all(g / "aoc");
+    for (const char* name : {"My DLC", "01006F8002327001"}) {
+        const fs::path up = g_tmp / "up" / name, rom = up / "dlc" / "01006F80023273E8" / "romfs";
+        write_file(rom / "Model" / "x.bin", pattern(30, 2));
+        o.dlc = {s(up)};
+        r = probe({s(g)}, o);
+        if (!r.ok) dump(r);
+        CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000 && r.dlc[0].path == s(rom));
+        CHECK(!r.has("prepare.dlc.unknown_index"));
+    }
+    // Several add-ons in the picked folder: each by its title.
+    write_file(g_tmp / "up" / "My DLC" / "dlc" / "01006F800232712C" / "romfs" / "f.bin", pattern(30, 7));
+    o.dlc = {s(g_tmp / "up" / "My DLC")};
+    r = probe({s(g)}, o);
+    CHECK(r.ok && r.dlc.size() == 2 && r.dlc[0].index == 300 && r.dlc[1].index == 1000);
+    // A pick with the RomFS as its romfs/ is that one, whatever is beside it.
+    const fs::path withrom = g_tmp / "withrom";
+    write_file(withrom / "romfs" / "Model" / "x.bin", pattern(30, 2));
+    write_file(withrom / "extra" / "01006F800232712C" / "romfs" / "f.bin", pattern(30, 7));
+    o.dlc = {s(withrom)};
+    r = probe({s(g)}, o);
+    CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].index == 1000 && r.dlc[0].path == s(withrom / "romfs"));
+    // The same RomFS by two ways is one.
+    for (bool rom_first : {false, true}) {
+        o.dlc = {s(ydump / "01006F80023273E8"), s(hhp_rom)};
+        if (rom_first) std::swap(o.dlc[0], o.dlc[1]);
+        r = probe({s(g)}, o);
+        CHECK(r.ok && r.dlc.size() == 1 && r.dlc[0].path == s(hhp_rom));
+    }
+    // No Model folder and no title below: refused, never written as aoc/1000.
+    write_file(g_tmp / "nomodel" / "stuff" / "Model" / "x.bin", pattern(30, 2));
+    o.dlc = {s(g_tmp / "nomodel")};
+    r = probe({s(g)}, o);
+    CHECK(!r.ok && r.has("prepare.dlc.no_model") && r.dlc.empty());
+    // The same index picked twice, another title's content, the game's own RomFS as an add-on, an empty one.
+    o.dlc = {s(ydump / "01006F80023273E8"), s(hhp)};
     r = probe({s(g)}, o);
     CHECK(!r.ok && r.has("prepare.dlc.duplicate"));
     o.dlc = {s(ydump / "0100000000010000")};

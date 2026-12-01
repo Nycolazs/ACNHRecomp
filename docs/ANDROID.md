@@ -18,7 +18,7 @@ XCI are ever used.
 1. With your emulator, extract the ExeFS and the RomFS of your own copy of the game, with update 3.0.3 (Ryujinx:
    right-click the game, *Extract Data* > *ExeFS*, then *RomFS*; yuzu or Eden: *Dump RomFS*, and *Dump ExeFS* in the
    debug settings), into one folder as `exefs/` and `romfs/`; the add-on (Happy Home Paradise), extracted the same
-   way, as `aoc/1/` beside them or picked on the phone.
+   way, as `aoc/1000/` beside them or picked on the phone.
 2. Copy that folder to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
 3. Install `ACNHRecomp-<version>-android.apk` from the
    [releases](https://github.com/Nycolazs/ACNHRecomp/releases), open **Project Dodo**, choose *Choose the game folder*

@@ -768,6 +768,20 @@ void MountCacheStorage(CPU& c) {  // (name, int index)
 // ---- add-on content (DLC): aoc/<index>/, from the game folder (one RomFS folder per add-on) -------------------------
 // nn::aoc answers with the indexes found there, nn::fs::MountAddOnContent mounts one of them. Without the folder the
 // game sees no add-on content, as on a console that never bought any.
+// Happy Home Paradise is add-on 1000 (the game mounts DLC01: from it only). 0.11 and 0.12.0 prepared it as aoc/1: read
+// as 1000 when it holds its RomFS directly (its Model folder, not empty: with a RomFS deeper in it, the game would take the add-on
+// for owned and not find its files) and aoc/1000 does not; left out when aoc/1000 is the one used.
+constexpr int kHappyHomeIndex = 1000;
+
+fs::path aoc_dir(int index) {
+    const fs::path aoc = data_root() / "aoc", p = aoc / std::to_string(index);
+    auto has_model = [](const fs::path& d) {
+        std::error_code ec;
+        return fs::directory_iterator(d / "Model", ec) != fs::directory_iterator();
+    };
+    return index == kHappyHomeIndex && !has_model(p) && has_model(aoc / "1") ? aoc / "1" : p;
+}
+
 std::vector<int> aoc_indexes() {
     std::vector<int> out;
     std::error_code ec;
@@ -776,7 +790,10 @@ std::vector<int> aoc_indexes() {
         std::string n = utf8(e.path().filename());
         if (!n.empty() && n.find_first_not_of("0123456789") == std::string::npos) out.push_back(std::stoi(n));
     }
+    if (std::error_code e2; fs::is_directory(aoc_dir(kHappyHomeIndex), e2))
+        std::replace(out.begin(), out.end(), 1, kHappyHomeIndex);
     std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
 }
 
@@ -806,7 +823,7 @@ void QueryMountAddOnContentCacheSize(CPU& c) {  // Result (size_t*, int index)
 
 void MountAddOnContent(CPU& c) {  // Result (const char* name, int index, void* cache, size_t)
     std::lock_guard lk(g_fs);
-    fs::path p = data_root() / "aoc" / std::to_string(int(c.x[1]));
+    fs::path p = aoc_dir(int(c.x[1]));
     std::error_code ec;
     if (!fs::is_directory(p, ec)) {
         log("aoc: MountAddOnContent(%d): not imported", int(c.x[1]));

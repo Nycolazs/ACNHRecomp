@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
     Kind k = Kind::Mod;
     CHECK(classify_file(folder, k) && k == Kind::Game);
     BuildContents bc = build_contents(folder);
-    CHECK(bc.version == "3.0.3" && bc.addons.size() == 1 && bc.addons[0].index == 1 && bc.addons[0].files == 2);
+    CHECK(bc.version == "3.0.3" && bc.addons.size() == 1 && bc.addons[0].index == 1000 && bc.addons[0].files == 2);
     Build b;
     const char* why = find_build(folder, b);
     if (!player.empty()) CHECK(why && std::string(why) == "launcher.reason.no_game_lib");  // no library for here

@@ -55,7 +55,7 @@ const char* kUsage =
     "                      ExeFS and the RomFS, in either order\n"
     "  --exefs DIR         the extracted ExeFS (main, sdk, subsdk0, main.npdm)\n"
     "  --romfs DIR         the extracted RomFS (Shader/, Bcsv/, ...)\n"
-    "  --dlc DIR[:index]   add-on content's RomFS (Happy Home Paradise: index 1, the default when its folder's name\n"
+    "  --dlc DIR[:index]   add-on content's RomFS (Happy Home Paradise: index 1000, the default when its folder's name\n"
     "                      does not say); repeatable\n"
     "  --out DIR           the game folder (an empty folder, or one prepared before)\n"
     "  --platforms LIST    this (default), all, or a list of linux-x64, windows-x64, macos-arm64, android-arm64\n"
