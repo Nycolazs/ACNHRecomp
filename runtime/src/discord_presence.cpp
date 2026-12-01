@@ -8,7 +8,7 @@
 //
 // config.ini, [discord]: enabled (default 1; the settings' Discord page, applied within 2 s), client_id (the Application ID of a Discord application, default
 // ACNHRecomp's: its name is what Discord shows), island (the island's name; else the save's), hemisphere
-// (north / south), large_image (default "acnh")
+// (north / south), large_image (default kEmblem)
 // and the small images winter, spring, summer, autumn (defaults: those names): Rich Presence art assets of that
 // application, or image URLs. trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts
 // are in the settings screen's language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within
@@ -273,6 +273,9 @@ std::string activity_json(const Settings& s, int64_t start) {
     return j;
 }
 
+// The project's emblem, which Discord fetches. At a tag: what the link shows doesn't change by itself.
+constexpr const char* kEmblem = "https://raw.githubusercontent.com/Nycolazs/ProjectDodo/v0.12.0/assets/acnhrecomp.png";
+
 void presence_thread(Settings s) {
     const int64_t start = std::chrono::duration_cast<std::chrono::seconds>(
                               std::chrono::system_clock::now().time_since_epoch()).count();
@@ -358,7 +361,7 @@ void discord_presence_start() {
     s.client_id = config_get("discord.client_id", "1570205908682936351");  // the ACNHRecomp Discord application
     if (s.client_id.empty()) return;
     s.island = config_get("discord.island");  // else the save's landname.dat (island_name)
-    s.large_image = config_get("discord.large_image", "acnh");
+    s.large_image = config_get("discord.large_image", kEmblem);
     std::string hemi = config_get("discord.hemisphere", "north");
     s.south = hemi == "south" || hemi == "sud";
     g_place_trace = config_get_bool("discord.trace", false);
