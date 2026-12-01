@@ -32,13 +32,16 @@
 #include <cerrno>
 #include <cmath>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define VK_NO_PROTOTYPES
@@ -54,8 +57,10 @@
 #include "nfp_host.h"
 #include "platform.h"
 #include "config.h"
+#include "driver_trial.h"
 #include "platform_android.h"
 #include "ui/amiibo_importer.h"
+#include "ui/i18n.h"
 #include "ui/ui.h"
 
 #ifndef MAP_FIXED_NOREPLACE
@@ -67,6 +72,9 @@ void boot();
 }
 
 namespace nx::plat {
+
+void driver_trial_left();     // the GPU driver's trial, with load_vulkan
+void driver_trial_picture();
 
 std::string g_native_lib_dir;  // ApplicationInfo.nativeLibraryDir: Turnip and libadrenotools' hooks
 std::string g_cache_dir;       // the app's own internal folder
@@ -150,6 +158,7 @@ void start_thread(ThreadFn fn, void* arg, size_t stack_size) {
 
 void exit_thread() { pthread_exit(nullptr); }
 void exit_process(int code) {
+    if (code == 0) driver_trial_left();
     nx::log_flush();
     _exit(code);
 }
@@ -693,7 +702,7 @@ void* create_window() {
 
 void release_window(void* w) { ANativeWindow_release(static_cast<ANativeWindow*>(w)); }
 // The window is shown from the start here (the launcher's hand-over, NX_WINDOW_RECT, is Windows only).
-void picture_shown() {}
+void picture_shown() { driver_trial_picture(); }
 uint64_t wait_vblank() { return 0; }  // no display vblank to wait on here: hle_vi.cpp keeps its timed tick
 uint64_t display_generation() { return 0; }
 
@@ -898,8 +907,61 @@ bool driver_finds_gpu(void* gipa_ptr) {
     return n > 0;
 }
 
+// The trial of a driver chosen in the settings (driver_trial.h). It ends kTrialTime after the first picture; a start
+// that the player ended or left for another app before then doesn't count.
+constexpr auto kTrialTime = std::chrono::seconds(20);
+std::mutex g_trial_mu;
+std::unique_ptr<nx::DriverTrial> g_trial;  // null: none, or it ended
+std::string g_trial_notice;                // the driver was changed: told once there is a picture
+
+std::string custom_driver_id() {
+    const std::string so = custom_driver_file();
+    struct stat st {};
+    if (so.empty() || stat(so.c_str(), &st) != 0) return "";
+    return "custom:" + std::filesystem::path(so).filename().string() + ":" + std::to_string(st.st_size) + ":" +
+           std::to_string(st.st_mtime);
+}
+
+// The driver to load: `pick`, or another one when it ended the game too early too many times.
+std::string driver_trial_start(const std::string& pick) {
+    if (g_cache_dir.empty()) return pick;
+    const std::string custom = custom_driver_id();
+    std::lock_guard lk(g_trial_mu);
+    g_trial = std::make_unique<nx::DriverTrial>(g_cache_dir + "/driver_trial.txt");
+    const std::string to = g_trial->start(pick == "custom" && !custom.empty() ? custom : pick, custom);
+    if (!g_trial->on_trial()) g_trial.reset();
+    if (to.empty()) return pick;
+    nx::log("vulkan: the game ended early %d times in a row with video.gpu_driver = %s: %s instead",
+            nx::DriverTrial::kStarts, pick.c_str(), to.c_str());
+    nx::config_set("video.gpu_driver", to);
+    if (!nx::config_save()) nx::log("vulkan: config.ini could not be saved");
+    g_trial_notice = nx::ui::tr("video.gpu_driver.recovered");
+    return to;
+}
+
+void driver_trial_left() {
+    std::lock_guard lk(g_trial_mu);
+    if (g_trial) g_trial->left(), g_trial.reset();
+}
+
+void driver_trial_picture() {
+    std::string notice;
+    {
+        std::lock_guard lk(g_trial_mu);
+        notice.swap(g_trial_notice);
+        if (g_trial)
+            std::thread([] {
+                std::this_thread::sleep_for(kTrialTime);
+                std::lock_guard lk(g_trial_mu);
+                if (g_trial) g_trial->worked(), g_trial.reset();
+            }).detach();
+    }
+    if (!notice.empty()) nx::ui::ui_notice(notice);
+}
+
 void* load_vulkan() {
-    std::string pick = std::getenv("NX_GPU_DRIVER") ? std::getenv("NX_GPU_DRIVER") : nx::config_get("video.gpu_driver", "auto");
+    const char* env = std::getenv("NX_GPU_DRIVER");
+    std::string pick = env ? env : driver_trial_start(nx::config_get("video.gpu_driver", "auto"));
     char vk[PROP_VALUE_MAX] = {};
     __system_property_get("ro.hardware.vulkan", vk);
     const std::string turnip = g_native_lib_dir + "/libvulkan_freedreno.so";
@@ -1322,6 +1384,7 @@ void on_cmd(android_app* app, int32_t cmd) {
             input_lost();
             break;
         case APP_CMD_PAUSE:  // home, app switcher, screen off: the game holds (no window), so does its sound
+            nx::plat::driver_trial_left();  // Android or the player may end the app from there: no fault of the driver
             audio_pause(true);
             rumble_resumed(false);
             input_lost();

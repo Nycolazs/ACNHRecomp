@@ -214,7 +214,10 @@ Benchmarks: `NX_TIME_OFFSET=<seconds>` in `config.txt` moves the game's clock, f
 ## GPU driver
 
 *Settings > Video > GPU driver* (`video.gpu_driver` in `config.ini`, `NX_GPU_DRIVER` in `config.txt`) chooses the
-Vulkan driver; it applies after a restart:
+Vulkan driver; it applies after a restart. If the game ends by itself two starts in a row before it has run for 20
+seconds with another driver (from its first picture), it goes back to the last driver that worked, or to Automatic, and
+says so. Leaving the game or going to another app doesn't count, and neither does `NX_GPU_DRIVER`. A driver that only
+shows a black screen, or fails later, has to be changed by hand:
 
 - **Automatic** (default): the bundled Turnip on Adreno 6xx/7xx; the phone's own driver on Adreno 8xx (the bundled
   Turnip draws only noise there), on Mali and on Xclipse.
