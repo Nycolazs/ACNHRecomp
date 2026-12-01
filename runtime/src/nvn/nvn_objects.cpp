@@ -76,7 +76,6 @@ MemoryPool* pool_at_gpu(uint64_t gpu, uint64_t* offset) {
     MemoryPool* p = b ? (*b)[(gpu >> kPageBits) & ((1ull << (kBlockBits - kPageBits)) - 1)].load(std::memory_order_acquire)
                       : nullptr;
     if (!p || gpu - p->gpu >= p->size) return nullptr;
-    p->mark_replayed();
     if (offset) *offset = gpu - p->gpu;
     return p;
 }
@@ -128,16 +127,8 @@ void MemoryPoolInitialize(CPU& c) {
     c.x[0] = 1;
 }
 
-// The console's driver does not wait here (it unlinks the pool and unmaps it): the game frees what no submit uses any
-// more, and frees the storage right after. Waiting for the submit in flight cost ACNH's main thread ~12 ms at each model
-// it destroyed (main+38d38c0, 3.0.3; every ~9 frames on the island), for pools that submit did not use. Still waited for:
-// a pool the last submits used, and zero copy's, whose storage is remapped here. NX_POOL_WAIT=1: every pool.
 void MemoryPoolFinalize(CPU& c) {
-    static const bool always = std::getenv("NX_POOL_WAIT") != nullptr;
-    const auto* pool = get<MemoryPool>(c.x[0]);
-    if (always || !pool || pool->zc_buffer ||
-        !unused_by_submits(std::max(pool->replayed.load(std::memory_order_relaxed), command_memory_used(pool->gpu, pool->size))))
-        wait_submits_so_far(kWaitFinalize);
+    wait_submits_so_far(kWaitFinalize);  // a submit replayed on another thread may still read it
     worker_finish();                    // the replay thread may still read it
     gpu_wait(gpu_write_back_serial());  // NX_ASYNC_GPU: no compute result lands in freed memory
     if (auto* p = get<MemoryPool>(c.x[0])) pool_unregister(p), command_memory_released(p->gpu, p->size), zero_copy_release(*p);

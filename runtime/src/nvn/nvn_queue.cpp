@@ -129,13 +129,6 @@ uint64_t submits_called() {
 // MemoryPoolInvalidateMappedRange / Finalize (nvn_objects.cpp): the CPU reads or frees what submits made so far use.
 void wait_submits_so_far(int site) { wait_submits(submits_called(), site); }
 
-// Always false with the replay thread, where several submits can be queued.
-bool unused_by_submits(uint64_t last_use) {
-    if (worker_last()) return false;
-    std::lock_guard lk(g_sub_lock);
-    return submits_past(last_use, g_sub_called, g_sub_done);
-}
-
 namespace {
 
 // ---- syncs ------------------------------------------------------------------------------------------------------
@@ -257,15 +250,13 @@ void QueueSubmitCommands(CPU& c) {  // (NVNqueue*, int count, const NVNcommandHa
     // NX_DEFERRED_SNAPSHOT=1: read the Deferred arrays here; by default they are read when the submit is replayed.
     static const bool snap = std::getenv("NX_DEFERRED_SNAPSHOT") != nullptr;
     auto deferred = snap ? std::make_shared<const DeferredValues>(deferred_snapshot(lists)) : nullptr;
-    uint64_t seq;
     {
         std::lock_guard lk(g_sub_lock);
-        seq = ++g_sub_called;
+        g_sub_called++;
     }
     tl("submit-call");
-    worker_run([seq, lists = std::move(lists), deferred, scale = uw_wanted_generation(), cam = temporal_submit()] {
+    worker_run([lists = std::move(lists), deferred, scale = uw_wanted_generation(), cam = temporal_submit()] {
         tl("replay>");
-        g_replaying.store(seq, std::memory_order_relaxed);
         uw_allow(scale);  // the screen scale this frame was recorded for (nvn_ultrawide.cpp)
         temporal_allow(cam);  // the camera it was drawn with (nvn_temporal.cpp)
         gpu_submit(lists, deferred);

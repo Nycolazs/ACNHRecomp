@@ -170,15 +170,6 @@ T* get(uint64_t guest) {
 void defer_object(std::unique_ptr<Object> o);
 void drain_objects();
 enum { kWaitSync, kWaitFinish, kWaitInvalidate, kWaitFinalize, kWaitSites };  // nvn_queue.cpp's wait sites
-// Whether what submit `last_use` was the last to use can go without waiting: at most one submit is in flight, and neither
-// it so far nor the one before used it.
-constexpr bool submits_past(uint64_t last_use, uint64_t called, uint64_t done) {
-    return called - done <= 1 && last_use + 1 < called;
-}
-static_assert(submits_past(8, 10, 9) && submits_past(0, 10, 9) && submits_past(8, 10, 10));
-static_assert(!submits_past(10, 10, 9) && !submits_past(9, 10, 9) && !submits_past(8, 10, 8) && !submits_past(0, 1, 0));
-bool unused_by_submits(uint64_t last_use);  // nvn_queue.cpp
-uint64_t command_memory_used(uint64_t gpu, uint64_t size);  // nvn_cmd.cpp: the last submit that used a list in it
 void wait_submits_so_far(int site);  // nvn_queue.cpp: until the submits made so far were replayed (DEBUG.md #59)
 bool cpu_read_after_write_backs(const uint8_t* p, uint64_t size);  // nvn_frames.cpp: the game reads a late write-back's bytes
 
@@ -208,13 +199,7 @@ inline void destroy(uint64_t guest) {
 
 // ---- memory ---------------------------------------------------------------------------------------------------
 
-inline std::atomic<uint64_t> g_replaying{0};  // the submit being replayed, or the last one (nvn_queue.cpp)
 struct MemoryPool : Object {
-    std::atomic<uint64_t> replayed{0};  // g_replaying when a replay last read it
-    void mark_replayed() {  // asked for every buffer bound: the line is written once a submit
-        const uint64_t s = g_replaying.load(std::memory_order_relaxed);
-        if (replayed.load(std::memory_order_relaxed) != s) replayed.store(s, std::memory_order_relaxed);
-    }
     uint64_t memory = 0;  // guest (= host) address of the storage the game gave; 0 for a virtual pool
     uint64_t size = 0;
     uint32_t flags = 0;
