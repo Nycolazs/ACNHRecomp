@@ -12,7 +12,8 @@ public:
     enum class Result {
         Held,
         Busy,         // another program has it
-        Unsupported,  // this folder can't have locks (some network and card file systems), or can't be written
+        Unsupported,  // this folder can't have locks (some network and card file systems), or can't be written at all
+        Failed,       // it should work, but didn't (error()): not known to be alone
     };
     SaveLock() = default;
     SaveLock(const SaveLock&) = delete;
@@ -23,9 +24,11 @@ public:
     // the same program counts as another's.
     Result take(const std::string& data_root, bool shared, int wait_ms);
     void release();
+    const std::string& error() const { return error_; }  // after Failed
 
 private:
     intptr_t handle_ = -1;
+    std::string error_;
 };
 
 }  // namespace nx

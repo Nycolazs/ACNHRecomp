@@ -426,6 +426,35 @@ int main() {
             fs::permissions(w.profiles, fs::perms::owner_all);
             CHECK(w.has("B 5") && w.has("A 1") && what(w.live) == "B 5");
             CHECK(w.activate("default") && what(w.live) == "A 1" && w.has("B 5"));
+            // The island in play can't be put back in its place: nothing else changes, also when there is a copy of it.
+            for (const char* copy : {"B 1", "B 5", ""}) {
+                World v;
+                v.two();
+                CHECK(v.ensure());  // makes save.lock
+                fs::remove_all(v.copy("island-2"));
+                if (*copy) save(v.copy("island-2"), "B", copy[2] - '0');
+                fs::rename(v.live, v.old());
+                fs::permissions(v.user, fs::perms::owner_read | fs::perms::owner_exec);
+                CHECK(st::missing_in_play(v.r) && sp::switch_pending(v.r) && !st::recover(v.r));
+                for (int i = 0; i < 2; i++) CHECK(!v.ensure() && !v.err.empty() && !v.activate("default"));
+                CHECK(what(v.old()) == "B 5" && !fs::exists(v.live) && !fs::exists(v.user / "replaced"));
+                fs::permissions(v.user, fs::perms::owner_all);
+                CHECK(v.ensure() && what(v.live) == "B 5" && !sp::switch_pending(v.r) && !fs::exists(v.old()));
+            }
+            // A lock that can't be opened isn't one that the folder can't have.
+            {
+                World v;
+                v.two();
+                CHECK(v.ensure());
+                const fs::path lock = v.user / "save.lock";
+                fs::permissions(lock, fs::perms::none);
+                nx::SaveLock l;
+                CHECK(l.take(v.r, true, 0) == nx::SaveLock::Result::Failed && !l.error().empty());
+                CHECK(!v.activate("default") && v.err.find("save.lock") != std::string::npos && what(v.live) == "B 5");
+                CHECK(v.ensure());  // nothing to settle
+                fs::permissions(lock, fs::perms::owner_all);
+                CHECK(v.activate("default"));
+            }
             // A folder or a file in a save that can't be read isn't a save that isn't whole.
             for (const fs::path& part : {fs::path("Villager0"), fs::path("main.dat")})
                 for (bool target : {false, true}) {

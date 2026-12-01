@@ -104,11 +104,7 @@ bool flat_save(const fs::path& d, std::string* why) { return save_storage::flat_
 bool copy_tree(const fs::path& src, const fs::path& dst, std::string* error) {
     return save_storage::copy_tree(src, dst, error);
 }
-bool non_empty_dir(const fs::path& d) { return save_storage::non_empty_dir(d); }
 void recover() { save_storage::recover(plat::data_root()); }
-bool swap_in(const fs::path& staging, std::string* error) {
-    return save_storage::swap_in(plat::data_root(), staging, error);
-}
 
 std::string stamp(const char* fmt) {
     std::time_t t = std::time(nullptr);
@@ -467,7 +463,11 @@ std::vector<std::string> backups_sorted(const fs::path& dir) {
 // older automatic ones, so a run of automatic backups never pushes out the player's own.
 std::string backup_locked(std::string* error, bool automatic = false) {
     fs::path dir = device_dir();
-    if (!non_empty_dir(dir)) return set(error, "no save to back up"), std::string();
+    switch (save_storage::holds(dir)) {
+        case save_storage::Holds::Nothing: return set(error, "no save to back up"), std::string();
+        case save_storage::Holds::Unknown: return set(error, "the save can't be read"), std::string();
+        case save_storage::Holds::Files: break;
+    }
     std::error_code ec;
     const fs::path bdir = backups_dir();
     fs::create_directories(bdir, ec);
@@ -486,11 +486,18 @@ std::string backup_locked(std::string* error, bool automatic = false) {
         fs::remove_all(tmp, ec);
         return std::string();
     }
+    if (!save_storage::same_tree(dir, tmp)) {
+        fs::remove_all(tmp, ec);
+        return set(error, "the backup isn't the same as the save (is the game saving?)"), std::string();
+    }
+    if (!save_storage::sync_tree(tmp, error)) return fs::remove_all(tmp, ec), std::string();
     fs::rename(tmp, final_path, ec);
     if (ec) {
         fs::remove_all(tmp, ec);
         return set(error, "cannot finish the backup: " + ec.message()), std::string();
     }
+    for (const fs::path& d : {bdir, backups_root(), user_dir()})
+        if (!save_storage::sync_dir(d, error)) return std::string();
     std::string name = utf8(bdir.filename()) + "/" + utf8(final_path.filename());
     size_t kept = 0;
     for (const std::string& n : backups_sorted(bdir))
@@ -518,8 +525,9 @@ std::vector<std::string> all_backups() {
 }
 
 // Stages `from` (folder or zip) next to device_save, backs the current save up, swaps the staged one in.
-bool import_locked(const fs::path& from, std::string* error) {
-    recover();
+bool import_locked(const fs::path& from, std::string* error, bool* changed) {
+    const std::string data_root = plat::data_root();
+    if (!save_storage::recover(data_root, error)) return false;
     fs::path staging = u8(utf8(device_dir()) + ".new");
     std::error_code ec;
     fs::create_directories(user_dir(), ec);
@@ -535,16 +543,34 @@ bool import_locked(const fs::path& from, std::string* error) {
         // Importing the save onto itself would copy it into its own staging copy and then delete it.
         if (fs::equivalent(root, device_dir(), ec)) return set(error, "this is the current save"), false;
         if (!copy_tree(root, staging, error)) return fs::remove_all(staging, ec), false;
+        if (!save_storage::same_tree(root, staging)) {
+            fs::remove_all(staging, ec);
+            return set(error, "the copy of the save isn't the same as it"), false;
+        }
     }
     if (!flat_save(staging, error)) return fs::remove_all(staging, ec), false;
-    if (non_empty_dir(device_dir())) {
+    if (save_storage::check_save(staging) != save_storage::Save::Whole) {
+        fs::remove_all(staging, ec);
+        return set(error, "the copy of the save can't be read"), false;
+    }
+    if (!save_storage::sync_tree(staging, error)) return fs::remove_all(staging, ec), false;
+    // Only a folder known to be empty needs no backup. The save that was in play is then compared with it, and only
+    // deleted when it is the same: the backup may be pruned, and the game may have saved meanwhile.
+    std::vector<fs::path> copies;
+    if (save_storage::holds(device_dir()) != save_storage::Holds::Nothing) {
         std::string berr;
-        if (backup_locked(&berr).empty()) {
+        const std::string backup = backup_locked(&berr);
+        if (backup.empty()) {
             fs::remove_all(staging, ec);
             return set(error, "cannot back up the current save: " + berr), false;
         }
+        copies.push_back(backups_root() / u8(backup));
     }
-    if (!swap_in(staging, error)) return fs::remove_all(staging, ec), false;
+    const save_storage::Swap swap = save_storage::swap_in(data_root, staging, error);
+    if (swap != save_storage::Swap::Unchanged && changed) *changed = true;
+    if (swap != save_storage::Swap::Swapped) return fs::remove_all(staging, ec), false;
+    std::string left;
+    if (!save_storage::settle_old(data_root, copies, &left)) log("saves: %s", left.c_str());  // the next start does
     log("saves: imported %s", utf8(from).c_str());
     return true;
 }
@@ -792,10 +818,10 @@ bool looks_like_acnh_save(const std::string& dir, std::string* why) {
     }
 }
 
-bool import_save(const std::string& from, std::string* error) {
+bool import_save(const std::string& from, std::string* error, bool* changed) {
     try {
         std::lock_guard lk(g_lock);
-        return import_locked(u8(from), error);
+        return import_locked(u8(from), error, changed);
     } catch (...) {
         set(error, "unexpected error");
         return false;
@@ -860,7 +886,7 @@ std::vector<std::string> list_backups() {
     }
 }
 
-bool restore_backup(const std::string& name, std::string* error) {
+bool restore_backup(const std::string& name, std::string* error, bool* changed) {
     try {
         std::lock_guard lk(g_lock);
         // "<island folder>/<backup>", as list_backups gives them: nothing that could leave user/backups.
@@ -874,7 +900,7 @@ bool restore_backup(const std::string& name, std::string* error) {
         if (!is_dir(p)) return set(error, "backup not found: " + name), false;
         // The backup is staged before the current save is backed up, so the pruning that follows that backup cannot
         // delete the one being restored.
-        return import_locked(p, error);
+        return import_locked(p, error, changed);
     } catch (...) {
         set(error, "unexpected error");
         return false;

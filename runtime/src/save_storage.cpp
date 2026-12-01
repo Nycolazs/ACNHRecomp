@@ -154,7 +154,11 @@ bool new_kept(const std::string& data_root, const std::string& label, fs::path& 
     const std::string name = label + "-" + std::to_string((long long)std::time(nullptr)) + "-";
     for (int n = 1; n < 10000; n++) {
         kept = root / u8_path(name + std::to_string(n));
-        if (fs::create_directory(kept, ec)) return true;  // false, with no error, when it is there already
+        if (fs::create_directory(kept, ec)) {
+            if (sync_dir(root, error) && sync_dir(root.parent_path(), error)) return true;  // before anything is in it
+            return fs::remove(kept, ec), false;
+        }
+        // false, with no error, when it is there already
         if (ec) return set_err(error, "cannot create " + path_utf8(kept) + ": " + ec.message()), false;
     }
     return set_err(error, "cannot keep the save that would be replaced"), false;
@@ -173,25 +177,48 @@ bool move_tree(const fs::path& from, const fs::path& to, std::string* error) {
         return set_err(error, "the copy of " + path_utf8(from) + " isn't the same as it: nothing was changed"), false;
     }
     if (!sync_tree(to, error) || !sync_dir(to.parent_path(), error)) return false;
-    if (remove_all_quiet(from)) return true;
-    return set_err(error, "cannot remove " + path_utf8(from) + " (a copy is in " + path_utf8(to) + ")"), false;
+    const fs::path gone = fs::path(from) += ".moved";
+    remove_all_quiet(gone);
+    fs::rename(from, gone, ec);  // in one step: never a part of it in its place
+    if (ec) {
+        remove_all_quiet(to);
+        return set_err(error, "cannot move " + path_utf8(from) + " aside: " + ec.message()), false;
+    }
+    remove_all_quiet(gone);
+    return sync_dir(from.parent_path(), error);
 }
 
 }  // namespace
 
-void recover(const std::string& data_root) {
+bool missing_in_play(const std::string& data_root) {
+    std::error_code ec;
+    const fs::file_type live = fs::status(device_dir(data_root), ec).type();
+    return live == fs::file_type::not_found && holds(old_dir(data_root)) != Holds::Nothing;
+}
+
+bool recover(const std::string& data_root, std::string* error) {
+    if (!missing_in_play(data_root)) return true;
     const fs::path dir = device_dir(data_root), old = old_dir(data_root);
     std::error_code ec;
-    if (fs::status(dir, ec).type() != fs::file_type::not_found || !is_dir(old)) return;
     fs::rename(old, dir, ec);
-    if (ec) return log("save_storage: cannot restore %s: %s", path_utf8(dir).c_str(), ec.message().c_str());
+    if (missing_in_play(data_root)) {
+        const std::string why = "cannot put " + path_utf8(old) + " (the island in play) back in its place" +
+                                (ec ? ": " + ec.message() : std::string()) + ". Nothing else was changed";
+        log("save_storage: %s", why.c_str());
+        return set_err(error, why), false;
+    }
     sync_dir(dir.parent_path(), nullptr);
     log("save_storage: restored %s after an interrupted swap", path_utf8(dir).c_str());
+    return true;
 }
 
 bool settle_old(const std::string& data_root, const std::vector<fs::path>& copies, std::string* error) {
     const fs::path dir = device_dir(data_root), old = old_dir(data_root);
     std::error_code ec;
+    if (fs::status(dir, ec).type() != fs::file_type::directory && holds(old) != Holds::Nothing) {
+        // It is the island in play: recover()'s, also when there is a copy of it.
+        return set_err(error, path_utf8(dir) + " can't be read, and " + path_utf8(old) + " stays: nothing was changed"), false;
+    }
     switch (holds(old)) {
         case Holds::Unknown:
             return set_err(error, "cannot read " + path_utf8(old) + ": nothing was changed"), false;
@@ -212,27 +239,36 @@ bool settle_old(const std::string& data_root, const std::vector<fs::path>& copie
     return true;
 }
 
-bool swap_in(const std::string& data_root, const fs::path& staging, std::string* error, bool leave_old) {
+Swap swap_in(const std::string& data_root, const fs::path& staging, std::string* error) {
     const fs::path dir = device_dir(data_root), old = old_dir(data_root);
-    recover(data_root);
-    if (!settle_old(data_root, {}, error)) return false;
+    if (!recover(data_root, error) || !settle_old(data_root, {}, error)) return Swap::Unchanged;
     std::error_code ec;
+    const auto there = [](const fs::path& p) {
+        std::error_code e2;
+        return fs::status(p, e2).type() != fs::file_type::not_found;
+    };
     const fs::file_type now = fs::status(dir, ec).type();
-    const bool had = now != fs::file_type::not_found;
-    if (had && (ec || now != fs::file_type::directory)) return set_err(error, "cannot read " + path_utf8(dir)), false;
+    if (now != fs::file_type::not_found && now != fs::file_type::directory)
+        return set_err(error, "cannot read " + path_utf8(dir)), Swap::Unchanged;
+    const bool had = now == fs::file_type::directory;
+    // A rename can fail after it was done (a network drive): what is there now says it.
+    const auto undo = [&] {
+        if (!had) return there(dir) ? Swap::Unknown : Swap::Unchanged;
+        std::error_code e2;
+        if (!there(dir) && there(old)) fs::rename(old, dir, e2);
+        return there(dir) && !there(old) ? Swap::Unchanged : Swap::Unknown;
+    };
     if (had) {
         fs::rename(dir, old, ec);
-        if (ec) return set_err(error, "cannot move the current save aside: " + ec.message()), false;
+        if (ec && (there(dir) || !there(old)))
+            return set_err(error, "cannot move the current save aside: " + ec.message()), undo();
     }
     fs::rename(staging, dir, ec);
-    if (ec) {
-        std::error_code e2;
-        if (had) fs::rename(old, dir, e2);
-        return set_err(error, "cannot move the new save in: " + ec.message()), false;
-    }
-    if (!sync_dir(dir.parent_path(), error)) return false;
-    if (!leave_old) remove_all_quiet(old);
-    return true;
+    if (ec && (there(staging) || !there(dir)))
+        return set_err(error, "cannot move the new save in: " + ec.message()), undo();
+    std::string sync;
+    if (!sync_dir(dir.parent_path(), &sync)) log("save_storage: the new save is in play, but %s", sync.c_str());
+    return Swap::Swapped;
 }
 
 bool copy_tree(const fs::path& src, const fs::path& dst, std::string* error) {
@@ -473,7 +509,7 @@ Replaced replaced(const std::string& data_root) {
 }
 
 bool park_active_into_profile(const std::string& data_root, const fs::path& profile_dir, std::string* error) {
-    recover(data_root);
+    if (!recover(data_root, error)) return false;
     const fs::path active = device_dir(data_root);
     std::error_code ec;
     switch (holds(active)) {
@@ -526,7 +562,7 @@ bool promote_profile_into_active(const std::string& data_root, const fs::path& p
         }
         if (!sync_tree(staging, error)) return remove_all_quiet(staging), false;
     }
-    if (!swap_in(data_root, staging, error, true)) return remove_all_quiet(staging), false;
+    if (swap_in(data_root, staging, error) != Swap::Swapped) return remove_all_quiet(staging), false;
     if (empty_profile ? holds(live) != Holds::Nothing : !same_tree(src, live))
         return set_err(error, "the save in play isn't the one that was brought in"), false;
     if (empty_profile)

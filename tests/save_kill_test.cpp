@@ -7,6 +7,9 @@
 // - what is in play is a whole save (or none), the one from before or the one that was chosen, and active.txt knows
 //   whose it is, unless the player is told otherwise;
 // - every later switch works.
+// The game's own import is tried as well (saves.cpp): when it changed the save under the game, the player must be told
+// to quit, also when it failed. A part of the tries by default; NX_KILL_FULL=1 (before a release): all, and each kill
+// with each call that can then fail when the launcher is opened.
 // All the islands have the same name. Linux only: this program's own rename(), write() and so on are used by libstdc++
 // instead of libc's. A kill isn't a power cut: what was written stays in the system's memory.
 #include <cerrno>
@@ -32,14 +35,20 @@
 #include <unistd.h>
 #include <vector>
 
+#include "platform.h"
 #include "save_profiles.h"
 #include "save_storage.h"
+#include "saves.h"
 
 namespace fs = std::filesystem;
 namespace sp = nx::save_profiles;
 
+static std::string g_data_root;
 namespace nx {
 void log(const char*, ...) {}
+namespace plat {
+std::string data_root() { return g_data_root; }
+}  // namespace plat
 }  // namespace nx
 
 // ---- the calls -------------------------------------------------------------------------------------------------
@@ -51,6 +60,7 @@ enum class Do { Go, Fail, Half };
 static Mode g_mode = Mode::Off;
 static Kind g_kind = Kind::Change;
 static int g_at = 0, g_errno = 0, g_calls = 0;
+static std::map<std::string, int>* g_seen = nullptr;  // this program's own calls, by name
 
 static void die() {
     kill(getpid(), SIGKILL);
@@ -72,6 +82,7 @@ static void after(Kind kind) {
 #define CALL(name, params, args, kind)                        \
     extern "C" int name params noexcept {                     \
         REAL(name);                                           \
+        if (g_seen) (*g_seen)[#name]++;                       \
         const Do what = before(kind);                         \
         if (what == Do::Fail) return -1;                      \
         if (what == Do::Half) die(); /* it has no half way */ \
@@ -91,6 +102,7 @@ CALL(lstat, (const char* a, struct stat* s), (a, s), Kind::Read)
 
 extern "C" int fsync(int fd) {
     REAL(fsync);
+    if (g_seen) (*g_seen)["fsync"]++;
     const Do what = before(Kind::Change);
     if (what == Do::Fail) return -1;
     if (what == Do::Half) die();
@@ -101,6 +113,7 @@ extern "C" int fsync(int fd) {
 
 template <class F>
 static int opened(int flags, F real) {
+    if (g_seen) (*g_seen)["open"]++;
     const Kind kind = (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC)) ? Kind::Change : Kind::Read;
     const Do what = before(kind);
     if (what == Do::Fail) return -1;
@@ -165,6 +178,7 @@ extern "C" ssize_t read(int fd, void* p, size_t n) {
 // A change that can stop half way.
 template <class Whole, class Half>
 static ssize_t written(Whole whole, Half half) {
+    if (g_seen) (*g_seen)["data"]++;
     const Do what = before(Kind::Change);
     if (what == Do::Fail) return -1;
     if (what == Do::Half) half(), die();
@@ -241,6 +255,7 @@ struct Case {
     std::string target;  // the profile that it puts in play, "" when it changes no island
     std::string chosen;  // and that profile's save
     bool deletes = false;
+    bool in_game = false;  // the game's own import, which says "changed" when the save under it isn't the same
 };
 
 struct World {  // one try of a case
@@ -317,7 +332,14 @@ static std::function<bool(std::string&)> choose(const std::string& id) {  // the
 }
 static bool threw(const Result& r) { return r.text.rfind("exception", 0) == 0; }
 
-static void try_once(const Case& c, const std::string& where, Mode mode, Kind kind, int at, int error, bool play_first) {
+struct Open {  // a call that fails when the launcher is opened again
+    Kind kind = Kind::Change;
+    int at = -1;
+};
+
+// False when `open_fails` is past the last call there.
+static bool try_once(const Case& c, const std::string& where, Mode mode, Kind kind, int at, int error, bool play_first,
+                     Open open_fails = {}) {
     std::error_code ec;
     fs::remove_all(g_root, ec);
     fs::create_directories(user());
@@ -327,14 +349,43 @@ static void try_once(const Case& c, const std::string& where, Mode mode, Kind ki
 
     const Result r = run(c.run, mode, kind, at, error);
     if (threw(r)) w.bad(r.text);
-    if (w.lost("right after")) return;
+    if (w.lost("right after")) return true;
+    bool played = play_first;
+    if (c.in_game && !r.killed) {  // the game goes on, unless it has to be quit
+        const bool told_to_quit = r.text.rfind("changed", 0) == 0;
+        if (save_in(live()) != was && !told_to_quit) w.bad("the save under the game changed, and it goes on");
+        if (r.ok && save_in(live()) != c.chosen) w.bad("it says it worked, but another save is in play");
+        if (!told_to_quit && !r.ok) {
+            played = true;
+            w.play();
+            if (w.lost("after the game went on")) return true;
+        }
+    }
     if (r.ok && !c.target.empty()) {
         if (save_in(live()) != c.chosen) w.bad("it says it worked, but another save is in play");
         if (sp::read_active_id(root()) != c.target) w.bad("it says it worked, but active.txt names another profile");
     }
     if (play_first && fs::exists(live())) {  // started without the launcher
         w.play();
-        if (w.lost("after playing")) return;
+        if (w.lost("after playing")) return true;
+    }
+    bool more = true;
+    if (open_fails.at >= 0) {
+        const bool missing = !fs::exists(live());
+        const Result failed = run(
+            [](std::string& e) {
+                const bool ok = sp::ensure_migrated(root(), &e);
+                e = std::to_string(g_calls) + (e.empty() ? "" : " " + e);
+                return ok;
+            },
+            Mode::Fail, open_fails.kind, open_fails.at, EACCES);
+        more = std::atoi(failed.text.c_str()) > open_fails.at;
+        if (threw(failed)) w.bad(failed.text);
+        if (w.lost("after a call failed when the launcher was opened")) return more;
+        // What Play looks at: the game would start a new island in a missing folder.
+        if (missing && !fs::exists(live()) && !fs::exists(user() / "device_save.old") && was != "")
+            w.bad("the island in play was taken away when the launcher was opened");
+        if (failed.ok && !fs::exists(live()) && was != "") w.bad("the launcher opens as if all were well, with nothing in play");
     }
 
     const std::string before = save_in(live());
@@ -349,24 +400,27 @@ static void try_once(const Case& c, const std::string& where, Mode mode, Kind ki
     if (!opened.ok) w.bad("it can't be settled afterwards: " + opened.text);
     if (now == "?") w.bad("a save that isn't whole is in play");
     if (!before.empty() && before != now) w.bad("opening the launcher changed what is in play");
-    if (!play_first && !told) {
+    if (now.empty() && !was.empty() && !c.chosen.empty()) w.bad("nothing is in play");
+    if (!played && !told) {
         if (now != was && now != c.chosen) w.bad("an island that wasn't chosen is in play");
         if (!c.deletes && !c.target.empty() && was != c.chosen && active != (now == was ? was_active : c.target))
             w.bad("active.txt names another profile");
     }
-    if (w.lost("after the launcher is opened")) return;
+    if (w.lost("after the launcher is opened")) return more;
 
     for (int round = 0; round < 4; round++)
         for (const auto& p : sp::list_profiles(root())) {
             const Result s = run(choose(p.id));
             if (!s.ok) w.bad("a later switch fails: " + s.text);
             w.play();
-            if (w.lost("after later switches")) return;
+            if (w.lost("after later switches")) return more;
         }
+    return more;
 }
 
 int main() {
     g_root = fs::temp_directory_path() / ("nx_save_kill_" + std::to_string(getpid()));
+    g_data_root = g_root.string();
     const fs::path from = g_root.string() + ".from", older = g_root.string() + ".older";
     put_save(from, "C 9");
     put_save(older, "B 1");
@@ -388,6 +442,14 @@ int main() {
         return [id](std::string& e) { return sp::delete_profile(root(), id, &e); };
     };
     const auto open = [](std::string& e) { return sp::ensure_migrated(root(), &e); };
+    const auto game_import = [](const fs::path& save) {
+        return [save](std::string& e) {
+            bool changed = false;
+            const bool ok = nx::saves::import_save(save.string(), &e, &changed);
+            e = (changed ? "changed " : "same ") + e;
+            return ok;
+        };
+    };
     const std::vector<Case> cases = {
         {"switch", two, choose("default"), "default", "A 1"},
         {"switch to an empty profile",
@@ -421,7 +483,31 @@ int main() {
         {"first use", [](auto& newest) { put_save(live(), "A 3"), newest = {"A 3"}; }, open, "", ""},
         {"an empty active.txt",
          [&](auto& newest) { two(newest), put(user() / "profiles" / "active.txt", ""); }, open, "", ""},
+        {"the game's import", two, game_import(from), "", "C 9", false, true},
+        {"the game's import of an older backup", two, game_import(older), "", "B 1", false, true},
     };
+
+    const char* env = std::getenv("NX_KILL_FULL");
+    const bool full = env && *env == '1';
+
+    // The calls must be this program's: else nothing here tests anything.
+    std::map<std::string, int> seen;
+    {
+        std::error_code ec;
+        std::set<std::string> newest;
+        fs::create_directories(user());
+        g_seen = &seen;
+        two(newest);
+        std::string e;
+        const bool ok = sp::activate_profile(root(), "default", &e) && sp::activate_profile(root(), "island-2", &e);
+        fs::remove_all(g_root, ec);
+        g_seen = nullptr;
+        for (const char* name : {"rename", "mkdir", "open", "fsync", "data"})
+            if (!seen[name]) g_bad[std::string("this program's ") + name + "() isn't used"].first++;
+        if (!seen["unlink"] && !seen["unlinkat"] && !seen["remove"] && !seen["rmdir"])
+            g_bad["none of this program's removals is used"].first++;
+        if (!ok) g_bad["the switches fail without any kill: " + e].first++;
+    }
 
     int changes = 0, reads = 0;
     for (const Case& c : cases) {
@@ -440,16 +526,25 @@ int main() {
         changes += n, reads += q;
         for (int at = 0; at < n; at++) {
             const std::string call = "change " + std::to_string(at);
+            if (full) {
+                for (const Kind kind : {Kind::Change, Kind::Read})
+                    for (int k = 0; try_once(c,
+                                             "killed before " + call + ", then " + (kind == Kind::Read ? "read " : "change ") +
+                                                 std::to_string(k) + " fails when the launcher is opened",
+                                             Mode::KillBefore, Kind::Change, at, 0, false, {kind, k});)
+                        k++;
+            }
             for (const bool play_first : {false, true}) {
+                if (!full && play_first != (at % 2 != 0)) continue;
                 const std::string then = play_first ? ", then played" : "";
                 try_once(c, "killed before " + call + then, Mode::KillBefore, Kind::Change, at, 0, play_first);
                 try_once(c, "killed after " + call + then, Mode::KillAfter, Kind::Change, at, 0, play_first);
                 try_once(c, "killed half way through " + call + then, Mode::KillHalf, Kind::Change, at, 0, play_first);
             }
             for (const int error : {EIO, ENOSPC, EACCES, EXDEV})
-                try_once(c, call + " fails: " + std::strerror(error), Mode::Fail, Kind::Change, at, error, false);
+                if (full || error == (at % 2 ? EACCES : EIO)) try_once(c, call + " fails: " + std::strerror(error), Mode::Fail, Kind::Change, at, error, false);
         }
-        for (int at = 0; at < q; at += 3)  // a third of them
+        for (int at = 0; at < q; at += full ? 1 : 7)
             try_once(c, "read " + std::to_string(at) + " fails", Mode::Fail, Kind::Read, at, EIO, false);
     }
     std::error_code ec;
@@ -457,5 +552,5 @@ int main() {
 
     for (const auto& [what, b] : g_bad) std::printf("FAIL %s (%d times; first: %s)\n", what.c_str(), b.first, b.second.c_str());
     std::printf("%d changes, %d reads, %ld runs: %s\n", changes, reads, g_runs, g_bad.empty() ? "ok" : "failed");
-    return !g_bad.empty() || changes < 300;  // fewer: the calls aren't this program's
+    return !g_bad.empty();
 }

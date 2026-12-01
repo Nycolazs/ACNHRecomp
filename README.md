@@ -612,12 +612,12 @@ As on the Switch, *New Horizons* keeps one island per console. The save lives in
 `private/acnh/user/device_save/`. The game writes its first save at the end of the first day.
 
 The **launcher** can keep several **save profiles** under `private/acnh/user/profiles/` (each holds a copy of
-`device_save`). The profile you select on the home screen is swapped into `user/device_save` before Play. That is
+`device_save`). When you choose another profile, its island takes the place of `user/device_save`. That is
 separate from automatic **backups** in `user/backups/` (import, restore, and “Back up now” in the game settings).
 The island in play changes when you choose, make or import a profile, or delete the one in play. Opening the launcher
 and *Play* don't choose another one; they only finish sorting out a switch that was cut short. If it isn't known which
-profile the island in play is of, it gets a profile of its own, and the launcher says so. These changes wait until the
-game and other launchers are closed (where the folder's file system has locks).
+profile the island in play is of, it gets a profile of its own, and the launcher says so. These changes don't work
+while the game or another launcher is open (where the folder's file system has locks; on others, close them yourself).
 When a profile's copy is replaced, the one before goes to `user/replaced/`. **Project Dodo never deletes anything
 there**, as nothing in a save tells two islands of the same name apart. The Saves window says how much space it takes:
 only delete copies there yourself when you are sure that you don't need them. To get one back, close everything and

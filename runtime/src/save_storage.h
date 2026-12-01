@@ -46,15 +46,21 @@ struct Replaced {
 };
 Replaced replaced(const std::string& data_root);
 
-// user/device_save.old, where swap_in puts the save in play aside: back in its place when that one is missing.
-void recover(const std::string& data_root);
+// user/device_save.old is where swap_in puts the save in play aside. recover() puts it back when nothing is in play.
+// False when that fails: nothing may start or change then, as a new island would take its place (missing_in_play).
+bool recover(const std::string& data_root, std::string* error = nullptr);
+bool missing_in_play(const std::string& data_root);  // no user/device_save, and the one aside isn't known to be empty
 // One that a swap cut short left behind, with a save in play: deleted when it is the same as that one or as one of
 // `copies`, else kept (user/replaced/).
 bool settle_old(const std::string& data_root, const std::vector<std::filesystem::path>& copies, std::string* error);
 // Replaces user/device_save with the folder `staging` (a sibling path on the same volume). The save that was in play is
-// then deleted (the caller has a copy), or left as device_save.old, for settle_old.
-bool swap_in(const std::string& data_root, const std::filesystem::path& staging, std::string* error,
-             bool leave_old = false);
+// left as device_save.old: settle_old, with the caller's copy of it.
+enum class Swap {
+    Unchanged,
+    Swapped,  // also when it isn't known to be on the disk yet
+    Unknown,  // it failed half way and couldn't be undone: nothing is in play until recover()
+};
+Swap swap_in(const std::string& data_root, const std::filesystem::path& staging, std::string* error);
 
 bool copy_tree(const std::filesystem::path& src, const std::filesystem::path& dst, std::string* error);
 bool copy_file_if_exists(const std::filesystem::path& src, const std::filesystem::path& dst, std::string* error);
@@ -67,7 +73,8 @@ std::string last_modified(const std::filesystem::path& device_save);
 bool park_active_into_profile(const std::string& data_root, const std::filesystem::path& profile_dir,
                               std::string* error);
 // Puts a checked copy of profile_dir/device_save, or an empty folder, in the place of user/device_save, by renames.
-// True only when that is what is there now. The save that was in play is left as device_save.old (settle_old).
+// True only when that is what is there now; after false, it may or may not have changed. The save that was in play is
+// left as device_save.old (settle_old).
 bool promote_profile_into_active(const std::string& data_root, const std::filesystem::path& profile_dir,
                                  bool empty_profile, std::string* error);
 

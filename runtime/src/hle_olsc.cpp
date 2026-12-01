@@ -224,8 +224,10 @@ uint32_t make_backup() {
 uint32_t restore() {
     const State s = get_state();
     std::string err;
-    if (s.backup.empty() || !saves::restore_backup(s.backup, &err)) {  // backs up the current save before swapping
+    bool changed = false;
+    if (s.backup.empty() || !saves::restore_backup(s.backup, &err, &changed)) {  // backs up the current save first
         log("olsc: cannot restore the Island Backup %s: %s", s.backup.c_str(), err.c_str());
+        if (changed) ui::ui_must_quit();  // it failed half way: the game must not save over what is there
         return kBadBackup;
     }
     update_state([](State& st) { st.stamp = save_stamp(); });  // the restored save is the backup: nothing new

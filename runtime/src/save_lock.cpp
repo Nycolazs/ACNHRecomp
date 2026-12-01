@@ -23,17 +23,31 @@ namespace nx {
 
 SaveLock::Result SaveLock::take(const std::string& data_root, bool shared, int wait_ms) {
     release();
+    error_.clear();
     std::error_code ec;
     const std::filesystem::path user = save_storage::user_dir(data_root), file = user / "save.lock";
     std::filesystem::create_directories(user, ec);
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+    const auto failed = [&](int code) {
+        error_ = "cannot lock " + save_storage::path_utf8(file) + ": " + std::system_category().message(code);
+        return Result::Failed;
+    };
 #if defined(_WIN32)
-    const HANDLE h = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                 OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);  // not inherited
-    if (h == INVALID_HANDLE_VALUE) return Result::Unsupported;
+    HANDLE h;
+    for (;;) {  // an antivirus can have it open for a moment
+        h = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                        FILE_ATTRIBUTE_NORMAL, nullptr);  // not inherited
+        if (h != INVALID_HANDLE_VALUE) break;
+        const DWORD e = GetLastError();
+        if (e == ERROR_WRITE_PROTECT) return Result::Unsupported;
+        if (e != ERROR_SHARING_VIOLATION || std::chrono::steady_clock::now() >= end) return failed(int(e));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
 #else
-    const int fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0) return Result::Unsupported;
+    int fd;
+    do fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    while (fd < 0 && errno == EINTR);
+    if (fd < 0) return errno == EROFS ? Result::Unsupported : failed(errno);
 #endif
     for (;;) {
 #if defined(_WIN32)
@@ -42,10 +56,13 @@ SaveLock::Result SaveLock::take(const std::string& data_root, bool shared, int w
         if (LockFileEx(h, flags, 0, 1, 0, &at)) return handle_ = reinterpret_cast<intptr_t>(h), Result::Held;
         const DWORD e = GetLastError();
         const bool busy = e == ERROR_LOCK_VIOLATION || e == ERROR_IO_PENDING;
+        const bool none = e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED;
 #else
         if (flock(fd, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0) return handle_ = fd, Result::Held;
-        if (errno == EINTR) continue;
-        const bool busy = errno == EWOULDBLOCK;
+        const int e = errno;
+        if (e == EINTR) continue;
+        const bool busy = e == EWOULDBLOCK;
+        const bool none = e == ENOLCK || e == ENOSYS || e == ENOTSUP || e == EOPNOTSUPP || e == EINVAL;
 #endif
         if (!busy || std::chrono::steady_clock::now() >= end) {
 #if defined(_WIN32)
@@ -53,7 +70,7 @@ SaveLock::Result SaveLock::take(const std::string& data_root, bool shared, int w
 #else
             close(fd);
 #endif
-            return busy ? Result::Busy : Result::Unsupported;
+            return busy ? Result::Busy : none ? Result::Unsupported : failed(int(e));
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

@@ -52,7 +52,7 @@ bool valid_utf8(const std::string& s) {
 }
 
 bool valid_id(const std::string& id) {
-    if (id.empty() || id.size() > 100 || id == "." || id == ".." || !valid_utf8(id)) return false;
+    if (id.empty() || id.size() > 200 || id == "." || id == ".." || !valid_utf8(id)) return false;
     for (char ch : id) {
         if (ch == '/' || ch == '\\' || ch == ':' || static_cast<unsigned char>(ch) < 0x20) return false;
     }
@@ -113,7 +113,11 @@ bool write_name(const std::string& data_root, const char* file, const std::strin
     }
     if (!sync_dir(tmp, error)) return fs::remove(tmp, ec), false;
     fs::rename(tmp, to, ec);
-    if (!ec) return sync_dir(profiles_root(data_root), error);
+    if (!ec) {  // it is what will be read: not a failure
+        std::string sync;
+        if (!sync_dir(profiles_root(data_root), &sync)) log("save_profiles: %s", sync.c_str());
+        return true;
+    }
     std::error_code e2;
     fs::remove(tmp, e2);
     return set_err(error, "cannot write " + path_utf8(to) + ": " + ec.message()), false;
@@ -167,13 +171,14 @@ bool drop_journal(const std::string& data_root, std::string* error) {
     std::error_code ec;
     fs::remove(profiles_root(data_root) / kSwitchFile, ec);
     if (ec) return set_err(error, "cannot remove " + std::string(kSwitchFile) + ": " + ec.message()), false;
-    return sync_dir(profiles_root(data_root), error);
+    sync_dir(profiles_root(data_root), nullptr);
+    return true;
 }
 
 // Whose island is in play (save_profiles.h), with the lock held. `own`: the profile made for it when that isn't known.
 bool settle(const std::string& data_root, std::string& active, std::string& own, std::string* error) {
     active.clear(), own.clear();
-    recover(data_root);
+    if (!recover(data_root, error)) return false;
     std::error_code ec;
     fs::create_directories(profiles_root(data_root), ec);
     if (ec) return set_err(error, "cannot create profiles folder: " + ec.message()), false;
@@ -240,8 +245,13 @@ bool settle(const std::string& data_root, std::string& active, std::string& own,
 
 // The lock and settle(), for what changes profiles. Not when the island in play had to be given its own.
 bool begin(const std::string& data_root, SaveLock& lock, std::string& active, std::string* error) {
-    if (lock.take(data_root, false, 500) == SaveLock::Result::Busy)
-        return set_err(error, "a game or another launcher is using the saves: close it first"), false;
+    switch (lock.take(data_root, false, 500)) {
+        case SaveLock::Result::Busy:
+            return set_err(error, "a game or another launcher is using the saves: close it first"), false;
+        case SaveLock::Result::Failed: return set_err(error, lock.error() + ": nothing was changed"), false;
+        case SaveLock::Result::Unsupported: log("save_profiles: this folder can't have locks"); break;
+        case SaveLock::Result::Held: break;
+    }
     std::string own;
     if (!settle(data_root, active, own, error)) return false;
     if (own.empty()) return true;
@@ -271,10 +281,20 @@ bool activate(const std::string& data_root, const std::string& prev, const std::
     if (!park_active_into_profile(data_root, profile_dir(data_root, prev), error)) return false;
     if (what == Save::Partial && !keep_replaced(data_root, target, nullptr, error)) return false;
 
-    // Cut short from here on, settle() finds out which of the two is in play.
-    if (!write_name(data_root, kSwitchFile, id, error)) return false;
-    if (!promote_profile_into_active(data_root, target, what != Save::Whole, error)) return false;
-    if (!write_name(data_root, kActiveFile, id, error)) return false;
+    // Cut short from here on, settle() finds out which of the two is in play. So it does after a failure: what is
+    // said is what happened.
+    std::string why;
+    if (!write_name(data_root, kSwitchFile, id, &why) ||
+        !promote_profile_into_active(data_root, target, what != Save::Whole, &why) ||
+        !write_name(data_root, kActiveFile, id, &why)) {
+        std::string now, own, unsettled;
+        if (!settle(data_root, now, own, &unsettled))
+            return set_err(error, why + ". It isn't known which island is in play: " + unsettled), false;
+        if (now != id)
+            return set_err(error, why + (own.empty() ? ". The island in play didn't change"
+                                                     : ". The island in play now has its own profile: " + own)), false;
+        log("save_profiles: %s, but the switch was made", why.c_str());
+    }
     drop_journal(data_root, nullptr);  // these two: else settle() does them
     settle_old(data_root, {copy_of(data_root, prev), save}, nullptr);
     log("save_profiles: activated profile %s", id.c_str());
@@ -287,15 +307,23 @@ bool ensure_migrated(const std::string& data_root, std::string* error, std::stri
     std::string active, made;
     if (own) own->clear();
     SaveLock lock;
-    if (lock.take(data_root, false, 500) == SaveLock::Result::Busy) {
+    const SaveLock::Result r = lock.take(data_root, false, 500);
+    if (r == SaveLock::Result::Busy || r == SaveLock::Result::Failed) {
         std::string target;
-        if (read_name(data_root, kActiveFile, active) == Name::Ok && read_name(data_root, kSwitchFile, target) == Name::Missing)
+        if (!missing_in_play(data_root) && read_name(data_root, kActiveFile, active) == Name::Ok &&
+            read_name(data_root, kSwitchFile, target) == Name::Missing)
             return true;
-        return set_err(error, "a game or another launcher is using the saves: close it first"), false;
+        return set_err(error, r == SaveLock::Result::Busy ? "a game or another launcher is using the saves: close it first"
+                                                          : lock.error()), false;
     }
     const bool ok = settle(data_root, active, made, error);
     if (own) *own = made;
     return ok;
+}
+
+bool switch_pending(const std::string& data_root) {
+    std::string target;
+    return missing_in_play(data_root) || read_name(data_root, kSwitchFile, target) != Name::Missing;
 }
 
 std::vector<ProfileInfo> list_profiles(const std::string& data_root) {
@@ -406,7 +434,14 @@ bool import_into_profile(const std::string& data_root, const std::string& id, co
     fs::path kept;
     if (!replace_profile_save(data_root, target, root, kept, error)) return false;
     if (id == active) {  // checked: never an empty folder
-        if (!promote_profile_into_active(data_root, target, false, error)) return false;
+        std::string why;
+        if (!promote_profile_into_active(data_root, target, false, &why) &&
+            !same_tree(device_dir(data_root), copy_of(data_root, id))) {
+            return set_err(error, why + ". The save was imported into the profile, but the island in play " +
+                                      (same_tree(device_dir(data_root), kept / "device_save")
+                                           ? "didn't change"
+                                           : "isn't known: close the launcher and open it again")), false;
+        }
         settle_old(data_root, {kept / "device_save"}, nullptr);  // else the next start does
     }
 

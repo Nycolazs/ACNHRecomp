@@ -28,6 +28,9 @@ struct ProfileInfo {
 // While a game runs, true when there is nothing to settle.
 bool ensure_migrated(const std::string& data_root, std::string* error = nullptr, std::string* own = nullptr);
 
+// A switch was cut short and isn't settled (ensure_migrated failed), or the island in play is missing: not to be played.
+bool switch_pending(const std::string& data_root);
+
 std::vector<ProfileInfo> list_profiles(const std::string& data_root);
 std::string read_active_id(const std::string& data_root);  // "" when it isn't known
 

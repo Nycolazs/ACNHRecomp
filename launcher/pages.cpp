@@ -423,7 +423,6 @@ void refresh_save_profiles() {
         g_profiles_notice = true;
         return;
     }
-    g_saves_replaced = nx::save_storage::replaced(g_build.data);
     g_save_profiles = nx::save_profiles::list_profiles(g_build.data);
     g_save_profile_active = nx::save_profiles::read_active_id(g_build.data);
     if (!own.empty()) g_banner = trf("launcher.profiles.own", own), g_profiles_notice = true;
@@ -1774,7 +1773,10 @@ void page_build() {
         set_build(g_rebuild ? g_build.data : g_install, true);
         load_game_ini();
         g_page = Page::Done;
-        if (g_express) g_express = false, play();
+        if (g_express) {
+            g_express = false;
+            if (!g_profiles_notice) play();
+        }
         return;
     }
     const bool failed = s.finished && !s.cancelled, stopped = s.finished && s.cancelled;
@@ -2458,18 +2460,18 @@ void play() {
     }
     if (!settled) {
         nx::log("save_profiles: %s", unsettled.c_str());
-        // Without its folder, the game would start a new island there, and the one put aside would stay there.
-        namespace st = nx::save_storage;
-        std::error_code ec;
-        const auto live = st::device_dir(g_build.data);
-        const bool missing = std::filesystem::status(live, ec).type() == std::filesystem::file_type::not_found &&
-                             st::holds(st::user_dir(g_build.data) / "device_save.old") != st::Holds::Nothing;
-        if (missing || st::holds(live) == st::Holds::Unknown || unsettled != told) {
-            told = unsettled;
-            g_banner = trf("launcher.profiles.unsettled", unsettled), g_profiles_notice = true;
-            return;
-        }
     }
+    // Without its folder, the game would start a new island there. When it isn't known which island is in play (a
+    // switch was cut short), it would save over one that the player may not mean.
+    namespace st = nx::save_storage;
+    const bool never = st::missing_in_play(g_build.data) || st::holds(st::device_dir(g_build.data)) == st::Holds::Unknown ||
+                       (!settled && nx::save_profiles::switch_pending(g_build.data));
+    if (never || (!settled && unsettled != told)) {
+        told = unsettled;
+        g_banner = trf("launcher.profiles.unsettled", unsettled), g_profiles_notice = true;
+        return;
+    }
+    if (settled) told.clear();
     if (launch_game(g_build, err, g_window))
         g_opening_since = ImGui::GetTime(), start_sound_play();
     else
@@ -2881,6 +2883,9 @@ void addons_popup() {
 }
 
 void saves_popup() {
+    static bool saves_shown = false;  // counted once each time it opens: there can be many files
+    if (g_saves_open && !saves_shown) g_saves_replaced = nx::save_storage::replaced(g_build.data);
+    saves_shown = g_saves_open;
     if (g_saves_open) ImGui::OpenPopup("saves");
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, out_cubic((ImGui::GetTime() - g_saves_since) / 0.18));
     // Hide ImGui's square nav outline for the whole popup; tiles draw a rounded focus outline below.

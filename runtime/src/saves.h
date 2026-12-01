@@ -27,8 +27,10 @@ std::vector<Found> detect_emulator_saves();
 // (a JKSV / Checkpoint title folder), or inside a .zip. why: what is wrong, e.g. "main.dat missing".
 bool looks_like_acnh_save(const std::string& dir, std::string* why);
 // Replaces the device save with the one in `from` (folder or .zip, as looks_like_acnh_save accepts). Backs up the
-// current save first; the new one is staged next to save_dir and renamed in, so a failure never leaves a half save.
-bool import_save(const std::string& from, std::string* error);
+// current save first (a checked copy); the new one is staged next to save_dir, checked, and renamed in, so a failure
+// never leaves a half save. changed: the save under the game is another one, or it isn't known, also after a failure:
+// the game must not save any more, and has to be quit.
+bool import_save(const std::string& from, std::string* error, bool* changed);
 // Copies the save into `to`/ACNH-<YYYYmmdd-HHMMSS>/ (files at its root: the layout JKSV and Checkpoint restore from),
 // or into the zip `to` when it ends with .zip. written: the path written.
 bool export_save(const std::string& to, std::string* written, std::string* error);
@@ -41,7 +43,8 @@ std::string backup_now(std::string* error, bool automatic = false);
 // Every island's backups as "<island folder>/<backup>": the island being played first, then the others, each newest
 // first. A missing or corrupt save, an import or a profile switch never hides a backup.
 std::vector<std::string> list_backups();
-bool restore_backup(const std::string& name, std::string* error);  // a list_backups name; backs up the current save first
+// A list_backups name; as import_save, also for `changed`.
+bool restore_backup(const std::string& name, std::string* error, bool* changed);
 std::string backups_folder();  // <data root>/user/backups/<island folder> of the island being played
 
 }  // namespace nx::saves

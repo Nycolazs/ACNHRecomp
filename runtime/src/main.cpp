@@ -165,9 +165,18 @@ static void nn_main(CPU& c) {
             plat::show_fatal("The Project Dodo launcher is still changing the island in play. Wait for it to finish, or "
                              "close it, and start the game again. Nothing was changed.");
             plat::exit_process(1);
+        case SaveLock::Result::Failed:
+            log("save_lock: %s", save_lock.error().c_str());
+            plat::show_fatal(("The game can't make sure that nothing else is changing the island, so it doesn't start. "
+                              "Nothing was changed.\n\n" + save_lock.error()).c_str());
+            plat::exit_process(1);
         case SaveLock::Result::Unsupported: log("save_lock: this folder can't have locks"); break;
     }
-    save_storage::recover(plat::data_root());  // before the game makes an empty folder in its place
+    // Before the game makes an empty folder in its place, and starts a new island there.
+    if (std::string why; !save_storage::recover(plat::data_root(), &why)) {
+        plat::show_fatal(("The island in play isn't in its folder, so the game doesn't start.\n\n" + why).c_str());
+        plat::exit_process(1);
+    }
     save_unlink::run_if_requested();  // "Fix Save Linked Account" restarted us: before the game opens the save
     log("entering nnMain");
     discord_presence_start();  // [discord] in config.ini; enabled = 0 turns it off

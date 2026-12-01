@@ -1453,11 +1453,11 @@ struct Swapping {
 
 void do_import(const std::string& from) {
     std::string err;
+    bool changed = false;
     Swapping swapping;  // until g_must_quit is set
-    if (saves::import_save(from, &err))
-        g_must_quit = true;
-    else
-        toast(trf("saves.import.fail", err));
+    const bool ok = saves::import_save(from, &err, &changed);
+    if (changed) g_must_quit = true;  // also when it failed half way
+    if (!ok) toast(trf("saves.import.fail", err));
 }
 
 double g_backups_listed = -100;  // when the Saves page last read the backups (-100: at once)
@@ -1572,11 +1572,11 @@ void page_saves() {
         ImGui::TextWrapped("%s", tr("saves.restore.confirm"));
         if (button(tr("common.yes"))) {
             std::string err;
+            bool changed = false;
             Swapping swapping;
-            if (saves::restore_backup(g_confirm_restore, &err))
-                g_must_quit = true;
-            else
-                toast(err);
+            const bool ok = saves::restore_backup(g_confirm_restore, &err, &changed);
+            if (changed) g_must_quit = true;  // also when it failed half way
+            if (!ok) toast(err);
             g_confirm_restore.clear();
             ImGui::CloseCurrentPopup();
         }
