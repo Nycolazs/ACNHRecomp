@@ -401,8 +401,8 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
     info->masks_known = true;
     if (std::lock_guard lk(g_hdr_lock); g_hdr_replaced.count(hash)) info->hdr_replacement = true;
     // Only pipeline builds read the words again (shader_spirv): they are dropped here and read back from the .spv,
-    // which keeps ~90 MB of SPIR-V for ~2,300 shaders out of RAM.
-    info->spirv = {};
+    // which keeps ~90 MB of SPIR-V for ~2,300 shaders out of RAM. Not `= {}`: an empty list, which keeps the capacity.
+    info->spirv = std::vector<uint32_t>();
     slot = std::move(info);
     return slot.get();
 }
