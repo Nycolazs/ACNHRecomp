@@ -175,6 +175,16 @@ if(NX_TESTS AND NOT ANDROID)
         target_link_libraries(launcher_ini_test PRIVATE Threads::Threads)
     endif()
     add_test(NAME launcher_ini COMMAND launcher_ini_test)
+    add_executable(save_profiles_test tests/save_profiles_test.cpp)
+    target_link_libraries(save_profiles_test PRIVATE nx_save_storage)
+    add_test(NAME save_profiles COMMAND save_profiles_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(save_kill_test tests/save_kill_test.cpp)
+        target_link_libraries(save_kill_test PRIVATE nx_save_storage ${CMAKE_DL_LIBS})
+        set_target_properties(save_kill_test PROPERTIES ENABLE_EXPORTS ON)  # libstdc++ calls its rename() and so on
+        add_test(NAME save_kill COMMAND save_kill_test)
+        set_tests_properties(save_kill PROPERTIES TIMEOUT 900)
+    endif()
     add_executable(guest_path_test tests/guest_path_test.cpp)
     target_include_directories(guest_path_test PRIVATE runtime/src)
     add_test(NAME guest_path COMMAND guest_path_test)
@@ -291,7 +301,8 @@ endif()
 # Dear ImGui: the settings screen and the launcher. tools/setup_acnh.py downloads it into private/third_party/imgui.
 set(NX_IMGUI_DIR "${CMAKE_SOURCE_DIR}/private/third_party/imgui" CACHE PATH "Dear ImGui sources")
 
-add_library(nx_save_storage STATIC runtime/src/save_storage.cpp runtime/src/save_profiles.cpp)
+add_library(nx_save_storage STATIC runtime/src/save_storage.cpp runtime/src/save_profiles.cpp
+    runtime/src/save_lock.cpp)
 target_include_directories(nx_save_storage PUBLIC ${CMAKE_SOURCE_DIR}/runtime/src)
 
 add_library(nx_mod_manager STATIC runtime/src/mod_manager.cpp)
