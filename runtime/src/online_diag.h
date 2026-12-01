@@ -181,6 +181,45 @@ inline std::string server_label(const std::string& host) {
     return name ? host : "a server not given by name";
 }
 
+// What kind of request the start of one asks for, without anything of whose it is: its method and, after "/api/v<n>/",
+// the first word of the path ("GET /api/v1/friends/*?*"). Any other part of the path is "*", also a word, as it may be
+// a name or an id; what follows the "?" is one "*". Other paths are "/*": their first part may be anything. A path
+// that goes on after these bytes ends in "...", and its last part isn't shown. "" when it isn't a request.
+inline std::string request_label(const uint8_t* p, size_t size) {
+    const std::string_view text(reinterpret_cast<const char*>(p), std::min<size_t>(size, 1024));
+    const size_t space = text.find(' ');
+    const std::string_view method = text.substr(0, space);
+    bool known = false;
+    for (const char* m : {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}) known = known || method == m;
+    if (space == std::string_view::npos || !known) return {};
+    std::string out = std::string(method) + " ";
+    std::string_view path = text.substr(space + 1);
+    const size_t end = path.find_first_of(" ?\r\n");
+    const bool cut = end == std::string_view::npos, query = !cut && path[end] == '?';
+    if (!cut) path = path.substr(0, end);
+    const auto digits = [](std::string_view s) {
+        return !s.empty() && s.size() <= 2 && s.find_first_not_of("0123456789") == std::string_view::npos;
+    };
+    std::vector<std::string_view> parts;
+    for (size_t at = 1; path.starts_with('/') && at <= path.size();) {
+        const size_t slash = std::min(path.find('/', at), path.size());
+        parts.push_back(path.substr(at, slash - at));
+        at = slash + 1;
+    }
+    if (parts.size() < 3 || parts[0] != "api" || !parts[1].starts_with('v') || !digits(parts[1].substr(1))) {
+        out += "/*";
+    } else {
+        out += "/api/" + std::string(parts[1]);
+        const std::string_view word = parts[2];
+        const bool show = !word.empty() && word.size() <= 32 && !(cut && parts.size() == 3) &&
+                          word.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string_view::npos;
+        out += show ? "/" + std::string(word) : "/*";
+        for (size_t i = 3; i < parts.size() && i < 8; i++) out += "/*";
+        if (parts.size() > 8) out += "/...";
+    }
+    return out + (cut ? "..." : query ? "?*" : "");
+}
+
 // What the log says about a TLS connection and the last request on it: times, counts, the status and how it ended.
 // Nothing of what was sent or received is given to it. Times are in ms, from any start.
 struct OnlineConn {
@@ -195,9 +234,10 @@ struct OnlineConn {
     int requests = 0, status = 0;
     uint64_t early_bytes = 0, bytes = 0;  // headers included; the answer's are from the read that had its status on
     bool write_waits = false, http = false, interim = false;  // interim: a 1xx answer came first (100 Continue)
+    std::string request;  // its request_label
     std::string end;
 
-    // "#3 <host>: opened 14.1 s ago, TLS after 0.2 s; request 2 sent 11.9 s ago, no answer; open"
+    // "#3 <host>: opened 14.1 s ago, TLS after 0.2 s; request 2 (GET /api/v1/x/*) sent 11.9 s ago, no answer; open"
     std::string text(int64_t now) const {
         const auto s = [](int64_t ms) {
             char b[32];
@@ -209,7 +249,8 @@ struct OnlineConn {
         if (sent < 0)
             t += "; nothing sent";
         else {
-            t += http ? "; request " + std::to_string(requests) : std::string("; data that isn't a known request");
+            t += http ? "; request " + std::to_string(requests) + " (" + request + ")"
+                      : std::string("; data that isn't a known request");
             t += " sent " + s(now - sent) + " ago" + (wrote > sent ? " (in " + s(wrote - sent) + ")" : "");
             if (interim) t += ", a 1xx answer after " + s(early - sent);
             if (first >= 0)
@@ -255,12 +296,14 @@ public:
     void connected(int id, int64_t now) {
         if (OnlineConn* c = find(id)) c->connected = now;
     }
-    // Bytes went out: the start of a request (HttpStatusWatch::sent), the rest of one, or something else.
-    void sent(int id, bool request, int64_t now) {
+    // Bytes went out: the start of a request (its request_label), or the rest of one or something else ("").
+    void sent(int id, const std::string& label, int64_t now) {
         OnlineConn* c = find(id);
         if (!c) return;
         c->write_waits = false;
+        const bool request = !label.empty();
         if (request || c->sent < 0) {
+            c->request = label;
             c->sent = c->wrote = now, c->early = c->first = c->last = c->later = -1;
             c->status = 0, c->early_bytes = c->bytes = 0, c->http = request, c->interim = false;
             c->requests += request;

@@ -174,14 +174,46 @@ static void diag_test() {
     CHECK(server_label(std::string("exa\0mple.com", 12)) != std::string("exa\0mple.com", 12));
     CHECK(server_label(std::string(250, 'a') + ".com") == "a server not given by name");
 
+    // The kind of request: its method and one word, and nothing that could be an id, a name or a secret.
+    const auto kind = [](const std::string& r) {
+        return request_label(reinterpret_cast<const uint8_t*>(r.data()), r.size());
+    };
+    CHECK(kind("GET /api/v1/friends HTTP/1.1\r\nAuthorization: Bearer secret\r\n") == "GET /api/v1/friends");
+    CHECK(kind("POST /api/v1/friend_requests?target_user_id=123 HTTP/1.1\r\n") == "POST /api/v1/friend_requests?*");
+    CHECK(kind("GET /api/v12/lands/0123abcd/secretname/x?token=secret HTTP/1.1\r\n") == "GET /api/v12/lands/*/*/*?*");
+    CHECK(kind("DELETE /api/v1/lands/ HTTP/1.1\r\n") == "DELETE /api/v1/lands/*");
+    CHECK(kind("GET /api/v1/a/b/c/d/e/f/g/h HTTP/1.1\r\n") == "GET /api/v1/a/*/*/*/*/*/...");
+    for (const char* path : {"/api/v1/123", "/api/v1/deadbeef0", "/api/v1/Name", "/api/v1/a-b", "/api/v1/a%20b",
+                             "/api/v1/a@b", "/api/v1/",
+                             "/api/v1/abcdefghijklmnopqrstuvwxyzabcdefg", "/api/v1/a;secret=b",
+                             "/api/v1/a#b", "/api/v1/\xc3\xa9"})
+        CHECK(kind("GET " + std::string(path) + " HTTP/1.1\r\n") == "GET /api/v1/*");
+    for (const char* path : {"/", "/secret", "/api", "/api/v1", "/api/secret/a", "/api/v/a", "/api/v123/a", "/api/v1x/a",
+                             "/secret/v1/a", "/API/v1/a",
+                             "//api/v1/a", "/api//v1/a", "*", "https://user:secret@host/api/v1/a", "api/v1/a"})
+        CHECK(kind("GET " + std::string(path) + " HTTP/1.1\r\n") == "GET /*");
+    for (const char* other : {"", "GET", "get /a HTTP/1.1", "CONNECT host:443 HTTP/1.1", "{\"secret\": 1}", " GET /a",
+                              "GETS /a", "Bearer secret"})
+        CHECK(kind(other).empty());
+    // Every way to cut it short: what is shown is never more than the whole one's, and no part of a word.
+    const std::string whole = "GET /api/v1/lands/secret?id=secret HTTP/1.1\r\nAuthorization: secret\r\n\r\n";
+    for (size_t n = 0; n <= whole.size(); n++) {
+        const std::string k = kind(whole.substr(0, n));
+        CHECK(k.empty() || k == "GET /*..." || k == "GET /api/v1/*..." || k == "GET /api/v1/lands/*..." ||
+              k == "GET /api/v1/lands/*?*");
+    }
+    CHECK(kind("GET /api/v1/lands/" + std::string(5000, 's') + " HTTP/1.1\r\n") == "GET /api/v1/lands/*...");
+    CHECK(kind("GET /api/v1/" + std::string(5000, 's') + " HTTP/1.1\r\n") == "GET /api/v1/*...");
+    CHECK(kind("GET /api/v1/a\r\nsecret") == "GET /api/v1/a" && kind(std::string("GET /api/v1/a\0b HTTP", 21)) == "GET /api/v1/*");
+
     // A connection's line in the log: how far its last request got, and how the connection ended. The bytes go through
     // HttpStatusWatch, as in hle_ssl.cpp.
     OnlineTrace trace;
     HttpStatusWatch w1;
     const auto line = [&](int id, int64_t now) { return trace.line(id, now); };
     const auto write = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
-        const bool request = w.sent(reinterpret_cast<const uint8_t*>(data.data()), data.size());
-        trace.sent(id, request, now);
+        const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+        trace.sent(id, w.sent(bytes, data.size()) ? request_label(bytes, data.size()) : "", now);
     };
     const auto read = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
         const int status = w.received(reinterpret_cast<const uint8_t*>(data.data()), data.size());
@@ -193,11 +225,11 @@ static void diag_test() {
     CHECK(line(c1, 13000) == "#1 api.example: opened 12.0 s ago, TLS after 0.2 s; nothing sent; open");
     trace.write_waits(c1);
     CHECK(has(line(c1, 13000), "nothing sent, a write waits; open"));
-    write(c1, w1, "POST /secret", 2000);
-    CHECK(has(line(c1, 13000), "; request 1 sent 11.0 s ago, no answer; open"));
+    write(c1, w1, "POST /secret HTTP/1.1\r\n", 2000);
+    CHECK(has(line(c1, 13000), "; request 1 (POST /*) sent 11.0 s ago, no answer; open"));
     write(c1, w1, "the body", 2500);
     trace.write_waits(c1);
-    CHECK(has(line(c1, 13000), "; request 1 sent 11.0 s ago (in 0.5 s), no answer, a write waits; open"));
+    CHECK(has(line(c1, 13000), "; request 1 (POST /*) sent 11.0 s ago (in 0.5 s), no answer, a write waits; open"));
     write(c1, w1, "more of it", 2600);
     read(c1, w1, "", 2700);
     CHECK(has(line(c1, 13000), "(in 0.6 s), no answer; open"));
@@ -206,13 +238,13 @@ static void diag_test() {
     read(c1, w1, "1.1 403 Forbidden\r\n\r\n", 3500);
     read(c1, w1, std::string(73, 'x'), 4000);
     CHECK(has(line(c1, 13000), ", answer 403 after 1.0 s, 99 bytes, the last 9.0 s ago; open"));
-    write(c1, w1, "GET /next", 5000);  // on the same connection: nothing is left of the first
-    CHECK(has(line(c1, 13000), "; request 2 sent 8.0 s ago, no answer; open"));
+    write(c1, w1, "GET /api/v1/next/secret?id=1 HTTP/1.1\r\n", 5000);  // on the same connection: nothing is left of the first
+    CHECK(has(line(c1, 13000), "; request 2 (GET /api/v1/next/*?*) sent 8.0 s ago, no answer; open"));
     trace.end(c1, "closed by the server", 12500);
     trace.end(c1, "closed by the game", 12900);
     CHECK(has(line(c1, 13000), ", no answer; closed by the server 0.5 s ago"));
     write(c1, w1, "OPTIONS /x", 12950);
-    CHECK(has(line(c1, 13000), "; request 3 sent") && !has(line(c1, 13000), "answer 403"));
+    CHECK(has(line(c1, 13000), "; request 3 (OPTIONS /*...) sent") && !has(line(c1, 13000), "answer 403"));
 
     // 100 Continue isn't the answer: in its own read, in pieces, or with the final one in the same read.
     const std::string go = "HTTP/1.1 100 Continue\r\n\r\n", busy = "HTTP/1.1 503 Busy\r\n\r\n";
@@ -227,13 +259,13 @@ static void diag_test() {
                 t.received(id, part.size(), status, w.unanswered(), w.interim(), now);
             }
         };
-        t.sent(id, w.sent(reinterpret_cast<const uint8_t*>("POST /x"), 7), 0);
+        w.sent(reinterpret_cast<const uint8_t*>("POST /x"), 7), t.sent(id, "POST /*", 0);
         feed(go, 100);
         CHECK(has(t.line(id, 11000), "sent 11.0 s ago, a 1xx answer after 0.1 s, no final answer; open"));
         feed(busy, 10500);
         CHECK(has(t.line(id, 11000), ", a 1xx answer after 0.1 s, answer 503 after 10.5 s, "));
-        t.sent(id, w.sent(reinterpret_cast<const uint8_t*>("GET /y"), 6), 12000);
-        CHECK(has(t.line(id, 12000), "request 2 sent 0.0 s ago, no answer; open"));
+        w.sent(reinterpret_cast<const uint8_t*>("GET /y"), 6), t.sent(id, "GET /*", 12000);
+        CHECK(has(t.line(id, 12000), "request 2 (GET /*) sent 0.0 s ago, no answer; open"));
         feed(go + busy, 12500);
         CHECK(has(t.line(id, 13000), ", a 1xx answer after 0.5 s, answer 503 after 0.5 s, "));
     }
@@ -241,13 +273,13 @@ static void diag_test() {
     OnlineTrace sockets;
     HttpStatusWatch w2;
     const int ws = sockets.open("nex.example", 0);
-    sockets.sent(ws, w2.sent(reinterpret_cast<const uint8_t*>("GET /ws"), 7), 0);
+    w2.sent(reinterpret_cast<const uint8_t*>("GET /ws"), 7), sockets.sent(ws, "GET /*", 0);
     const std::string up = "HTTP/1.1 101 Switching\r\n\r\n";
     const int switched = w2.received(reinterpret_cast<const uint8_t*>(up.data()), up.size());
     sockets.received(ws, up.size(), switched, w2.unanswered(), w2.interim(), 200);
-    sockets.sent(ws, false, 60000);
+    sockets.sent(ws, "", 60000);
     sockets.received(ws, 10, 0, w2.unanswered(), w2.interim(), 61000);
-    CHECK(has(sockets.line(ws, 62000), "request 1 sent 62.0 s ago, answer 101 after 0.2 s, 36 bytes, the last 1.0 s ago, "
+    CHECK(has(sockets.line(ws, 62000), "request 1 (GET /*) sent 62.0 s ago, answer 101 after 0.2 s, 36 bytes, the last 1.0 s ago, "
                                        "another write 2.0 s ago; open"));
 
     HttpStatusWatch w3;
@@ -275,7 +307,7 @@ static void diag_test() {
     CHECK(opened.report(2000).size() == 12 && opened.line(2, 2000).empty() && !opened.line(3, 2000).empty());
     const std::vector<std::string> kept = opened.report(7000);
     for (int id : {0, 1, 2, 99}) {
-        opened.connected(id, 6500), opened.sent(id, true, 6500), opened.write_waits(id);
+        opened.connected(id, 6500), opened.sent(id, "GET /*", 6500), opened.write_waits(id);
         opened.received(id, 5, 200, false, false, 6500), opened.end(id, "closed", 6500);
         CHECK(opened.line(id, 7000).empty());
     }

@@ -174,6 +174,7 @@ struct Conn {
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     HttpStatusWatch status;       // the status of the server's answers, for the log
+    std::string request;          // the last request's request_label
     int trace = 0;                // its entry in g_conn_trace, 0 before the first handshake call
     std::vector<uint8_t> peeked;  // plaintext Peek took off the TLS layer, handed out first by Read
     const char* alpn_list[2] = {"http/1.1", nullptr};
@@ -339,8 +340,8 @@ uint32_t handshake(Conn& c) {
     return kOk;
 }
 
-// An answer of 400 or more, as it comes. The status and the server's name, never the request, the headers (the
-// account's token is in them) or the answer.
+// An answer of 400 or more, as it comes. The status, the server's name and the kind of request (request_label), never
+// the rest of the request, the headers (the account's token is in them) or the answer.
 void note_status(const Conn& c, int status) {
     static std::mutex mu;
     static LogLimit limit{20, 60'000};  // 20 lines, then one a minute
@@ -348,7 +349,7 @@ void note_status(const Conn& c, int status) {
         std::lock_guard lk(mu);
         if (!limit.take(now_ms())) return;
     }
-    log("online: %s answered HTTP %d", server_label(c.host).c_str(), status);
+    log("online: %s answered HTTP %d to %s", server_label(c.host).c_str(), status, c.request.c_str());
 }
 
 // The game let a connection go with a request unanswered: its line, also when no error is shown later.
@@ -595,7 +596,8 @@ void Write(CPU& c) {
         return void(c.x[0] = map_error(r));
     }
     if (r > 0) {
-        const bool request = k.status.sent(buf, size_t(r));
+        const std::string request = k.status.sent(buf, size_t(r)) ? request_label(buf, size_t(r)) : std::string();
+        if (!request.empty()) k.request = request;
         std::lock_guard lk(g_conn_trace_mu);
         g_conn_trace.sent(k.trace, request, now_ms());
     }
