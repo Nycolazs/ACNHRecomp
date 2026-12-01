@@ -11,10 +11,9 @@
 // scene's own (nothing else drawn over it), the camera's motion elsewhere.
 //
 // Everything per draw comes in push constants, the two buffers by address (buffer device address), so the game's
-// descriptor sets are untouched (MotionPush, nvn_temporal.cpp). Every pipeline has the patch when object motion is on
-// (any draw that moves may use it): what a draw does not use is branched over, so the draws without (most of them)
-// cost a few push constant reads. The modules get the PhysicalStorageBuffer64
-// addressing model, Int64 and Int64Atomics (the fragment's packed depth and motion).
+// descriptor sets are untouched (MotionPush, nvn_temporal.cpp). Every pipeline has the patch while temporal AA is on
+// (PipelineKey::motion; any draw that moves may use it): what a draw does not use is branched over. The modules get
+// the PhysicalStorageBuffer64 addressing model, Int64 and Int64Atomics (the fragment's packed depth and motion).
 #include <cstring>
 #include <map>
 #include <set>

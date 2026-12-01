@@ -238,13 +238,17 @@ float temporal_wanted_ratio() {
 }
 float temporal_render_ratio() { return uw_render_ratio(); }
 
-// Object motion vectors (nvn_spirv_motion.cpp): the patch and its push constants in every pipeline when temporal AA
-// can be on (temporal_capable), unless NX_TAA_OBJECT_MOTION=0; kept per draw only while it is on.
+// Object motion vectors (nvn_spirv_motion.cpp): their push constants in every layout when temporal AA can be on
+// (temporal_capable) and the GPU can run the patch, unless NX_TAA_OBJECT_MOTION=0.
 bool temporal_object_motion_on() {
     static const bool on = temporal_capable() && !(std::getenv("NX_TAA_OBJECT_MOTION") && std::getenv("NX_TAA_OBJECT_MOTION")[0] == '0');
-    return on;
+    return on && vk_object_motion();  // not kept: the first submit asks before the device is made
 }
-bool temporal_object_motion_active() { return temporal_object_motion_on() && temporal_on(); }
+// Whether the submit being replayed keeps them: its pipelines are patched and its draws push. Taken once a submit
+// (temporal_allow), as the settings screen may turn temporal AA on or off in the middle of one, and a patched pipeline
+// without its push constants reads garbage addresses.
+std::atomic<bool> g_motion_submit{false};
+bool temporal_object_motion_active() { return g_motion_submit.load(std::memory_order_relaxed); }
 
 // The texture LOD bias of temporal AA (nvn_pipeline.cpp): made into the modules, so decided once, by whether temporal
 // AA was on at boot (turned on later: no bias; turned off: the bias stays until the next start).
@@ -956,6 +960,7 @@ void temporal_allow(std::shared_ptr<const TemporalFrame> frame) {
     static std::shared_ptr<const TemporalFrame> held;
     if (lag) std::swap(held, frame);
     *t_frame = std::move(frame);
+    g_motion_submit = temporal_object_motion_on() && temporal_on();
 }
 
 // nvn_draw.cpp: a draw with depth writes into a target of the scene's size.

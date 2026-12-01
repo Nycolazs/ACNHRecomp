@@ -71,6 +71,7 @@ VkColorSpaceKHR g_sc_color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 VkSemaphore g_acquired = VK_NULL_HANDLE, g_rendered = VK_NULL_HANDLE;
 VkBool32 g_depth_clip_control = VK_FALSE;
 VkBool32 g_fragment_interlock = VK_FALSE;  // fragmentShaderPixelInterlock (vk_fragment_interlock)
+bool g_object_motion = false;              // vk_object_motion
 bool g_dynamic_rendering = true;  // vkCmdBeginRendering usable (core 1.3 or VK_KHR_dynamic_rendering)
 // Intel's Windows driver of the 101.2xxx branch and older (Gen9, Skylake to Comet Lake: HD 530/620/630): it crashed in
 // its dynamic rendering (vk_intel_windows_legacy, nvn_renderpass.cpp).
@@ -438,6 +439,10 @@ bool init() {
     log("nvn/vk: Vulkan %u.%u device, dynamic rendering %s", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api),
         g_dynamic_rendering ? "yes" : "no: render pass objects");
     g_features = features.features;
+    // Its 64-bit atomics on buffers by address, and its two varyings at locations 30 and 31.
+    g_object_motion = g_features.shaderInt64 && f12.shaderBufferInt64Atomics && f12.bufferDeviceAddress &&
+                      dprops.limits.maxVertexOutputComponents >= 128 && dprops.limits.maxFragmentInputComponents >= 128;
+    if (temporal_capable() && !g_object_motion) log("nvn/vk: no object motion for temporal AA: the GPU lacks what it needs");
     // NX_ASTC_DECODE=1|linear|srgb: the CPU decoder even where the GPU has ASTC (to compare the two on one GPU).
     set_astc_native(g_features.textureCompressionASTC_LDR);
     log("nvn/vk: ASTC %s", astc_native() ? "native" : "decoded to RGBA8 at upload (no textureCompressionASTC_LDR)");
@@ -767,6 +772,7 @@ std::mutex& vk_queue_mutex() { return g_queue_mx; }
 uint32_t vk_queue_family() { return g_family; }
 bool vk_depth_clip_control() { return g_depth_clip_control; }
 bool vk_fragment_interlock() { return g_fragment_interlock; }
+bool vk_object_motion() { return g_object_motion; }
 bool vk_dynamic_rendering() { return g_dynamic_rendering; }
 bool vk_intel_windows_legacy() { return g_intel_windows_legacy; }
 const VkPhysicalDeviceFeatures& vk_features() { return g_features; }

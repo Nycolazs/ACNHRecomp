@@ -559,18 +559,16 @@ void draw_issue(VkCommandBuffer cb, const Targets& t, bool indexed, const Cmd& c
             (*g_bound).has_index = true, (*g_bound).index = in.index, (*g_bound).index_type = in.index_type, (*g_state_set)++;
         }
         bool q = zero_draws_on() && zero_draws_begin(cb, vs->hash + " " + (fs ? fs->hash : std::string("-")));
-        if (emit && temporal_object_motion_on() && !temporal_object_motion_active()) temporal_motion_none(cb, *g_draw_layout);
-        else if (emit && temporal_object_motion_on() && !motion_geometry(t)) motion_other(cb, t);
-        else if (emit && temporal_object_motion_on())  // its history slots and the frame's jitter (nvn_temporal.cpp)
+        if (emit && temporal_object_motion_active() && !motion_geometry(t)) motion_other(cb, t);
+        else if (emit && temporal_object_motion_active())  // its history slots and the frame's jitter (nvn_temporal.cpp)
             temporal_motion_draw(cb, *g_draw_layout, vs, motion_draw(vs), true, c.i, c.a[0], in.index.ptr, in.index_type,
                                  motion_ident(motion_draw(vs) ? 0 : c.a[0]));
         if (emit) p_vkCmdDrawIndexed(cb, count, uint32_t(std::max(1, c.i[3])), 0, c.i[1], uint32_t(c.i[2]));
         if (q) zero_draws_end(cb);
     } else {
         bool q = zero_draws_on() && zero_draws_begin(cb, vs->hash + " " + (fs ? fs->hash : std::string("-")));
-        if (emit && temporal_object_motion_on() && !temporal_object_motion_active()) temporal_motion_none(cb, *g_draw_layout);
-        else if (emit && temporal_object_motion_on() && !motion_geometry(t)) motion_other(cb, t);
-        else if (emit && temporal_object_motion_on())
+        if (emit && temporal_object_motion_active() && !motion_geometry(t)) motion_other(cb, t);
+        else if (emit && temporal_object_motion_active())
             temporal_motion_draw(cb, *g_draw_layout, vs, motion_draw(vs), false, c.i, 0, nullptr, in.index_type,
                                  motion_ident());
         if (emit) p_vkCmdDraw(cb, uint32_t(c.i[1]), uint32_t(std::max(1, c.i[3])), uint32_t(c.i[0]), uint32_t(c.i[2]));
@@ -672,7 +670,7 @@ bool merge_on() {
 }
 
 void merge_emit(const Merge& m, uint32_t instances) {
-    if (temporal_object_motion_on()) temporal_motion_none(m.cb, m.prep->layout->layout);  // no object motion when merged
+    if (temporal_object_motion_active()) temporal_motion_none(m.cb, m.prep->layout->layout);  // no object motion when merged
     if (m.indexed) p_vkCmdDrawIndexed(m.cb, uint32_t(m.i[0]), instances, 0, m.i[1], 0);
     else p_vkCmdDraw(m.cb, uint32_t(m.i[1]), instances, uint32_t(m.i[0]), 0);
 }
@@ -1189,7 +1187,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     // Pipeline.
     PipelineKey key;
     std::memset(&key, 0, sizeof key);  // the key is compared byte for byte
-    key.vs = vs, key.fs = fs;
+    key.vs = vs, key.fs = fs, key.motion = temporal_object_motion_active();
     key.topology = mode;
     key.attrib_count = uint32_t(std::min<size_t>((*g_state).attribs.size(), 16));
     std::copy_n((*g_state).attribs.begin(), key.attrib_count, key.attribs);

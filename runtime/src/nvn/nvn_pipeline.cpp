@@ -269,13 +269,14 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
             else log("nvn/vk: shader %s: object motion not patched", s->hash.c_str());
         }
         // Temporal AA: textures finer (NX_TAA_MIP_BIAS, default -1; 0 off). With the motion patch, the bias each draw
-        // pushes (nvn_temporal.cpp: live, the 3D scene's only); else a constant in every fragment shader alike (the UI's
-        // are sampled at their own size, where a negative bias changes nothing), when temporal AA was on at boot.
+        // pushes (nvn_temporal.cpp: live, the 3D scene's only); else, on a GPU without it, a constant in every fragment
+        // shader alike (the UI's are sampled at their own size, where a negative bias changes nothing), when temporal
+        // AA was on at boot.
         static const float mip_bias = std::getenv("NX_TAA_MIP_BIAS") ? float(std::atof(std::getenv("NX_TAA_MIP_BIAS"))) : -1.0f;
         if (mip_bias != 0.0f && s->stage == ShaderStage::Fragment) {
             std::vector<uint32_t> patched;
             if (motion && patch_mip_bias_push(code, patched)) code.swap(patched);
-            else if (temporal_mip_bias_on() && patch_mip_bias(code, patched, mip_bias)) code.swap(patched);
+            else if ((motion || !temporal_object_motion_on()) && temporal_mip_bias_on() && patch_mip_bias(code, patched, mip_bias)) code.swap(patched);
         }
         nan_coords_module(code);  // nvn_spirv_nan.cpp
         device_compat_module(s, code);  // Mali: NonWritable vertex buffers, no fragment interlock
@@ -988,6 +989,7 @@ void pipeline_warm_step() {
         size_t i = cursor++ % recs.size();
         if (done[i]) continue;
         WarmRec& r = recs[i];
+        if (r.key.motion != uint32_t(temporal_object_motion_active())) continue;  // compiled once it is turned on (or off)
         const ShaderInfo* vs = shader_by_hash(r.vs);
         const ShaderInfo* fs = r.fs[0] ? shader_by_hash(r.fs) : nullptr;
         if (!vs || (r.fs[0] && !fs)) continue;  // the game has not loaded them yet
@@ -1072,6 +1074,7 @@ PipelineKey canonical_key(const PipelineKey& in) {
     if (in.fs && in.alpha_func >= 1 && in.alpha_func <= 7) k.alpha_func = in.alpha_func, k.alpha_ref = in.alpha_ref;
     k.inst_binding = in.inst_binding, k.inst_step = in.inst_binding ? in.inst_step : 0;
     k.clamp_colors = in.fs ? in.clamp_colors & (n >= 32 ? ~0u : (1u << n) - 1) : 0;
+    k.motion = in.vs ? in.motion : 0;
     return k;
 }
 
@@ -1102,9 +1105,10 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
         log("nvn/vk: vs %s inputs (location:format/stream+offset)%s", key.vs->hash.c_str(), line.c_str());
     }
     uint32_t unwritten = unwritten_inputs(key.vs, key.fs);
-    // Temporal AA's object motion: every pipeline (any draw that moves may use it; what a draw does not use is
-    // branched over in the shaders, nvn_spirv_motion.cpp).
-    const bool motion = key.vs && temporal_object_motion_on();
+    // Temporal AA's object motion: every pipeline while it is on (any draw that moves may use it; what a draw does not
+    // use is branched over in the shaders, nvn_spirv_motion.cpp). None while it is off: the fragment shaders' writes,
+    // branched over or not, cost 42% of the GPU's time (island, RTX 4060 Ti; its main pass took 3 times as long).
+    const bool motion = key.vs && key.motion;
     for (const ShaderInfo* s : {key.vs, key.fs}) {
         if (!s) continue;
         auto& st = stages[nstages++];
