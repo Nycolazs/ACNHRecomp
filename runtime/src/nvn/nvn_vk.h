@@ -204,6 +204,7 @@ constexpr VkBufferUsageFlags kUploadUsage =
     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 Upload upload_alloc(uint64_t size, uint64_t align);
+bool make_upload_buffer(uint64_t size, VkBuffer& buffer, VkDeviceMemory& memory, uint8_t*& ptr);
 // nvn_frames.cpp: a buffer of its own for one big texture upload, freed when the submit being recorded retires.
 Upload staging_alloc(uint64_t size);
 // nvn_pipeline_cache.cpp: the on-disk pipeline cache, and the cost of what the replay creates (logged per window).

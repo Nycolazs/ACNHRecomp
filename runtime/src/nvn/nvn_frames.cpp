@@ -137,6 +137,27 @@ VkBuffer g_ring = VK_NULL_HANDLE;
 uint8_t* g_ring_ptr = nullptr;
 uint64_t g_ring_size = 0, g_head = 0, g_tail = 0, g_begin = 0;
 
+// Where uploads go that find the ring full: blocks of their own, a submit's alone until it is retired, destroyed once
+// no submit took them for 2 s. Under g_upload_lock.
+struct Spill {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint8_t* ptr = nullptr;
+    uint64_t size = 0, used = 0;
+    uint64_t serial = 0;  // the submit that used it last
+};
+std::mutex g_upload_lock;
+std::vector<Spill> g_spills;
+uint64_t g_spilled = 0;  // bytes of the submit being recorded
+constexpr uint64_t kSpillBlock = 32ull << 20;
+#if defined(__ANDROID__)
+constexpr bool kSpillFirst = false;  // waits for the submits in flight first: memory is scarcer than time
+constexpr uint64_t kStageAs = 0;
+#else
+constexpr bool kSpillFirst = true;
+constexpr uint64_t kStageAs = 256ull << 20;  // textures get staging buffers of their own as with a 256 MB ring
+#endif
+
 // Images of destroyed textures, with the serial of the last submit that may still use them.
 std::mutex g_grave_lock;
 std::vector<std::pair<uint64_t, std::shared_ptr<GpuImage>>> g_grave;
@@ -261,7 +282,6 @@ bool retire_oldest() {
             s->pool_used = false;
             reset_descriptors(*s);
             reset_worker_pools(*s);
-            s->sets_used = 0, std::fill(std::begin(s->descs_used), std::end(s->descs_used), 0u);
             s->reset_done.store(true, std::memory_order_release);
         });
     } else {
@@ -570,6 +590,16 @@ void frame_init(VkCommandPool pool, uint32_t family, VkBuffer ring, uint8_t* rin
         log("nvn/vk: asynchronous submits (NX_ASYNC_GPU): %u frames in flight, %u slots", frames, g_slot_count);
 }
 
+static void spills_trim() {
+    std::lock_guard lk(g_upload_lock);
+    g_spilled = 0;
+    std::erase_if(g_spills, [](const Spill& s) {
+        if (s.serial + 120 > g_completed) return false;  // a replay and a present a frame
+        p_vkDestroyBuffer(vk_device(), s.buffer, nullptr), p_vkFreeMemory(vk_device(), s.memory, nullptr);
+        return true;
+    });
+}
+
 VkCommandBuffer frame_begin(bool replay) {
     // NX_ASYNC_GPU: this replay may read the results of the last submit that had write-backs. Pipelined: they are
     // in guest memory since that submit returned.
@@ -581,6 +611,7 @@ VkCommandBuffer frame_begin(bool replay) {
     s.pool_used = true;
     g_next = (g_next + 1) % g_slot_count;
     g_begin = g_head;
+    spills_trim();
     s.replay = replay, s.part = s.queued = s.waited = 0, s.split_part = -1, s.ok = true;
     s.begin_ns = plat::monotonic_ns();
     g_plan_dispatches = g_seen_dispatches = 0;
@@ -774,8 +805,8 @@ void frame_wait_all() {
     for (uint32_t k = 0; k < g_slot_count; k++) janitor_wait(g_slots[k].reset_done);
 }
 
-uint64_t frame_upload_used() { return g_head - g_begin; }
-uint64_t frame_ring_size() { return async_gpu() ? g_ring_size : 0; }
+uint64_t frame_upload_used() { return g_head - g_begin + g_spilled; }
+uint64_t frame_ring_size() { return async_gpu() ? std::max(g_ring_size, kStageAs) : 0; }
 
 void frame_log(uint64_t frames) {
     gpu_busy_log(frames);
@@ -834,11 +865,37 @@ Upload frame_upload_alloc(uint64_t size, uint64_t align) {
     return {c.buffer, o, c.base + o};
 }
 
+// Null when there is no memory: the ring's own way out then.
+static Upload spill(uint64_t size, uint64_t align) {
+    Spill* b = nullptr;
+    uint64_t at = 0;
+    for (Spill& s : g_spills) {
+        const bool mine = s.serial == g_submitted + 1;
+        if (!mine && s.serial > g_completed) continue;
+        const uint64_t from = mine ? (s.used + align - 1) & ~(align - 1) : 0;
+        if (from + size > s.size || (b && !mine)) continue;
+        b = &s, at = from;
+        if (mine) break;
+    }
+    if (!b) {
+        Spill s;
+        s.size = std::max(size, kSpillBlock);
+        if (!make_upload_buffer(s.size, s.buffer, s.memory, s.ptr)) return {};
+        b = &g_spills.emplace_back(s);
+        static uint64_t made = 0;
+        if (++made <= 4 || made % 100 == 0)
+            log("nvn/vk: upload ring full (%llu bytes in this submit): spill block %llu, %llu MB",
+                (unsigned long long)(frame_upload_used() + size), (unsigned long long)made, (unsigned long long)(s.size >> 20));
+    }
+    b->serial = g_submitted + 1, b->used = at + size;
+    g_spilled += size;
+    return {b->buffer, at, b->ptr + at};
+}
+
 Upload upload_locked(uint64_t size, uint64_t align) {
     // The parallel replay's workers allocate here too (docs/PARALLEL_REPLAY.md); a full ring is only waited for by the
     // replay thread: a worker gets scratch memory (its chunk is replayed again by the replay thread).
-    static std::mutex mx;
-    std::lock_guard lk(mx);
+    std::lock_guard lk(g_upload_lock);
     uint64_t at = (g_head + align - 1) & ~(align - 1);
     if (at % g_ring_size + size > g_ring_size) at += g_ring_size - at % g_ring_size;  // never split: the next lap
     if (at + size > g_tail + g_ring_size && worker_bail("upload ring full")) {
@@ -847,8 +904,11 @@ Upload upload_locked(uint64_t size, uint64_t align) {
         if (scratch.size() < size) scratch.resize(size);
         return {g_ring, 0, scratch.data()};
     }
-    while (at + size > g_tail + g_ring_size)  // the oldest submits' data is still read: wait for them
+    while (at + size > g_tail + g_ring_size) {  // the oldest submits' data is still read: spill, or wait for them
+        if (kSpillFirst)
+            if (Upload u = spill(size, align); u.ptr) return u;
         if (!retire_oldest()) {
+            if (Upload u = spill(size, align); u.ptr) return u;
             // The submit's parts queued so far may still read its data: wait for them first.
             if (g_current && g_current->waited < g_current->part) {
                 VkFence fences[kMaxParts];
@@ -860,6 +920,7 @@ Upload upload_locked(uint64_t size, uint64_t align) {
             replay::dedup_reset();
             break;
         }
+    }
     g_head = at + size;
     uint64_t off = at % g_ring_size;
     return {g_ring, off, g_ring_ptr + off};

@@ -99,7 +99,6 @@ VkBuffer g_upload = VK_NULL_HANDLE;
 VkDeviceMemory g_upload_memory = VK_NULL_HANDLE;
 uint8_t* g_upload_ptr = nullptr;
 uint64_t g_upload_size = 0, g_upload_used = 0;
-void make_upload_buffer(uint64_t size);
 
 // Commands the Hades bridge intercepts are not in the generated table: ours are loaded here.
 PFN_vkEnumerateInstanceExtensionProperties p_enum_instance_ext = nullptr;
@@ -535,12 +534,15 @@ bool init() {
         // its first before the GPU had copied it, and the textures staged there stayed garbled (glitched outdoors).
         uint64_t ring_mb = props.vendorID == 0x13B5 || props.vendorID == 0x144D ? 256 : 64;
 #else
-        uint64_t ring_mb = 256;
+        // 64 MB: the island stages ~6 MB a frame, a heavy load's frame ~50. What does not fit spills (nvn_frames.cpp);
+        // the synchronous path cannot spill.
+        uint64_t ring_mb = async_gpu() ? 64 : 256;
 #endif
         if (const char* e = std::getenv("NX_UPLOAD_RING_MB"))  // config.txt; 16..1024
             if (long v = std::atol(e); v >= 16 && v <= 1024) ring_mb = uint64_t(v);
         log("nvn/vk: upload ring %llu MB", (unsigned long long)ring_mb);
-        make_upload_buffer(ring_mb << 20);
+        g_upload_size = ring_mb << 20;
+        if (!make_upload_buffer(g_upload_size, g_upload, g_upload_memory, g_upload_ptr)) log("nvn/vk: no upload ring");
     }
     if (async_gpu())
         frame_init(g_pool, g_family, g_upload, g_upload_ptr, g_upload_size);  // the upload buffer: the slots' ring
@@ -861,25 +863,31 @@ VkDescriptorPool make_descriptor_pool(uint32_t scale) {
     return pool;
 }
 
-namespace {
-
-void make_upload_buffer(uint64_t size) {
+bool make_upload_buffer(uint64_t size, VkBuffer& buffer, VkDeviceMemory& memory, uint8_t*& ptr) {
+    buffer = VK_NULL_HANDLE, memory = VK_NULL_HANDLE, ptr = nullptr;
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size;
     bi.usage = kUploadUsage;
-    p_vkCreateBuffer(g_device, &bi, nullptr, &g_upload);
+    if (p_vkCreateBuffer(g_device, &bi, nullptr, &buffer) != VK_SUCCESS) return false;
     VkMemoryRequirements req{};
-    p_vkGetBufferMemoryRequirements(g_device, g_upload, &req);
+    p_vkGetBufferMemoryRequirements(g_device, buffer, &req);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = upload_memory_type(req.memoryTypeBits);  // nvn_caps.cpp (NX_RING_CACHED)
-    p_vkAllocateMemory(g_device, &ai, nullptr, &g_upload_memory);
-    p_vkBindBufferMemory(g_device, g_upload, g_upload_memory, 0);
     void* p = nullptr;
-    p_vkMapMemory(g_device, g_upload_memory, 0, VK_WHOLE_SIZE, 0, &p);
-    g_upload_ptr = static_cast<uint8_t*>(p);
-    g_upload_size = size;
+    if (p_vkAllocateMemory(g_device, &ai, nullptr, &memory) != VK_SUCCESS ||
+        p_vkBindBufferMemory(g_device, buffer, memory, 0) != VK_SUCCESS ||
+        p_vkMapMemory(g_device, memory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) {
+        p_vkDestroyBuffer(g_device, buffer, nullptr);
+        if (memory) p_vkFreeMemory(g_device, memory, nullptr);
+        buffer = VK_NULL_HANDLE, memory = VK_NULL_HANDLE;
+        return false;
+    }
+    ptr = static_cast<uint8_t*>(p);
+    return true;
 }
+
+namespace {
 
 bool begin(bool replay = false) {
     if (async_gpu()) return (g_cb = frame_begin(replay)) != VK_NULL_HANDLE;
