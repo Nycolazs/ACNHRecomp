@@ -92,8 +92,8 @@ struct PipelineKey {
     uint32_t inst_binding = 0, inst_step = 0;
     // HDR (nvn_spirv_clamp.cpp): bit k, colour target k is an upgraded UNORM target, the fragment module clamps its
     // colour outputs to 0..1 (none for the tonemap replacements).
-    uint32_t clamp_colors = 0;
-    uint32_t motion = 0;  // both modules have temporal AA's object motion (nvn_spirv_motion.cpp)
+    uint16_t clamp_colors = 0;  // 16 bits: the key's size, and so the .keys files of earlier versions, stay as they were
+    uint16_t motion = 0;  // both modules have temporal AA's object motion (nvn_spirv_motion.cpp); 0 in the .keys files
 };
 VkPipeline graphics_pipeline(const PipelineKey& key, const ProgramLayout& layout);
 // Under NX_ASYNC_PIPELINES, whether the next graphics_pipeline may skip its draw while the pipeline compiles: only a

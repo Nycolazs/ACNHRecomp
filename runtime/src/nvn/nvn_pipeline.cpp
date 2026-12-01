@@ -877,6 +877,20 @@ VkPipeline pipeline_for(const PipelineKey& canon, const ProgramLayout& layout, b
     return p;
 }
 
+// A canonical key's pipeline, on a worker thread, unless it is built or in flight.
+void prewarm(const PipelineKey& canon) {
+    PKey ck = bytes_of(canon);
+    if (g_canon.count(ck) || g_inflight.count(ck)) return;
+    std::vector<const ShaderInfo*> stages{canon.vs};
+    if (canon.fs) stages.push_back(canon.fs);
+    auto t = std::make_shared<PipeTask>();
+    t->build = prepare_graphics_pipeline(canon, program_layout(stages));
+    g_inflight.emplace(ck, t);
+    enqueue(t);
+    g_prewarm_inflight++;
+    note_pipeline_prewarmed();
+}
+
 }  // namespace
 
 void pipeline_skip_allowed(bool allowed) { (*g_skip_allowed) = allowed; }
@@ -981,31 +995,38 @@ void pipeline_warm_step() {
         remaining = recs.size();
         if (remaining) log("nvn/vk: prewarm: %zu pipelines from earlier sessions", remaining);
     }
-    if (!remaining) return;
+    // Temporal AA turned on or off: what this session has built so far, again with its object motion or without.
+    const uint16_t motion = temporal_object_motion_active();
+    static uint16_t last_motion = motion;
+    static std::vector<PipelineKey> again;
+    if (motion != last_motion) {
+        last_motion = motion;
+        again.clear();
+        auto add = [&](const PKey& k) {
+            PipelineKey key;
+            std::memcpy(&key, k.b, sizeof key);
+            if (key.vs && key.motion != motion) again.push_back(key), again.back().motion = motion;
+        };
+        for (const auto& e : g_canon) add(e.first);
+        for (const auto& e : g_inflight) add(e.first);
+    }
+    if (!remaining && again.empty()) return;
     const uint64_t t0 = plat::monotonic_ns();
     constexpr uint64_t kBudgetNs = 1000000;  // replay-thread time per submit spent preparing builds
+    for (; !again.empty() && g_prewarm_inflight < 32 && plat::monotonic_ns() - t0 <= kBudgetNs; again.pop_back())
+        prewarm(again.back());
     for (size_t scanned = 0; scanned < std::min<size_t>(recs.size(), 64) && g_prewarm_inflight < 32; scanned++) {  // 64 lookups per submit: the shaders of other courses never load
         if (plat::monotonic_ns() - t0 > kBudgetNs) break;
         size_t i = cursor++ % recs.size();
         if (done[i]) continue;
         WarmRec& r = recs[i];
-        if (r.key.motion != uint32_t(temporal_object_motion_active())) continue;  // compiled once it is turned on (or off)
         const ShaderInfo* vs = shader_by_hash(r.vs);
         const ShaderInfo* fs = r.fs[0] ? shader_by_hash(r.fs) : nullptr;
         if (!vs || (r.fs[0] && !fs)) continue;  // the game has not loaded them yet
         done[i] = true, remaining--;
         PipelineKey key = r.key;
-        key.vs = vs, key.fs = fs;
-        PKey ck = bytes_of(key);
-        if (g_canon.count(ck) || g_inflight.count(ck)) continue;
-        std::vector<const ShaderInfo*> stages{vs};
-        if (fs) stages.push_back(fs);
-        auto t = std::make_shared<PipeTask>();
-        t->build = prepare_graphics_pipeline(key, program_layout(stages));
-        g_inflight.emplace(ck, t);
-        enqueue(t);
-        g_prewarm_inflight++;
-        note_pipeline_prewarmed();
+        key.vs = vs, key.fs = fs, key.motion = motion;
+        prewarm(key);
     }
     // Count the ones that finished (adopt_finished erased them from g_inflight): recompute the in-flight count.
     g_prewarm_inflight = g_inflight.size();
@@ -1073,7 +1094,7 @@ PipelineKey canonical_key(const PipelineKey& in) {
     k.fc_off = in.fc_off;
     if (in.fs && in.alpha_func >= 1 && in.alpha_func <= 7) k.alpha_func = in.alpha_func, k.alpha_ref = in.alpha_ref;
     k.inst_binding = in.inst_binding, k.inst_step = in.inst_binding ? in.inst_step : 0;
-    k.clamp_colors = in.fs ? in.clamp_colors & (n >= 32 ? ~0u : (1u << n) - 1) : 0;
+    k.clamp_colors = uint16_t(in.fs ? in.clamp_colors & (n >= 32 ? ~0u : (1u << n) - 1) : 0);
     k.motion = in.vs ? in.motion : 0;
     return k;
 }
