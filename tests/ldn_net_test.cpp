@@ -95,8 +95,8 @@ int main() {
         CHECK((0x6454F52Fu & 0xFFC00000u) == (0x64657004u & 0xFFC00000u));
         const uint32_t zt[2] = {0x0A930001, 0x0A931102};  // 10.147.0.1, 10.147.17.2: /19 holds both
         CHECK(ldn_mask_for(0x0A930001, zt, 2) == 0xFFFFE000u);
-        const uint32_t far[2] = {0x0A000001, 0xC0A80001};  // never wider than /8
-        CHECK(ldn_mask_for(0x0A000001, far, 2) == 0xFF000000u);
+        const uint32_t wide[2] = {0x0A000001, 0xC0A80001};  // never wider than /8
+        CHECK(ldn_mask_for(0x0A000001, wide, 2) == 0xFF000000u);
     }
 
     if (!g_failed) std::printf("ldn_net: all passed\n");
