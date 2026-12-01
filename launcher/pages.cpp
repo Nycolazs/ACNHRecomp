@@ -2607,6 +2607,7 @@ void select_save_profile(const std::string& id, bool start_empty) {
     if (!nx::save_profiles::activate_profile(g_build.data, id, &err, {}, start_empty, &partial)) {
         refresh_save_profiles();  // what is in play now
         if (partial) {  // asked on the Saves window
+            if (!g_profiles_notice) g_banner.clear();  // an older error; a notice about the islands stays
             g_saves_partial_id = id, g_saves_open = true;
             return;
         }
@@ -3078,6 +3079,8 @@ void saves_popup() {
                 std::string id = g_saves_delete_id;
                 g_saves_delete_id.clear();
                 if (nx::save_profiles::delete_profile(g_build.data, id, &err)) {
+                    if (!g_profiles_notice) g_banner.clear();  // an older error; a notice about the islands stays
+                    if (g_saves_partial_id == id) g_saves_partial_id.clear();
                     refresh_save_profiles();
                     settings().set("launcher.save_profile", g_save_profile_active);
                     settings().save();
