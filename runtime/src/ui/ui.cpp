@@ -975,7 +975,7 @@ std::string ui_key_label(const std::string& name) {
 }
 #endif
 
-bool ui_quit_pending() { return settings_quit_pending(); }
+bool ui_quit_pending() { return settings_swapping() || settings_quit_pending(); }
 
 void ui_notice(const std::string& text, float seconds) {
     {

@@ -1444,9 +1444,16 @@ std::string g_confirm_restore;
 // After an import or a restore the running game must not save again (it would write the old island over the new
 // one): the screen then only offers to quit. Also set by the game's own Island Backup restore (hle_olsc.cpp).
 std::atomic<bool> g_must_quit{false};
+// An import or a restore is changing the save files now: closing the window must not back them up half way.
+std::atomic<bool> g_swapping{false};
+struct Swapping {
+    Swapping() { g_swapping = true; }
+    ~Swapping() { g_swapping = false; }
+};
 
 void do_import(const std::string& from) {
     std::string err;
+    Swapping swapping;  // until g_must_quit is set
     if (saves::import_save(from, &err))
         g_must_quit = true;
     else
@@ -1565,6 +1572,7 @@ void page_saves() {
         ImGui::TextWrapped("%s", tr("saves.restore.confirm"));
         if (button(tr("common.yes"))) {
             std::string err;
+            Swapping swapping;
             if (saves::restore_backup(g_confirm_restore, &err))
                 g_must_quit = true;
             else
@@ -1759,6 +1767,7 @@ void settings_nav_item() { page_nav_item(); }  // theme_button draws its own foc
 void settings_show_online() { g_show_online = true; }
 void settings_must_quit() { g_must_quit = true; }
 bool settings_quit_pending() { return g_must_quit; }
+bool settings_swapping() { return g_swapping; }
 
 bool settings_draw(float scale, ImFont* title, float opening) {
     g_scale = scale, g_title_font = title;
