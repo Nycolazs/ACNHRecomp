@@ -345,7 +345,12 @@ private:
         fs::path e = child(d, "exefs", true), ro = romfs_child(d);
         std::error_code ec;
         fs::path pak;
-        if (ro.empty() && fs::is_regular_file(d / "romfs.pak", ec) && is_romfs_pak(d / "romfs.pak")) pak = d / "romfs.pak";
+        // An empty romfs/ or extract/romfs/ beside a romfs.pak is no RomFS: the player and the launcher take the pak.
+        const bool none = ro.empty() || fs::directory_iterator(ro, ec) == fs::directory_iterator();
+        if (none && fs::is_regular_file(d / "romfs.pak", ec) && is_romfs_pak(d / "romfs.pak")) {
+            pak = d / "romfs.pak";
+            ro.clear();
+        }
         if (e.empty() && ro.empty() && pak.empty()) return false;
         check_containers(d);
         exefs_ = e, romfs_ = ro, pak_ = pak;

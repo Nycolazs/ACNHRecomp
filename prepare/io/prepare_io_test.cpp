@@ -375,6 +375,21 @@ static void test_layouts() {
     r = probe({s(old)}, quiet());
     if (!r.ok) dump(r);
     CHECK(r.ok && r.romfs.path == s(old / "romfs.pak") && r.romfs.files == uint64_t(make_romfs(g_tmp / "count")));
+    // An empty RomFS folder left beside romfs.pak does not hide it; without the pak, it is still reported.
+    for (const fs::path& left : {old / "extract" / "romfs", old / "romfs"}) {
+        fs::create_directories(left);
+        r = probe({s(old)}, quiet());
+        CHECK(r.ok && r.romfs.path == s(old / "romfs.pak"));
+        fs::rename(old / "romfs.pak", g_tmp / "aside.pak");
+        r = probe({s(old)}, quiet());
+        CHECK(!r.ok && r.romfs.path == s(left));
+        fs::rename(g_tmp / "aside.pak", old / "romfs.pak");
+        fs::remove_all(left);
+    }
+    // One with files still comes before the pak.
+    make_romfs(old / "extract" / "romfs");
+    r = probe({s(old)}, quiet());
+    CHECK(r.ok && r.romfs.path == s(old / "extract" / "romfs"));
 }
 
 static void test_dlc() {
