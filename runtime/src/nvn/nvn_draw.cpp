@@ -710,7 +710,7 @@ void merge_flush() {
     key.inst_binding = key.inst_step = 0;
     for (uint32_t j = 0; j < m.nb; j++)
         key.inst_binding |= (m.binding[j] + 1) << 8 * j, key.inst_step |= (m.range[j] / 16) << 16 * j;
-    pipeline_skip_allowed(true);  // still compiling: the run is drawn draw by draw meanwhile
+    pipeline_skip_allowed(true, true);  // still compiling: the run is drawn draw by draw meanwhile
     if (VkPipeline p = graphics_pipeline(key, layout)) {
         p_vkCmdBindPipeline(m.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
         (*g_bound).pipeline = p;

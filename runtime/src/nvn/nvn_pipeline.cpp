@@ -815,7 +815,7 @@ PKey bytes_of(const PipelineKey& k) {
 // Only draws into screen targets are skipped (pipeline_skip_allowed): what the game draws once into a texture of
 // its own (the colour-grading LUT of a room, rendered slice by slice when it loads) was lost for good, and the tent's
 // picture came out black, or white over stale memory.
-PerThread<bool> g_skip_allowed{true};
+PerThread<bool> g_skip_allowed{true}, g_skip_always{false};
 
 bool async_skip() {
     static const bool on = [] {
@@ -827,7 +827,7 @@ bool async_skip() {
 #endif
         return e && e[0] == '1' && pool().threads > 0;
     }();
-    return on && (*g_skip_allowed);
+    return (on && (*g_skip_allowed)) || ((*g_skip_always) && pool().threads > 0);
 }
 
 // The pipeline for a canonical key: built, in flight (waited for, or null under async_skip), or compiled now.
@@ -893,7 +893,7 @@ void prewarm(const PipelineKey& canon) {
 
 }  // namespace
 
-void pipeline_skip_allowed(bool allowed) { (*g_skip_allowed) = allowed; }
+void pipeline_skip_allowed(bool allowed, bool always) { (*g_skip_allowed) = allowed, (*g_skip_always) = always; }
 
 bool fs_reads_fragcoord(const ShaderInfo* fs) {
     static std::map<const ShaderInfo*, bool> memo;
