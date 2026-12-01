@@ -2464,8 +2464,12 @@ void play() {
     // Without its folder, the game would start a new island there. When it isn't known which island is in play (a
     // switch was cut short), it would save over one that the player may not mean.
     namespace st = nx::save_storage;
-    const bool never = st::missing_in_play(g_build.data) || st::holds(st::device_dir(g_build.data)) == st::Holds::Unknown ||
+    const st::InPlay now = st::in_play(g_build.data);
+    const bool never = now == st::InPlay::Aside || now == st::InPlay::Unreadable ||
+                       (now == st::InPlay::Present && st::holds(st::device_dir(g_build.data)) == st::Holds::Unknown) ||
                        (!settled && nx::save_profiles::switch_pending(g_build.data));
+    if (never && unsettled.empty())  // it changed since ensure_migrated
+        unsettled = st::path_utf8(st::device_dir(g_build.data)) + " can't be read or isn't there";
     if (never || (!settled && unsettled != told)) {
         told = unsettled;
         g_banner = trf("launcher.profiles.unsettled", unsettled), g_profiles_notice = true;

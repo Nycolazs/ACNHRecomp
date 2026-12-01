@@ -330,6 +330,10 @@ static Result run(const std::function<bool(std::string&)>& f, Mode mode = Mode::
 static std::function<bool(std::string&)> choose(const std::string& id) {  // the player says yes to a new island
     return [id](std::string& e) { return sp::activate_profile(root(), id, &e, {}, true); };
 }
+// The operation is killed, then one call fails when the game is started without the launcher (main.cpp): when
+// recover() says that all is well, the game makes the folder if it is missing. Returns whether that call was reached.
+static bool start_game(const Case& c, const std::string& where, int at, Kind kind, int fails, int error);
+
 static bool threw(const Result& r) { return r.text.rfind("exception", 0) == 0; }
 
 struct Open {  // a call that fails when the launcher is opened again
@@ -416,6 +420,31 @@ static bool try_once(const Case& c, const std::string& where, Mode mode, Kind ki
             if (w.lost("after later switches")) return more;
         }
     return more;
+}
+
+static bool start_game(const Case& c, const std::string& where, int at, Kind kind, int fails, int error) {
+    std::error_code ec;
+    fs::remove_all(g_root, ec);
+    fs::create_directories(user());
+    World w{c, where, {}};
+    c.build(w.newest);
+    const bool had = save_in(live()) != "";
+    run(c.run, Mode::KillBefore, Kind::Change, at);
+    const bool aside = !fs::exists(live()) && !save_in(user() / "device_save.old").empty();
+    const Result r = run(
+        [](std::string& e) {
+            const bool ok = nx::save_storage::recover(root());
+            e = std::to_string(g_calls);
+            return ok;
+        },
+        Mode::Fail, kind, fails, error);
+    if (threw(r)) w.bad(r.text);
+    if (r.ok) fs::create_directories(live());
+    if (had && aside && r.ok && save_in(live()).empty()) w.bad("the game starts a new island, with the one in play aside");
+    if (!r.ok && aside && save_in(live()).empty() && save_in(user() / "device_save.old").empty())
+        w.bad("the game doesn't start, but the island isn't aside any more");
+    w.lost("when the game was started");
+    return std::atoi(r.text.c_str()) > fails;
 }
 
 int main() {
@@ -526,6 +555,13 @@ int main() {
         changes += n, reads += q;
         for (int at = 0; at < n; at++) {
             const std::string call = "change " + std::to_string(at);
+            for (const Kind kind : {Kind::Change, Kind::Read})
+                for (const int error : {EIO, EACCES})
+                    for (int k = 0; start_game(c,
+                                               "killed before " + call + ", then " + (kind == Kind::Read ? "read " : "change ") +
+                                                   std::to_string(k) + " fails when the game starts",
+                                               at, kind, k, error);)
+                        k++;
             if (full) {
                 for (const Kind kind : {Kind::Change, Kind::Read})
                     for (int k = 0; try_once(c,

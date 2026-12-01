@@ -366,6 +366,20 @@ int main() {
         fs::remove_all(w.live);  // the folder itself is missing, and there is nothing to bring back
         CHECK(w.ensure() && w.active() == "island-3" && w.activate("island-2") && what(w.live) == "B 5");
     }
+    g_case = "what is in play";
+    {
+        World w;
+        CHECK(st::in_play(w.r) == st::InPlay::None && st::recover(w.r));
+        put(w.live, "a file");
+        std::string why;
+        CHECK(st::in_play(w.r) == st::InPlay::Unreadable && !st::recover(w.r, &why) && !why.empty() && !w.ensure());
+        fs::remove(w.live);
+        fs::create_directories(w.old());
+        CHECK(st::in_play(w.r) == st::InPlay::None && st::recover(w.r) && !fs::exists(w.live));
+        save(w.old(), "B", 5);
+        CHECK(st::in_play(w.r) == st::InPlay::Aside && st::recover(w.r) && what(w.live) == "B 5" && !fs::exists(w.old()));
+        CHECK(st::in_play(w.r) == st::InPlay::Present && st::recover(w.r));
+    }
     g_case = "device_save.size";
     {
         World w;
@@ -435,7 +449,7 @@ int main() {
                 if (*copy) save(v.copy("island-2"), "B", copy[2] - '0');
                 fs::rename(v.live, v.old());
                 fs::permissions(v.user, fs::perms::owner_read | fs::perms::owner_exec);
-                CHECK(st::missing_in_play(v.r) && sp::switch_pending(v.r) && !st::recover(v.r));
+                CHECK(st::in_play(v.r) == st::InPlay::Aside && sp::switch_pending(v.r) && !st::recover(v.r));
                 for (int i = 0; i < 2; i++) CHECK(!v.ensure() && !v.err.empty() && !v.activate("default"));
                 CHECK(what(v.old()) == "B 5" && !fs::exists(v.live) && !fs::exists(v.user / "replaced"));
                 fs::permissions(v.user, fs::perms::owner_all);

@@ -190,18 +190,26 @@ bool move_tree(const fs::path& from, const fs::path& to, std::string* error) {
 
 }  // namespace
 
-bool missing_in_play(const std::string& data_root) {
+InPlay in_play(const std::string& data_root) {
     std::error_code ec;
     const fs::file_type live = fs::status(device_dir(data_root), ec).type();
-    return live == fs::file_type::not_found && holds(old_dir(data_root)) != Holds::Nothing;
+    if (live == fs::file_type::directory) return InPlay::Present;
+    if (live != fs::file_type::not_found) return InPlay::Unreadable;
+    return holds(old_dir(data_root)) == Holds::Nothing ? InPlay::None : InPlay::Aside;
 }
 
 bool recover(const std::string& data_root, std::string* error) {
-    if (!missing_in_play(data_root)) return true;
     const fs::path dir = device_dir(data_root), old = old_dir(data_root);
+    switch (in_play(data_root)) {
+        case InPlay::Present:
+        case InPlay::None: return true;
+        case InPlay::Unreadable:
+            return set_err(error, "cannot read " + path_utf8(dir) + " (the island in play): nothing was changed"), false;
+        case InPlay::Aside: break;
+    }
     std::error_code ec;
     fs::rename(old, dir, ec);
-    if (missing_in_play(data_root)) {
+    if (in_play(data_root) != InPlay::Present) {
         const std::string why = "cannot put " + path_utf8(old) + " (the island in play) back in its place" +
                                 (ec ? ": " + ec.message() : std::string()) + ". Nothing else was changed";
         log("save_storage: %s", why.c_str());

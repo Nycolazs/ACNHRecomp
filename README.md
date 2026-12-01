@@ -617,7 +617,8 @@ separate from automatic **backups** in `user/backups/` (import, restore, and “
 The island in play changes when you choose, make or import a profile, or delete the one in play. Opening the launcher
 and *Play* don't choose another one; they only finish sorting out a switch that was cut short. If it isn't known which
 profile the island in play is of, it gets a profile of its own, and the launcher says so. These changes don't work
-while the game or another launcher is open (where the folder's file system has locks; on others, close them yourself).
+while the game is open, or while another launcher is changing the saves (where the folder's file system has locks; on
+others, close them yourself).
 When a profile's copy is replaced, the one before goes to `user/replaced/`. **Project Dodo never deletes anything
 there**, as nothing in a save tells two islands of the same name apart. The Saves window says how much space it takes:
 only delete copies there yourself when you are sure that you don't need them. To get one back, close everything and

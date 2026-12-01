@@ -47,9 +47,17 @@ struct Replaced {
 Replaced replaced(const std::string& data_root);
 
 // user/device_save.old is where swap_in puts the save in play aside. recover() puts it back when nothing is in play.
-// False when that fails: nothing may start or change then, as a new island would take its place (missing_in_play).
+// False when that fails, or when it can't be told whether one is: nothing may start or change then, as a new island
+// would take its place.
 bool recover(const std::string& data_root, std::string* error = nullptr);
-bool missing_in_play(const std::string& data_root);  // no user/device_save, and the one aside isn't known to be empty
+// What user/device_save is, from one look at it.
+enum class InPlay {
+    Present,
+    None,        // there is none, nor one aside
+    Aside,       // there is none, and device_save.old isn't known to be empty: recover()'s
+    Unreadable,  // it can't be told, or it isn't a folder
+};
+InPlay in_play(const std::string& data_root);
 // One that a swap cut short left behind, with a save in play: deleted when it is the same as that one or as one of
 // `copies`, else kept (user/replaced/).
 bool settle_old(const std::string& data_root, const std::vector<std::filesystem::path>& copies, std::string* error);

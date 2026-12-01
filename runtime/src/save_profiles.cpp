@@ -185,8 +185,8 @@ bool settle(const std::string& data_root, std::string& active, std::string& own,
     remove_all_quiet(deleted_dir(data_root));  // the rest of a profile that the player deleted
 
     const fs::path live = device_dir(data_root);
-    const Holds in_play = holds(live);
-    if (in_play == Holds::Unknown) return set_err(error, "cannot read " + path_utf8(live) + ": nothing was changed"), false;
+    const Holds there = holds(live);
+    if (there == Holds::Unknown) return set_err(error, "cannot read " + path_utf8(live) + ": nothing was changed"), false;
     std::vector<std::string> ids;
     std::string named, target;
     const Name marker = read_name(data_root, kActiveFile, named), pending = read_name(data_root, kSwitchFile, target);
@@ -217,7 +217,7 @@ bool settle(const std::string& data_root, std::string& active, std::string& own,
         if (!named.empty()) order.push_back(named);
         if (!target.empty()) order.push_back(target);
         order.insert(order.end(), ids.begin(), ids.end());
-        if (in_play == Holds::Files) {
+        if (there == Holds::Files) {
             for (const std::string& id : order)
                 if (active.empty() && same_tree(live, copy_of(data_root, id))) active = id;
             // From before there was an active.txt, or with one that was lost: the only profile's.
@@ -310,7 +310,8 @@ bool ensure_migrated(const std::string& data_root, std::string* error, std::stri
     const SaveLock::Result r = lock.take(data_root, false, 500);
     if (r == SaveLock::Result::Busy || r == SaveLock::Result::Failed) {
         std::string target;
-        if (!missing_in_play(data_root) && read_name(data_root, kActiveFile, active) == Name::Ok &&
+        const InPlay now = in_play(data_root);
+        if ((now == InPlay::Present || now == InPlay::None) && read_name(data_root, kActiveFile, active) == Name::Ok &&
             read_name(data_root, kSwitchFile, target) == Name::Missing)
             return true;
         return set_err(error, r == SaveLock::Result::Busy ? "a game or another launcher is using the saves: close it first"
@@ -323,7 +324,9 @@ bool ensure_migrated(const std::string& data_root, std::string* error, std::stri
 
 bool switch_pending(const std::string& data_root) {
     std::string target;
-    return missing_in_play(data_root) || read_name(data_root, kSwitchFile, target) != Name::Missing;
+    const InPlay now = in_play(data_root);
+    return now == InPlay::Aside || now == InPlay::Unreadable ||
+           read_name(data_root, kSwitchFile, target) != Name::Missing;
 }
 
 std::vector<ProfileInfo> list_profiles(const std::string& data_root) {
