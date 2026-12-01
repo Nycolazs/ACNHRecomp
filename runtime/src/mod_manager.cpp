@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 
+#include "ini_file.h"
 #include "save_log.h"
 #include "save_storage.h"
 
@@ -164,7 +165,10 @@ bool write_game_mods_key(const std::string& data_root, const std::string& value,
 
     std::vector<std::pair<std::string, std::string>> entries;
     {
-        std::ifstream f(path);
+        std::string text;
+        if (read_ini(path, text) == IniRead::Failed)
+            return set_err(error, "cannot read config.ini: it isn't changed"), false;
+        std::istringstream f(text);
         std::string line, section;
         while (std::getline(f, line)) {
             std::string raw = line;

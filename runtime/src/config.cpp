@@ -12,11 +12,13 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 
 #include <nx/runtime.h>
 
 #include "brand.h"
 #include "game_clock.h"
+#include "ini_file.h"
 #include "ini_key.h"
 #include "platform.h"
 
@@ -32,6 +34,7 @@ std::mutex g_lock;
 std::vector<ConfigEntry> g_entries;  // file order
 std::atomic<uint64_t> g_generation{1};
 bool g_loaded = false;
+bool g_unread = false;  // config.ini is there but couldn't be read: g_entries only has what was set since
 
 std::string trim(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
@@ -39,6 +42,34 @@ std::string trim(const std::string& s) {
 }
 
 std::string path() { return plat::data_root() + "/config.ini"; }
+
+// Adds `text`'s settings to `out`, or changes them there.
+void parse(const std::string& text, std::vector<ConfigEntry>& out) {
+    const auto at = [&](const std::string& key) {
+        return std::find_if(out.begin(), out.end(), [&](const ConfigEntry& e) { return e.key == key; });
+    };
+    std::istringstream f(text);
+    std::string section, line;
+    while (std::getline(f, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = trim(line.substr(1, line.size() - 2));
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+        bool legacy = false;
+        k = ini_full_key(section, k, &legacy);  // the key bindings came back to their defaults without it
+        const auto e = at(k);
+        if (legacy && e != out.end()) continue;
+        if (e != out.end())
+            e->value = v;
+        else
+            out.push_back({k, v});
+    }
+}
 
 ConfigEntry* find(const std::string& key) {
     for (auto& e : g_entries)
@@ -226,29 +257,12 @@ void config_load() {
     std::lock_guard lk(g_lock);
     g_entries.clear();
     g_loaded = true;
-    FILE* f = plat::fopen_utf8(path(), "rb");
-    if (!f) return;
-    std::string section, line;
-    char buf[1024];
-    while (std::fgets(buf, sizeof buf, f)) {
-        line = trim(buf);
-        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
-        if (line.front() == '[' && line.back() == ']') {
-            section = trim(line.substr(1, line.size() - 2));
-            continue;
-        }
-        size_t eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
-        bool legacy = false;
-        k = ini_full_key(section, k, &legacy);  // the key bindings came back to their defaults without it
-        if (legacy && find(k)) continue;
-        if (ConfigEntry* e = find(k))
-            e->value = v;
-        else
-            g_entries.push_back({k, v});
-    }
-    std::fclose(f);
+    std::string text;
+    const IniRead r = read_ini(std::filesystem::u8path(path()), text);
+    g_unread = r == IniRead::Failed;
+    if (g_unread) log("config: cannot read %s: the defaults are used, and it isn't replaced", path().c_str());
+    if (r != IniRead::Ok) return;
+    parse(text, g_entries);
     // A preset named in the file supplies the keys the file leaves out (in memory: written back only if changed).
     if (ConfigEntry* e = find("video.preset"))
         if (const Preset* p = preset_named(e->value))
@@ -356,6 +370,19 @@ void config_apply() {
 
 bool config_save() {
     std::lock_guard lk(g_lock);
+    if (g_unread) {  // the file's settings, with what was set since on top; not read yet: it stays as it is
+        std::string text;
+        if (read_ini(std::filesystem::u8path(path()), text) != IniRead::Ok) return false;
+        std::vector<ConfigEntry> all;
+        parse(text, all);
+        for (const ConfigEntry& e : g_entries) {
+            const auto at = std::find_if(all.begin(), all.end(), [&](const ConfigEntry& a) { return a.key == e.key; });
+            if (at != all.end()) at->value = e.value;
+            else all.push_back(e);
+        }
+        g_entries = std::move(all), g_unread = false;
+        log("config: %s can be read now: its settings are kept", path().c_str());
+    }
     // Grouped by section, sections in first-seen order.
     std::vector<std::string> sections;
     for (const auto& e : g_entries) {
@@ -376,7 +403,15 @@ bool config_save() {
             if (e.key.compare(0, s.size() + 1, s + ".") == 0)
                 std::fprintf(f, "%s = %s\n", e.key.substr(s.size() + 1).c_str(), e.value.c_str());
     }
-    bool ok = std::fclose(f) == 0;
+    // A full disk can show in an earlier write only, and not in fclose.
+    bool ok = std::fflush(f) == 0 && !std::ferror(f);
+    ok = std::fclose(f) == 0 && ok;
+    if (!ok) {
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::u8path(tmp), ec);
+        static bool logged_write = false;
+        if (!logged_write) logged_write = true, log("config: cannot write all of %s: settings are not saved", tmp.c_str());
+    }
     if (ok) {  // std::filesystem::rename replaces the old file on Windows too (std::rename fails there if it exists)
         std::error_code ec;
         std::filesystem::rename(std::filesystem::u8path(tmp), std::filesystem::u8path(path()), ec);

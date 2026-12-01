@@ -197,6 +197,20 @@ int main() {
     }
     CHECK(!nx::mod_manager::rename_mod(data.string(), "loose", "ptbr", &to, &err));
 
+    {  // config.ini is there but can't be read (here: a folder): it isn't replaced by one with only the mods.
+        const fs::path other = root / "unread";
+        fs::create_directories(other / "config.ini" / "x");
+        put(other / "mods" / "cool" / "romfs" / "a.txt", "a");
+        CHECK(!nx::mod_manager::set_enabled(other.string(), "cool", true, &err) && err.find("cannot read") != std::string::npos);
+        CHECK(fs::is_directory(other / "config.ini" / "x") && !fs::exists(other / "config.ini.tmp"));
+        fs::remove_all(other / "config.ini");
+        put(other / "config.ini", "[audio]\nvolume = 40\n");
+        CHECK(nx::mod_manager::set_enabled(other.string(), "cool", true, &err));
+        std::ifstream f(other / "config.ini");
+        const std::string now((std::istreambuf_iterator<char>(f)), {});
+        CHECK(now.find("volume = 40") != std::string::npos && now.find("mods = cool") != std::string::npos);
+    }
+
     fs::remove_all(root);
     std::printf(failures ? "%d failures\n" : "ok\n", failures);
     return failures != 0;

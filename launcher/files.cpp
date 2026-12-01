@@ -13,6 +13,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "ini_file.h"
 #include "ini_key.h"
 #include "inputs.h"
 #include "ui/i18n.h"
@@ -198,7 +199,13 @@ std::string translate(const std::string& key, const std::vector<std::string>& ar
 void Ini::load(const std::string& path) {
     path_ = path;
     entries_.clear();
-    std::ifstream f(u8(path));
+    std::string text;
+    unread_ = nx::read_ini(u8(path), text) == nx::IniRead::Failed;
+    parse(text);
+}
+
+void Ini::parse(const std::string& text) {
+    std::istringstream f(text);
     std::string line, section;
     while (std::getline(f, line)) {
         line = trim(line);
@@ -217,7 +224,16 @@ void Ini::load(const std::string& path) {
     }
 }
 
-bool Ini::save() const {
+bool Ini::save() {
+    if (unread_) {
+        std::string text;
+        if (nx::read_ini(u8(path_), text) != nx::IniRead::Ok) return false;
+        const auto since = std::move(entries_);
+        entries_.clear();
+        parse(text);
+        for (const auto& [k, v] : since) set(k, v);
+        unread_ = false;
+    }
     std::error_code ec;
     fs::create_directories(u8(parent_dir(path_)), ec);
     std::vector<std::string> sections;
