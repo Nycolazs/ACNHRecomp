@@ -622,7 +622,8 @@ PerThread<uint64_t> g_fast_hits, g_fast_misses;
 // blocks are gathered one after another into the upload ring, bound once over the whole run, and the vertex module
 // reads instance k's copies (nvn_spirv_instance.cpp). Instances are drawn in order, as the draws were. Guest memory
 // stays as it was through the run: no upload was invalidated (an inline uniform update) since its first draw.
-// NX_DRAW_MERGE=0: off (on by default on Android).
+// NX_DRAW_MERGE=0: off (on by default on Android and Windows; RTX 4060 Ti, island: the replay 13.4 -> 9.5 ms a frame).
+// Not while temporal AA keeps object motion: that is pushed per draw.
 constexpr uint32_t kMergeMax = 256;  // instances a run
 struct Merge {
     bool on = false;
@@ -661,16 +662,15 @@ PerThread<uint64_t[20]> g_merge_why;  // NX_MERGE_WHY: why fast draws did not ex
 bool merge_on() {
     static const bool on = [] {
         const char* e = std::getenv("NX_DRAW_MERGE");
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(_WIN32)
         if (!e) return !parallel_replay_on();
 #endif
         return e && e[0] == '1' && !parallel_replay_on();
     }();
-    return on;
+    return on && !temporal_object_motion_active();
 }
 
 void merge_emit(const Merge& m, uint32_t instances) {
-    if (temporal_object_motion_active()) temporal_motion_none(m.cb, m.prep->layout->layout);  // no object motion when merged
     if (m.indexed) p_vkCmdDrawIndexed(m.cb, uint32_t(m.i[0]), instances, 0, m.i[1], 0);
     else p_vkCmdDraw(m.cb, uint32_t(m.i[1]), instances, uint32_t(m.i[0]), 0);
 }
@@ -842,6 +842,13 @@ bool merge_extends(VkCommandBuffer cb, const Prepared& prep, bool indexed, const
             if (!range || range % 16) return why(12);
             if (vs->uniform_extent[b] > range) return why(13);
             if (!instance_patchable(vs, b)) return why(19);
+            // The copies may be bound one at a time (merge_flush while the pipeline compiles).
+            static const uint32_t align = [] {
+                VkPhysicalDeviceProperties p{};
+                p_vkGetPhysicalDeviceProperties(vk_physical(), &p);
+                return uint32_t(std::max<VkDeviceSize>(p.limits.minUniformBufferOffsetAlignment, 16));
+            }();
+            range = (range + align - 1) & ~(align - 1);
             if (uint64_t(2) * range > 0x10000) return why(14);
             m.slot[j] = slots[j], m.binding[j] = b, m.range[j] = range, m.bank[j] = block->nvn.index;
         }
