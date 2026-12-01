@@ -296,7 +296,13 @@ int run_once(const std::vector<std::string>& argv, const std::string& log, const
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (!ok) {
         if (job) CloseHandle(job);
-        note_failure(log, "cannot start " + argv[0] + " (Windows error " + std::to_string(err) + ")");
+        std::string why = "cannot start " + argv[0] + " (Windows error " + std::to_string(err) + ")";
+        if (err == 4551 || err == 1260)  // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION, ERROR_ACCESS_DISABLED_BY_POLICY
+            why += ": Windows blocked this program (for example with Smart App Control or a rule of your PC's "
+                   "administrator). It can do that to programs that are not signed, like this one. This is not about your "
+                   "game files. Check that the package came from the project's GitHub page, with the SHA-256 it shows "
+                   "there. Turning off Windows' protection is not recommended";
+        note_failure(log, why);
         return -1;
     }
     if (job) {

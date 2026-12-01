@@ -47,6 +47,10 @@
 #include "ui/theme.h"
 #include "ui/ui_internal.h"
 
+namespace nx {
+void olsc_backup_on_exit();  // hle_olsc.cpp
+}
+
 namespace nx::nvn {
 float uw_factor();      // nvn_ultrawide.cpp: the picture's aspect over 16:9
 float uw_resolution();  // and its rows over the game's
@@ -1341,6 +1345,14 @@ void page_controls() {
               w);
     });
     row("controls.rumble", nullptr, [&](float w) { toggle("input.rumble", true, w); });
+#if !defined(__ANDROID__)
+    row("controls.background", "controls.background.desc", [&](float w) {
+        toggle("input.background", false, w);
+        static std::string set;  // at once, and when the setting changes (SDL reads the hint again)
+        if (const std::string now = config_get("input.background", "0"); now != set)
+            SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, now == "1" ? "1" : "0"), set = now;
+    });
+#endif
     row("controls.deadzone", nullptr, [&](float w) { slider("input.deadzone", 5, 50, 24, "%d%%", w); });
 #if defined(__ANDROID__)
     // A controller whose X and Y arrive swapped (platform_android_input.cpp: swap_xy).
@@ -2153,6 +2165,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         if (theme_button(tr("common.yes"), ImVec2(yes_w, 0), kThemeCoral)) {
             game_clock_save();
             save_settings();
+            olsc_backup_on_exit();  // as when the window is closed; never after an import or a restore (must_quit)
             plat::exit_process(0);
         }
         ImGui::SameLine(0, gap);
