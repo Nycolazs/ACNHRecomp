@@ -2163,7 +2163,8 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         if (theme_button(tr("common.yes"), ImVec2(yes_w, 0), kThemeCoral)) {
             game_clock_save();
             save_settings();
-            olsc_backup_on_exit();  // as when the window is closed; never after an import or a restore (must_quit)
+            // as when the window is closed; never after an import or a restore, also one that came with this open
+            if (!g_must_quit) olsc_backup_on_exit();
             plat::exit_process(0);
         }
         ImGui::SameLine(0, gap);
