@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -164,8 +165,17 @@ void start_helper() {
 #else
         constexpr int kFlags = 0;
 #endif
-        while (g_helper >= 0 && send(g_helper, &g, sizeof g, kFlags) < 0)
-            if (errno != EINTR) close(g_helper), g_helper = -1;  // the helper is gone
+        // The socket stays open even when the helper can't be told any more: closing it would end the tools, if the
+        // helper is there after all. It closes with this process.
+        static std::mutex mu;  // several tools start and end at once
+        static bool gone = false;
+        std::lock_guard lk(mu);
+        while (!gone && send(g_helper, &g, sizeof g, kFlags) < 0) {
+            if (errno == EINTR) continue;
+            if (errno == ENOBUFS || errno == ENOMEM)  // passing, and a group that ended must not stay on its list
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            else gone = true;
+        }
     };
 }
 #endif

@@ -109,31 +109,60 @@ inline std::string result_code_text(uint32_t result) {
     return module ? error_code_text(2000 + module, description) : "";
 }
 
-// The status of a server's answers over a TLS connection: the three digits of each "HTTP/1.x NNN" line, and nothing
-// else of the answer is kept. The line can come in any number of pieces.
+// The status of a server's answers to HTTP/1.x requests over a TLS connection: the three digits of each "HTTP/1.x NNN"
+// line, and nothing else of the request or the answer is kept. The line can come in any number of pieces. Answers
+// before the last (100 Continue) are passed over; what isn't an HTTP request (NEX, WebSocket frames) is not looked at.
 class HttpStatusWatch {
     char line_[13] = {};  // "HTTP/1.1 200" and what ends the number
     size_t n_ = 0;
-    bool waiting_ = false;
+    size_t end_ = 0;  // how much of the "\r\n\r\n" that ends a 1xx answer was read
+    bool waiting_ = false, skipping_ = false;
 
-public:
-    // The game sends something: the next bytes received start an answer (an answer being read goes on).
-    void sent() {
-        if (!waiting_) waiting_ = true, n_ = 0;
-    }
-    // Bytes received: the status when its line has just been read, else 0.
-    int received(const uint8_t* p, size_t size) {
-        if (!waiting_) return 0;
-        while (n_ < sizeof line_ && size) line_[n_++] = char(*p++), size--;
-        if (n_ < sizeof line_) return 0;
-        waiting_ = false;
+    int take_line() {
         const std::string_view l(line_, sizeof line_);
         const bool digits = l[9] >= '1' && l[9] <= '5' && l[10] >= '0' && l[10] <= '9' && l[11] >= '0' && l[11] <= '9';
         const int status = l.starts_with("HTTP/1.") && l[8] == ' ' && digits && (l[12] == ' ' || l[12] == '\r')
                                ? (l[9] - '0') * 100 + (l[10] - '0') * 10 + (l[11] - '0') : 0;
+        end_ = l[12] == '\r';
         std::fill(std::begin(line_), std::end(line_), '\0');
+        n_ = 0;
         return status;
     }
+
+public:
+    // The game sends something. Only the start of a request counts, by its method: the rest of one, or of its body,
+    // changes nothing.
+    void sent(const uint8_t* p, size_t size) {
+        const std::string_view text(reinterpret_cast<const char*>(p), std::min<size_t>(size, 8));
+        for (const char* method : {"GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD "})
+            if (text.starts_with(method)) {
+                std::fill(std::begin(line_), std::end(line_), '\0');
+                n_ = end_ = 0, waiting_ = true, skipping_ = false;
+                return;
+            }
+    }
+    // Bytes received: the status once the last answer's line has been read, else 0.
+    int received(const uint8_t* p, size_t size) {
+        for (; waiting_ && size; p++, size--) {
+            const char ch = char(*p);
+            if (skipping_) {
+                end_ = ch == "\r\n\r\n"[end_] ? end_ + 1 : size_t(ch == '\r');
+                if (end_ == 4) skipping_ = false, end_ = 0;
+                continue;
+            }
+            line_[n_++] = ch;
+            if (n_ < sizeof line_) continue;
+            const int status = take_line();
+            if (status / 100 == 1 && status != 101) {
+                skipping_ = true;
+                continue;
+            }
+            waiting_ = false;
+            return status;
+        }
+        return 0;
+    }
+    bool unanswered() const { return waiting_; }  // a request was sent, and its last answer's status hasn't come
 };
 
 // Whether an error shown now is Local Play's, when that ended at ended_ms (0: no session, or the game has opened an

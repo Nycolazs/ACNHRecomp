@@ -219,6 +219,9 @@ void apply_live(const std::string& key, const std::string& value) {
         else unsetenv("NX_FSR");
 #endif
     }
+#if !defined(__ANDROID__)  // SDL reads the hint again
+    else if (key == "input.background") SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value == "1" ? "1" : "0");
+#endif
     else if (key == "audio.volume") plat::set_master_volume(std::clamp(std::atoi(value.c_str()), 0, 100) / 100.0f);
     else if (key == "ui.language") ui_set_language(value);
     else if (key == "game.time_travel_enabled" || key == "game.clock_speed") game_clock_apply_config();
@@ -1346,12 +1349,7 @@ void page_controls() {
     });
     row("controls.rumble", nullptr, [&](float w) { toggle("input.rumble", true, w); });
 #if !defined(__ANDROID__)
-    row("controls.background", "controls.background.desc", [&](float w) {
-        toggle("input.background", false, w);
-        static std::string set;  // at once, and when the setting changes (SDL reads the hint again)
-        if (const std::string now = config_get("input.background", "0"); now != set)
-            SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, now == "1" ? "1" : "0"), set = now;
-    });
+    row("controls.background", "controls.background.desc", [&](float w) { toggle("input.background", false, w); });
 #endif
     row("controls.deadzone", nullptr, [&](float w) { slider("input.deadzone", 5, 50, 24, "%d%%", w); });
 #if defined(__ANDROID__)

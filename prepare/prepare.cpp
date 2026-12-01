@@ -322,7 +322,8 @@ public:
             int rc = compile_all(false);
             // Not when the toolchain itself is at fault: without the variant it fails the same way after a second full
             // cycle, or, if the fault was passing, the libraries come out without 60 FPS and are kept so.
-            const bool toolchain = err_.find(gl::kToolchainFault) != std::string::npos;
+            const bool toolchain = err_.find(gl::kToolchainFault) != std::string::npos ||
+                                   err_.find(gl::kBlockedProgram) != std::string::npos;
             if (rc != 0 && rc != 4 && !cancel_ && !toolchain && variant && !skip_recompile_ && variant_applies()) {
                 log("compiling with the 60 FPS variant failed (" + err_.substr(0, 300) + "): main again without it");
                 err_.clear();

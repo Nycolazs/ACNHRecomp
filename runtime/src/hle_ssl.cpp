@@ -42,6 +42,7 @@
 #include "ldn_net.h"
 #include "nextendo.h"
 #include "online_diag.h"
+#include "platform.h"
 #include "types/ssl.h"
 
 namespace nx {
@@ -310,20 +311,21 @@ uint32_t handshake(Conn& c) {
     return kOk;
 }
 
-// Plaintext from the TLS layer; 0 at the peer's close_notify.
 // The last answers' statuses, oldest first. A status and its server's name, never the request, the headers (the
 // account's token is in them) or the answer.
 std::mutex g_status_mu;
 std::deque<std::string> g_statuses;
-void note_status(const std::string& host, int status) {
-    if (status / 100 == 1) return;  // 100 Continue: the answer comes after the rest of the request
+void note_status(const std::string& host, int status) {  // 0: the connection closed with a request not answered
+    static LogLimit limit{20, 60'000};  // 20 lines, then one a minute
     std::lock_guard lk(g_status_mu);
-    g_statuses.push_back(host + " " + std::to_string(status));
+    g_statuses.push_back(host + " " + (status ? std::to_string(status) : std::string("no answer")));
     if (g_statuses.size() > 6) g_statuses.pop_front();
-    static int lines = 0;
-    if (status >= 400 && lines++ < 20) log("online: %s answered HTTP %d", host.c_str(), status);
+    if ((status && status < 400) || !limit.take(int64_t(plat::monotonic_ns() / 1'000'000))) return;
+    if (status) log("online: %s answered HTTP %d", host.c_str(), status);
+    else log("online: %s: the connection was closed before an answer", host.c_str());
 }
 
+// Plaintext from the TLS layer; 0 at the peer's close_notify.
 int tls_read(Conn& c, uint8_t* buf, size_t n) {
     for (;;) {
         const int r = mbedtls_ssl_read(&c.ssl, buf, n);
@@ -396,6 +398,7 @@ void ConnectionDestroy(CPU& c) {
             g_conns.erase(it);
         }
     }
+    if (conn && conn->status.unanswered()) note_status(conn->host, 0);
     if (conn && conn->handshaken) mbedtls_ssl_close_notify(&conn->ssl);
     st<uint64_t>(obj, 0);
     c.x[0] = kOk;
@@ -535,7 +538,7 @@ void Write(CPU& c) {
         if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) log_tls_error("write", k, r);
         return void(c.x[0] = map_error(r));
     }
-    if (r > 0) k.status.sent();
+    if (r > 0) k.status.sent(buf, size_t(r));
     if (out) st<int32_t>(out, r);
     c.x[0] = kOk;
 }

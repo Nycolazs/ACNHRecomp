@@ -83,6 +83,14 @@ std::vector<std::string> prepare_platforms() {
     return out;
 }
 
+bool prepare_blocked([[maybe_unused]] const std::string& error) {
+#if defined(NX_LAUNCHER_PREPARE)
+    return error.find(gl::kBlockedProgram) != std::string::npos;
+#else
+    return false;
+#endif
+}
+
 std::string prepare_host_platform() {
 #if defined(NX_LAUNCHER_PREPARE)
     return gl::host_target();

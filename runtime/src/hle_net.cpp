@@ -123,6 +123,8 @@ void show_error(CPU& c) {
     // Online errors (2306-xxxx, 2618-xxxx): the Nextendo wiki's error pages explain them by code.
     log("nn::err::%s(%#llx)%s", hle_current_name(), (unsigned long long)code,
         nextendo::is_nextendo() ? (nextendo::signed_in() ? " [Nextendo signed in]" : " [Nextendo not signed in]") : "");
+    if (std::strstr(hle_current_name(), "ShowErrorENS_6Result") && (code & 0x1ff) == 219)
+        online_error(result_code_text(uint32_t(code)));  // the same, given as a Result alone
     if (std::strstr(hle_current_name(), "9ErrorCode")) online_error(error_code_text(uint32_t(code), uint32_t(code >> 32)));
 }
 

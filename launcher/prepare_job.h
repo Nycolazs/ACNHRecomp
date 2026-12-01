@@ -26,6 +26,7 @@ const PrepareTools& prepare_tools(bool recheck = false);
 // The platforms a game folder's code can be built for ("windows-x64", "linux-x64", "macos-arm64", "android-arm64")
 // and this computer's ("" when it has none).
 std::vector<std::string> prepare_platforms();
+bool prepare_blocked(const std::string& error);  // a Windows policy blocked a tool (gamelib.h kBlockedProgram)
 std::string prepare_host_platform();
 
 // The free space the preparation needs and about what the game folder holds once done (prep::space_needed).

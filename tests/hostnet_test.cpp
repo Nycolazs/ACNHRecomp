@@ -125,31 +125,45 @@ static void diag_test() {
     CHECK(result_code_text(0x1778db) == "2219-3004" && result_code_text(0).empty());
 
     // An answer's status, in any number of pieces, once a request; nothing that isn't an HTTP/1.x status line.
-    const auto statuses = [](const std::string& answer, size_t piece, bool sent = true) {
+    const auto sent = [](HttpStatusWatch& w, const std::string& s) { w.sent(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+    const auto got = [](HttpStatusWatch& w, const std::string& s) { return w.received(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+    const auto statuses = [&](const std::string& answer, size_t piece, const char* request = "GET /secret HTTP/1.1") {
         HttpStatusWatch w;
-        if (sent) w.sent();
+        sent(w, request);
         std::string out;
         for (size_t at = 0; at < answer.size(); at += piece)
-            if (const int s = w.received(reinterpret_cast<const uint8_t*>(answer.data()) + at, std::min(piece, answer.size() - at)))
-                out += std::to_string(s) + ";";
-        return out;
+            if (const int s = got(w, answer.substr(at, piece))) out += std::to_string(s) + ";";
+        return out + (w.unanswered() ? "waiting" : "");
     };
-    for (size_t piece : {1, 2, 5, 12, 13, 14, 1000}) {
+    for (size_t piece : {1, 2, 5, 12, 13, 14, 25, 1000}) {
         CHECK(statuses("HTTP/1.1 403 Forbidden\r\nX: secret\r\n\r\nHTTP/1.1 500 in the body", piece) == "403;");
         CHECK(statuses("HTTP/1.0 200\r\n\r\n", piece) == "200;" && statuses("HTTP/1.1 503 \r\n\r\n", piece) == "503;");
         CHECK(statuses("HTTP/1.1 4032 no\r\n", piece).empty() && statuses("HTTP/2 200 xxxxxxxx", piece).empty());
         CHECK(statuses("HTTP/1.1 999 no\r\n", piece).empty() && statuses("token=secret-value", piece).empty());
-        CHECK(statuses("HTTP/1.1 200 OK\r\n", piece, false).empty());  // nothing was sent
+        // 100 Continue, with headers or none, and a \r that ends nothing; 101 is the last answer
+        CHECK(statuses("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 403 Forbidden\r\n\r\n", piece, "POST /x") == "403;");
+        CHECK(statuses("HTTP/1.1 100\r\n\r\nHTTP/1.1 500 no\r\n", piece, "PUT /x") == "500;");
+        CHECK(statuses("HTTP/1.1 103 Hints\r\nA: b\r\r\nC: d\r\n\r\nHTTP/1.1 100 Go\r\n\r\nHTTP/1.1 200 OK\r\n", piece) == "200;");
+        CHECK(statuses("HTTP/1.1 100 Continue\r\nA: HTTP/1.1 500 no\r\n", piece) == "waiting");
+        CHECK(statuses("HTTP/1.1 101 Switching\r\n\r\nHTTP/1.1 500 in a frame", piece) == "101;");
+        // not a request: the rest of a body, a WebSocket frame, NEX; nothing is read or waited for
+        for (const char* other : {"", "GE", "get /x", "{\"a\":1}", "\x81\x85xxxx"})
+            CHECK(statuses("HTTP/1.1 200 OK\r\n", piece, other).empty());
     }
-    HttpStatusWatch two;  // two requests on a connection, the second in two writes
-    const std::string ok = "HTTP/1.1 200 OK\r\n\r\n{}", denied = "HTTP/1.1 401 Unauthorized\r\n\r\n";
-    const auto get = [&](const std::string& s) { return two.received(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
-    two.sent();
-    CHECK(get(ok) == 200 && get("more of the body") == 0);
-    two.sent();
-    CHECK(get("HTTP/1") == 0);
-    two.sent();  // an answer being read goes on
-    CHECK(get(".1 401 Una") == 401 && get(denied) == 0);
+    HttpStatusWatch two;  // two requests on a connection, the second with its body in other writes
+    sent(two, "GET /a");
+    CHECK(two.unanswered() && got(two, "HTTP/1.1 200 OK\r\n\r\n{}") == 200 && !two.unanswered() && !got(two, "more"));
+    sent(two, "POST /b");
+    sent(two, "the body");
+    CHECK(got(two, "HTTP/1") == 0);
+    sent(two, "more of the body");
+    CHECK(got(two, ".1 401 Una") == 401 && !two.unanswered() && got(two, "HTTP/1.1 500 no") == 0);
+    sent(two, "the rest of a body after an early answer");
+    CHECK(!two.unanswered());
+    sent(two, "GET /c");  // a line cut short before it is not taken for this one's
+    CHECK(got(two, "HTTP/1") == 0);
+    sent(two, "GET /d");
+    CHECK(got(two, "HTTP/1.1 204 No") == 204);
 
     LogLimit limit{3, 1000};  // 3 lines, then one a second
     CHECK(limit.take(5000) && limit.take(5000) && limit.take(5999) && !limit.take(5999));

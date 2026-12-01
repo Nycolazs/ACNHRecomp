@@ -2343,7 +2343,10 @@ void prep_stage_list(const PrepareState& s, bool failed) {
 // The heading's text when the preparation stopped on an error: where, and what to do.
 std::string prep_failure_text(const PrepareState& s) {
     if (s.rc == 2) return tr("launcher.prep.refused");
-    const char* hint = s.stage == kPrepCompile ? tr("launcher.prep.hint.compile")
+    // not the RomFS's fault, nor an antivirus's for sure: the details below say what it is
+    const bool blocked = prepare_blocked(s.error);
+    const char* hint = blocked ? tr("launcher.prep.hint.other")
+                     : s.stage == kPrepCompile ? tr("launcher.prep.hint.compile")
                      : s.stage == kPrepShaders ? tr("launcher.prep.hint.shaders") : tr("launcher.prep.hint.other");
     return trf("launcher.prep.failed", prep_stage_label(s.stage)) + " " + hint;
 }

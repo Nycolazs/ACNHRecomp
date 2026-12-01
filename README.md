@@ -520,6 +520,7 @@ restart are marked on the screen. Environment variables set on the command line 
 | `input.swap_xy` | `0`, `1` (Android: a controller whose X and Y arrive swapped) | |
 | `controls.glyphs` | `auto`, `switch`, `xbox`, `playstation` | |
 | `input.rumble` | `0`, `1` | |
+| `input.background` | `0`, `1` | Controllers work while another window is in front (not on Android; off by default) |
 | `input.deadzone` | `5`-`50` (percent) | |
 | `input.key.<action>` | An SDL key name | |
 
@@ -600,7 +601,7 @@ From the **Saves** page you can import a save from:
 - **Before every import or restore, the current save is backed up** to `user/backups/<island> <id>/`, a folder per
   island (two islands with the same name share one). Per island, the 10 newest backups are kept, and "Back up now"
   makes one on demand. The game's own *Island Backup* makes automatic ones (`.auto`) at the start, at the title screen
-  and when quitting (not on Android), of which the 3 newest are kept apart from the others. The Saves tab lists every
+  and when quitting (on Android only with *Quit game* in the settings), of which the 3 newest are kept apart from the others. The Saves tab lists every
   island's backups.
 - Imports are staged next to the save folder and moved in at once, so a failure never leaves a half-written save.
 - After an import or restore, **quit and restart the game**, so it does not write the old island over the new one.
