@@ -223,7 +223,7 @@ Upload upload(const void* data, uint64_t size, uint64_t align);
 
 // Descriptor sets for this submit (freed when it completes).
 VkDescriptorSet descriptor_set(VkDescriptorSetLayout layout);
-VkDescriptorPool make_descriptor_pool();
+VkDescriptorPool make_descriptor_pool(uint32_t scale = 1);  // 4096 sets times that
 bool descriptor_layout_counts(VkDescriptorSetLayout layout, uint32_t (&by_type)[16]);  // descriptors of a layout, by VkDescriptorType (nvn_pipeline.cpp)
 
 // A lost device or a submit running past 2 s: the process ends at once (docs/nvn/DEBUG.md #22).

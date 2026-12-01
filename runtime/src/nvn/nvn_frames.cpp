@@ -68,9 +68,9 @@ struct Slot {
     int split_part = -1;                  // pipelined: the part that ends with the last dispatch
     bool ok = true;                       // the current part is recording (a failed begin leaves nothing to queue)
     VkSemaphore acquired = VK_NULL_HANDLE;          // a present's swapchain image
-    VkDescriptorPool descriptors = VK_NULL_HANDLE;  // made on first use (presents need none)
-    bool descriptors_used = false;
-    uint32_t sets_used = 0, descs_used[16] = {};  // allocated from the pool since its reset (peak logged by frame_log)
+    std::vector<VkDescriptorPool> descriptors;      // made on first use (presents need none), another when one is full
+    uint32_t descriptors_used = 0;                  // of them since their reset; the last is the one allocated from
+    uint32_t sets_used = 0, descs_used[16] = {};    // allocated since that reset (peak logged by frame_log)
     std::atomic<bool> reset_done{true};  // the janitor reset its pools (nvn_janitor.cpp); frame_begin waits for it
     uint64_t serial = 0;    // in flight until retired; 0: free
     uint64_t ring_end = 0;  // the ring position after this submit's data
@@ -89,6 +89,13 @@ struct Slot {
 
 Slot g_slots[kMaxSlots];
 uint32_t g_family = 0;  // the queue family, for the workers' command pools
+
+void reset_descriptors(Slot& s) {
+    for (uint32_t k = 0; k < s.descriptors_used; k++)
+        if (s.descriptors[k]) p_vkResetDescriptorPool(vk_device(), s.descriptors[k], 0);
+    s.descriptors_used = s.sets_used = 0;
+    std::fill(std::begin(s.descs_used), std::end(s.descs_used), 0u);
+}
 
 // After the slot's submits completed: its workers' command buffers and sets are free again.
 void reset_worker_pools(Slot& s) {
@@ -251,16 +258,14 @@ bool retire_oldest() {
         s->reset_done.store(false, std::memory_order_relaxed);
         janitor_run([s] {
             if (g_slot_pools && s->pool_used) p_vkResetCommandPool(vk_device(), s->pool, 0);
-            if (s->descriptors_used) p_vkResetDescriptorPool(vk_device(), s->descriptors, 0);
-            s->pool_used = s->descriptors_used = false;
+            s->pool_used = false;
+            reset_descriptors(*s);
             reset_worker_pools(*s);
             s->sets_used = 0, std::fill(std::begin(s->descs_used), std::end(s->descs_used), 0u);
             s->reset_done.store(true, std::memory_order_release);
         });
     } else {
-        if (s->descriptors_used) p_vkResetDescriptorPool(vk_device(), s->descriptors, 0);
-        s->descriptors_used = false;
-        s->sets_used = 0, std::fill(std::begin(s->descs_used), std::end(s->descs_used), 0u);
+        reset_descriptors(*s);
         reset_worker_pools(*s);
     }
     g_tail = std::max(g_tail, s->ring_end);
@@ -779,7 +784,7 @@ void frame_log(uint64_t frames) {
             (unsigned long long)waits, double(g_game_wait_ns.exchange(0)) / 1e6 / double(frames));
     if (g_peak_sets) {
         log("nvn/vk: descriptor pool peak per submit: %u sets, ubo %u, ubo dynamic %u, ssbo %u, sampler %u, storage image %u, "
-            "texel %u+%u (pool: 32768 sets, 65536 / 65536 / 16384 / 65536 / 4096 / 1024+1024)",
+            "texel %u+%u (a pool: 4096 sets, 8192 / 8192 / 2048 / 8192 / 512 / 128+128)",
             g_peak_sets, g_peak_descs[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER], g_peak_descs[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC],
             g_peak_descs[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER], g_peak_descs[VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER],
             g_peak_descs[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE], g_peak_descs[VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER],
@@ -880,8 +885,6 @@ VkDescriptorSet frame_descriptor_set(VkDescriptorSetLayout layout) {
     }
     if (!g_current) return VK_NULL_HANDLE;
     Slot& s = *g_current;
-    if (!s.descriptors) s.descriptors = make_descriptor_pool();
-    s.descriptors_used = true;
     {
         uint32_t c[16] = {};
         descriptor_layout_counts(layout, c);
@@ -890,12 +893,20 @@ VkDescriptorSet frame_descriptor_set(VkDescriptorSetLayout layout) {
         for (int t = 0; t < 16; t++) s.descs_used[t] += c[t], g_peak_descs[t] = std::max(g_peak_descs[t], s.descs_used[t]);
     }
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    ai.descriptorPool = s.descriptors;
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &layout;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    if (p_vkAllocateDescriptorSets(vk_device(), &ai, &set) != VK_SUCCESS) log("nvn/vk: descriptor pool exhausted");
-    return set;
+    auto from = [&](uint32_t k) {
+        if (k == s.descriptors.size()) s.descriptors.push_back(make_descriptor_pool());
+        s.descriptors_used = k + 1;
+        ai.descriptorPool = s.descriptors[k];
+        return ai.descriptorPool && p_vkAllocateDescriptorSets(vk_device(), &ai, &set) == VK_SUCCESS;
+    };
+    if (s.descriptors_used && from(s.descriptors_used - 1)) return set;
+    if (from(s.descriptors_used)) return set;
+    s.descriptors_used--;  // tried again by the next
+    log("nvn/vk: descriptor pool exhausted");
+    return VK_NULL_HANDLE;
 }
 
 // nvn.h: what nvnQueueFenceSync records and nvnSyncWait / nvnQueueFinish wait for. The synchronous path has nothing

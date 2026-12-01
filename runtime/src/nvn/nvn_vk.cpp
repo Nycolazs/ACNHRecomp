@@ -545,7 +545,7 @@ bool init() {
     if (async_gpu())
         frame_init(g_pool, g_family, g_upload, g_upload_ptr, g_upload_size);  // the upload buffer: the slots' ring
     else
-        g_descriptors = make_descriptor_pool();
+        g_descriptors = make_descriptor_pool(8);
     log("nvn/vk: %s, Vulkan %u.%u, queue family %u", props.deviceName, VK_API_VERSION_MAJOR(props.apiVersion),
         VK_API_VERSION_MINOR(props.apiVersion), g_family);
     g_failed = false;
@@ -844,13 +844,16 @@ VkDescriptorSet descriptor_set(VkDescriptorSetLayout layout) {
     return set;
 }
 
-VkDescriptorPool make_descriptor_pool() {
-    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 65536}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16384},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4096},
-                                    {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1024},
-                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 65536}};
+// The island's heaviest submit takes ~430 sets and ~1,800 dynamic uniform buffers; a slot takes another pool when one
+// is full (nvn_frames.cpp). A pool of 8 times these sizes is tens of MB of driver memory, in each slot.
+VkDescriptorPool make_descriptor_pool(uint32_t scale) {
+    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8192}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048},
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8192}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512},
+                                    {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 128}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 128},
+                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8192}};
+    for (auto& s : sizes) s.descriptorCount *= scale;
     VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dpi.maxSets = 32768;
+    dpi.maxSets = 4096 * scale;
     dpi.poolSizeCount = uint32_t(sizeof sizes / sizeof sizes[0]);
     dpi.pPoolSizes = sizes;
     VkDescriptorPool pool = VK_NULL_HANDLE;
