@@ -2,8 +2,9 @@
 // ("Day dreaming of <island>" at the title screen, "Living life on <island>", "Visiting <island>" in local play,
 // "Dreaming" in the Dream Suite), where (from the room and island models and the title music the game loads:
 // discord_presence_file, called by hle_fs.cpp), and the season and time of day from the host clock (the island's
-// clock). It talks to the Discord client over its local IPC (\\.\pipe\discord-ipc-N on Windows, a Unix socket
-// discord-ipc-N in $XDG_RUNTIME_DIR, $TMPDIR or /tmp elsewhere): a frame is {u32 opcode, u32 length} and JSON.
+// clock). It talks to the Discord client over its local IPC: \\.\pipe\discord-ipc-N on Windows; elsewhere, a Unix
+// socket discord-ipc-N in $XDG_RUNTIME_DIR, then in the Flatpak (Discord, Canary, Vesktop) and Snap folders there;
+// without it, in $TMPDIR or /tmp. A frame is {u32 opcode, u32 length} and JSON.
 //
 // config.ini, [discord]: enabled (default 1; the settings' Discord page, applied within 2 s), client_id (the Application ID of a Discord application, default
 // ACNHRecomp's: its name is what Discord shows), island (the island's name; else the save's), hemisphere
@@ -19,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -50,6 +52,7 @@ namespace {
 #if defined(_WIN32)
 using Handle = HANDLE;
 const Handle kNone = INVALID_HANDLE_VALUE;
+const int kIpcTries = 10;
 Handle ipc_open(int n) {
     std::string name = "\\\\.\\pipe\\discord-ipc-" + std::to_string(n);
     return CreateFileA(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -76,13 +79,11 @@ int process_id() { return int(GetCurrentProcessId()); }
 #else
 using Handle = int;
 const Handle kNone = -1;
-Handle ipc_open(int n) {
-    const char* dir = std::getenv("XDG_RUNTIME_DIR");
-    if (!dir) dir = std::getenv("TMPDIR");
-    if (!dir) dir = "/tmp";
+Handle ipc_connect(const std::string& path) {
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
-    std::snprintf(a.sun_path, sizeof a.sun_path, "%s/discord-ipc-%d", dir, n);
+    if (path.size() >= sizeof a.sun_path) return kNone;
+    std::memcpy(a.sun_path, path.c_str(), path.size() + 1);
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 #if defined(SO_NOSIGPIPE)  // macOS: no MSG_NOSIGNAL (ipc_write); Discord quitting must not end the game with SIGPIPE
     const int one = 1;
@@ -91,6 +92,21 @@ Handle ipc_open(int n) {
     if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) return fd;
     if (fd >= 0) close(fd);
     return kNone;
+}
+// Flatpak and Snap apps have their own folder in the user's runtime folder (never looked for in a shared /tmp).
+const char* const kAppFolders[] = {"/app/com.discordapp.Discord", "/app/com.discordapp.DiscordCanary",
+                                   "/app/dev.vencord.Vesktop", "/.flatpak/com.discordapp.Discord/xdg-run",
+                                   "/.flatpak/com.discordapp.DiscordCanary/xdg-run",
+                                   "/.flatpak/dev.vencord.Vesktop/xdg-run", "/snap.discord", "/snap.discord-canary"};
+// Every N of the usual place first, then of each of those folders.
+const int kIpcTries = 10 * (1 + int(std::size(kAppFolders)));
+Handle ipc_open(int k) {
+    const char* run = std::getenv("XDG_RUNTIME_DIR");
+    if (run && !*run) run = nullptr;
+    const std::string name = "/discord-ipc-" + std::to_string(k % 10);
+    if (k >= 10) return run ? ipc_connect(run + (kAppFolders[k / 10 - 1] + name)) : kNone;
+    const char* dir = run ? run : std::getenv("TMPDIR");
+    return ipc_connect((dir && *dir ? dir : "/tmp") + name);
 }
 #if !defined(MSG_NOSIGNAL)
 #define MSG_NOSIGNAL 0
@@ -271,7 +287,7 @@ void presence_thread(Settings s) {
             continue;
         }
         Handle h = kNone;
-        for (int n = 0; n < 10 && h == kNone; n++) h = ipc_open(n);
+        for (int k = 0; k < kIpcTries && h == kNone; k++) h = ipc_open(k);
         std::string reply;
         if (h != kNone && send_frame(h, 0, "{\"v\":1,\"client_id\":\"" + escaped(s.client_id) + "\"}") &&
             read_frame(h, reply)) {
