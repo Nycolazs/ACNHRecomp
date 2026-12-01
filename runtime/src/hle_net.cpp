@@ -21,6 +21,8 @@
 
 namespace nx {
 
+std::string ssl_recent_status();  // hle_ssl.cpp
+
 namespace {
 
 constexpr uint32_t kNifmNoNetwork = (3400u << 9) | 110u;  // nifm error "network not available"
@@ -95,6 +97,7 @@ void online_error(const std::string& code) {
         log("online: on Windows, its firewall may also drop the other player's packets (a declined or hidden prompt, or "
             "a block rule for this program's path): Windows Security > Firewall > Allow an app");
 #endif
+    if (const std::string s = ssl_recent_status(); !s.empty()) log("online: the servers' last answers: %s", s.c_str());
     hostnet_report();
     ui::ui_notice(ui::trf("online.error.notice", code));
 }
@@ -112,6 +115,9 @@ void show_error(CPU& c) {
         log("nn::err::%s variant %08x %08x %08x %08x (lr %s)", hle_current_name(), words[0], words[1], words[2],
             words[3], describe(c.x[30]).c_str());
         if (words[0] == 2) online_error(error_code_text(words[1], words[2]));  // as in players' logs: 2, 2618, 513
+        // 1: a Result (0x1778db in a player's log). Module 219 is ens, the game's own online requests (Orville, the
+        // design portal); other modules' Results can be about something else.
+        if (words[0] == 1 && (words[1] & 0x1ff) == 219) online_error(result_code_text(words[1]));
         return;
     }
     // Online errors (2306-xxxx, 2618-xxxx): the Nextendo wiki's error pages explain them by code.

@@ -2,10 +2,13 @@
 // their logs: no whole address goes in, nor anything of a datagram but the counts.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <string>
+#include <string_view>
 
 namespace nx {
 
@@ -99,6 +102,39 @@ inline std::string error_code_text(uint32_t category, uint32_t number) {
     std::snprintf(b, sizeof b, "%04u-%04u", category, number);
     return b;
 }
+
+// A Result as the code the console shows for it: "2<module>-<description>" (2219-3004), or "" for success.
+inline std::string result_code_text(uint32_t result) {
+    const uint32_t module = result & 0x1ff, description = result >> 9 & 0x1fff;
+    return module ? error_code_text(2000 + module, description) : "";
+}
+
+// The status of a server's answers over a TLS connection: the three digits of each "HTTP/1.x NNN" line, and nothing
+// else of the answer is kept. The line can come in any number of pieces.
+class HttpStatusWatch {
+    char line_[13] = {};  // "HTTP/1.1 200" and what ends the number
+    size_t n_ = 0;
+    bool waiting_ = false;
+
+public:
+    // The game sends something: the next bytes received start an answer (an answer being read goes on).
+    void sent() {
+        if (!waiting_) waiting_ = true, n_ = 0;
+    }
+    // Bytes received: the status when its line has just been read, else 0.
+    int received(const uint8_t* p, size_t size) {
+        if (!waiting_) return 0;
+        while (n_ < sizeof line_ && size) line_[n_++] = char(*p++), size--;
+        if (n_ < sizeof line_) return 0;
+        waiting_ = false;
+        const std::string_view l(line_, sizeof line_);
+        const bool digits = l[9] >= '1' && l[9] <= '5' && l[10] >= '0' && l[10] <= '9' && l[11] >= '0' && l[11] <= '9';
+        const int status = l.starts_with("HTTP/1.") && l[8] == ' ' && digits && (l[12] == ' ' || l[12] == '\r')
+                               ? (l[9] - '0') * 100 + (l[10] - '0') * 10 + (l[11] - '0') : 0;
+        std::fill(std::begin(line_), std::end(line_), '\0');
+        return status;
+    }
+};
 
 // Whether an error shown now is Local Play's, when that ended at ended_ms (0: no session, or the game has opened an
 // online socket since). The game shows a session's error after ldn::Finalize, so it counts for 10 s. Both limits end

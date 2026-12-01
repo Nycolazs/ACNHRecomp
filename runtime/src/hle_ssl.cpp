@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,6 +41,7 @@
 #include "hle_hostnet.h"
 #include "ldn_net.h"
 #include "nextendo.h"
+#include "online_diag.h"
 #include "types/ssl.h"
 
 namespace nx {
@@ -170,6 +172,7 @@ struct Conn {
     bool configured = false, handshaken = false, refused = false;
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
+    HttpStatusWatch status;       // the status of the server's answers, for the log
     std::vector<uint8_t> peeked;  // plaintext Peek took off the TLS layer, handed out first by Read
     const char* alpn_list[2] = {"http/1.1", nullptr};
 
@@ -308,11 +311,26 @@ uint32_t handshake(Conn& c) {
 }
 
 // Plaintext from the TLS layer; 0 at the peer's close_notify.
+// The last answers' statuses, oldest first. A status and its server's name, never the request, the headers (the
+// account's token is in them) or the answer.
+std::mutex g_status_mu;
+std::deque<std::string> g_statuses;
+void note_status(const std::string& host, int status) {
+    if (status / 100 == 1) return;  // 100 Continue: the answer comes after the rest of the request
+    std::lock_guard lk(g_status_mu);
+    g_statuses.push_back(host + " " + std::to_string(status));
+    if (g_statuses.size() > 6) g_statuses.pop_front();
+    static int lines = 0;
+    if (status >= 400 && lines++ < 20) log("online: %s answered HTTP %d", host.c_str(), status);
+}
+
 int tls_read(Conn& c, uint8_t* buf, size_t n) {
     for (;;) {
         const int r = mbedtls_ssl_read(&c.ssl, buf, n);
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;  // TLS 1.3 housekeeping, not data
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
+        if (r > 0)
+            if (const int status = c.status.received(buf, size_t(r))) note_status(c.host, status);
         return r;
     }
 }
@@ -517,6 +535,7 @@ void Write(CPU& c) {
         if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) log_tls_error("write", k, r);
         return void(c.x[0] = map_error(r));
     }
+    if (r > 0) k.status.sent();
     if (out) st<int32_t>(out, r);
     c.x[0] = kOk;
 }
@@ -580,6 +599,14 @@ void GetNextAlpnProto(CPU& c) {
 #undef WITH_CONN
 
 }  // namespace
+
+// hle_net.cpp: the last servers' answers ("<host> <status>, ..."), when the game shows an online error.
+std::string ssl_recent_status() {
+    std::lock_guard lk(g_status_mu);
+    std::string out;
+    for (const std::string& s : g_statuses) out += (out.empty() ? "" : ", ") + s;
+    return out;
+}
 
 // Library
 NX_HLE("nnsslInitialize", Initialize);

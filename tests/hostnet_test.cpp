@@ -122,6 +122,35 @@ static void diag_test() {
     CHECK(online_problem("2306-0802") == OnlineProblem::Login && online_problem("2618-0513") == OnlineProblem::Peer);
     CHECK(online_problem("2618-0519") == OnlineProblem::Peer && online_problem("2306-0819") == OnlineProblem::Other);
 
+    CHECK(result_code_text(0x1778db) == "2219-3004" && result_code_text(0).empty());
+
+    // An answer's status, in any number of pieces, once a request; nothing that isn't an HTTP/1.x status line.
+    const auto statuses = [](const std::string& answer, size_t piece, bool sent = true) {
+        HttpStatusWatch w;
+        if (sent) w.sent();
+        std::string out;
+        for (size_t at = 0; at < answer.size(); at += piece)
+            if (const int s = w.received(reinterpret_cast<const uint8_t*>(answer.data()) + at, std::min(piece, answer.size() - at)))
+                out += std::to_string(s) + ";";
+        return out;
+    };
+    for (size_t piece : {1, 2, 5, 12, 13, 14, 1000}) {
+        CHECK(statuses("HTTP/1.1 403 Forbidden\r\nX: secret\r\n\r\nHTTP/1.1 500 in the body", piece) == "403;");
+        CHECK(statuses("HTTP/1.0 200\r\n\r\n", piece) == "200;" && statuses("HTTP/1.1 503 \r\n\r\n", piece) == "503;");
+        CHECK(statuses("HTTP/1.1 4032 no\r\n", piece).empty() && statuses("HTTP/2 200 xxxxxxxx", piece).empty());
+        CHECK(statuses("HTTP/1.1 999 no\r\n", piece).empty() && statuses("token=secret-value", piece).empty());
+        CHECK(statuses("HTTP/1.1 200 OK\r\n", piece, false).empty());  // nothing was sent
+    }
+    HttpStatusWatch two;  // two requests on a connection, the second in two writes
+    const std::string ok = "HTTP/1.1 200 OK\r\n\r\n{}", denied = "HTTP/1.1 401 Unauthorized\r\n\r\n";
+    const auto get = [&](const std::string& s) { return two.received(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+    two.sent();
+    CHECK(get(ok) == 200 && get("more of the body") == 0);
+    two.sent();
+    CHECK(get("HTTP/1") == 0);
+    two.sent();  // an answer being read goes on
+    CHECK(get(".1 401 Una") == 401 && get(denied) == 0);
+
     LogLimit limit{3, 1000};  // 3 lines, then one a second
     CHECK(limit.take(5000) && limit.take(5000) && limit.take(5999) && !limit.take(5999));
     CHECK(limit.take(6000) && !limit.take(6000) && !limit.take(6999) && limit.take(7000));  // counted from the first
