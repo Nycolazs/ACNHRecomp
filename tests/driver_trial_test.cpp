@@ -120,6 +120,26 @@ int main() {
     CHECK(works(a, a) == "" && start("auto", b) == "" && start("auto", b) == "");
     CHECK(works("auto", b) == "" && works("auto", b) == "" && start("auto", a) == "");  // not changed to `a`
 
+    // A run with the driver that worked says so again, and loses nothing: it is still the one to go back to.
+    fs::remove(file);
+    CHECK(works("turnip") == "" && works("turnip") == "");
+    CHECK(start("system") == "" && start("system") == "" && start("system") == "turnip");
+    // Left in a start that isn't counted (nothing else to try): no proof of the driver either.
+    fs::remove(file);
+    CHECK(start("auto") == "" && start("auto") == "");
+    {
+        DriverTrial t(file);
+        CHECK(t.start("auto", "") == "");
+        t.left();
+        t.worked();
+        CHECK(t.on_trial());
+    }
+    CHECK(DriverTrial(file).on_trial());
+    // Back with the driver that worked, by itself: the player still has to be told, start after start.
+    fs::remove(file);
+    CHECK(works("turnip") == "" && start("system") == "" && start("system") == "" && start("system") == "turnip");
+    for (int i = 0; i < 3; i++) CHECK(start("turnip") == "" && DriverTrial(file).notice());
+
     // Custom drivers: another file is another driver, and one that worked is only used while it is the same file.
     fs::remove(file);
     CHECK(works(a, a) == "");
