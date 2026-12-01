@@ -290,7 +290,9 @@ std::string sanitize_id(std::string name) {
     if (name.size() > 4 && lower(name.substr(name.size() - 4)) == ".zip") name.resize(name.size() - 4);
     if (ends_with_json(name)) name.resize(name.size() - 5);
     for (char& c : name) {
-        if (c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')
+        // not in file names; game.mods has the names with commas between them, on one line
+        if (c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' ||
+            c == ',' || static_cast<unsigned char>(c) < 0x20)
             c = '-';
     }
     name = trim(name);
@@ -705,6 +707,9 @@ bool write_enabled(const std::string& data_root, const std::vector<std::string>&
 
 bool set_enabled(const std::string& data_root, const std::string& id, bool on, std::string* error) {
     if (!valid_id(id)) return set_err(error, "invalid mod id"), false;
+    // from before names were kept free of them: "a,b" in game.mods would turn on the mods "a" and "b" instead
+    if (on && id.find_first_of(",\r\n") != std::string::npos)
+        return set_err(error, "this mod's name has a comma: rename it first"), false;
     std::vector<std::string> cur = read_enabled(data_root);
     auto it = std::find(cur.begin(), cur.end(), id);
     if (on) {

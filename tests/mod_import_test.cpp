@@ -1,6 +1,7 @@
 // The launcher's mod import (runtime/src/mod_manager.cpp) on the layouts mods come in: a plain romfs/, Atmosphere's
 // atmosphere/contents/<title id>/romfs (three folders deep) with NookKit's runtime beside it, a bare NookKit/ folder,
 // loose NookKit .json patches (a folder, one file, a zip), each as a folder and as a zip.
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
@@ -178,6 +179,22 @@ int main() {
           info("NKMod").has_nookkit);  // only the case changes
     CHECK(nx::mod_manager::rename_mod(data.string(), "bare", "a/b:c", &to, &err) && to == "a-b-c");
     CHECK(!nx::mod_manager::rename_mod(data.string(), "loose", "   ", &to, &err));
+    {  // A comma separates the mods in game.mods: one in a name would turn on others ("hair,cool": "cool").
+        const fs::path root = data / "mods";
+        const auto on = [&](const std::string& id) {
+            const std::vector<std::string> all = order();
+            return std::find(all.begin(), all.end(), id) != all.end();
+        };
+        put(root / "cool" / "romfs" / "a.txt", "a");
+        put(root / "hair,cool" / "romfs" / "b.txt", "b");  // imported before
+        CHECK(!on("cool"));
+        CHECK(!nx::mod_manager::set_enabled(data.string(), "hair,cool", true, &err) && err.find("comma") != std::string::npos);
+        CHECK(!on("cool") && !on("hair"));
+        CHECK(nx::mod_manager::rename_mod(data.string(), "hair,cool", "hair,cool\n2", &to, &err) && to == "hair-cool-2");
+        CHECK(nx::mod_manager::set_enabled(data.string(), to, true, &err) && on(to) && !on("cool") && !on("hair"));
+        put(root / "x,y" / "romfs" / "c.txt", "c");  // it can still be deleted
+        CHECK(nx::mod_manager::delete_mod(data.string(), "x,y", &err) && !fs::exists(root / "x,y") && !on("cool"));
+    }
     CHECK(!nx::mod_manager::rename_mod(data.string(), "loose", "ptbr", &to, &err));
 
     fs::remove_all(root);
