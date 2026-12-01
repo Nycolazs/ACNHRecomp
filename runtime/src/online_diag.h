@@ -181,47 +181,48 @@ inline std::string server_label(const std::string& host) {
     return name ? host : "a server not given by name";
 }
 
-// What kind of request the start of one asks for, without anything of whose it is: its method and, after "/api/v<n>/",
-// the first word of the path ("GET /api/v1/friends/*?*"). Any other part of the path is "*", also a word, as it may be
-// a name or an id; what follows the "?" is one "*". Other paths are "/*": their first part may be anything. A path
-// that goes on after these bytes ends in "...", and its last part isn't shown. "" when it isn't a request.
-inline std::string request_label(const uint8_t* p, size_t size) {
+// The game's API server (Orville, the design portal...): the only one whose requests' first word is shown.
+inline constexpr std::string_view kGameApiHost = "api.hac.lp1.acbaa.srv.nintendo.net";
+
+// What kind of request the start of one asks for, without anything of whose it is: its method and, with `word`, after
+// "/api/v<n>/" the first word of the path ("GET /api/v1/friends/*?*"). Any other part of the path is "*", also a word,
+// as it may be a name or an id; what follows the "?" is one "*". Other paths are "/*": their first part may be
+// anything. So are all without `word`, and those whose whole line ("... HTTP/1.1" and its end) isn't in these bytes
+// (the first 1024): they may not be a request's. "" when there is no known method.
+inline std::string request_label(const uint8_t* p, size_t size, bool word) {
     const std::string_view text(reinterpret_cast<const char*>(p), std::min<size_t>(size, 1024));
     const size_t space = text.find(' ');
     const std::string_view method = text.substr(0, space);
     bool known = false;
     for (const char* m : {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}) known = known || method == m;
     if (space == std::string_view::npos || !known) return {};
-    std::string out = std::string(method) + " ";
-    std::string_view path = text.substr(space + 1);
-    const size_t end = path.find_first_of(" ?\r\n");
-    const bool cut = end == std::string_view::npos, query = !cut && path[end] == '?';
-    if (!cut) path = path.substr(0, end);
-    const auto digits = [](std::string_view s) {
-        return !s.empty() && s.size() <= 2 && s.find_first_not_of("0123456789") == std::string_view::npos;
-    };
+    const std::string any = std::string(method) + " /*";
+    const std::string_view rest = text.substr(space + 1);
+    const size_t line = rest.find("\r\n"), end = rest.find(' ');
+    if (!word || line == std::string_view::npos || end >= line) return any;
+    if (const std::string_view v = rest.substr(end, line - end); v != " HTTP/1.1" && v != " HTTP/1.0") return any;
+    const std::string_view target = rest.substr(0, end), path = target.substr(0, target.find('?'));
     std::vector<std::string_view> parts;
     for (size_t at = 1; path.starts_with('/') && at <= path.size();) {
         const size_t slash = std::min(path.find('/', at), path.size());
         parts.push_back(path.substr(at, slash - at));
         at = slash + 1;
     }
-    if (parts.size() < 3 || parts[0] != "api" || !parts[1].starts_with('v') || !digits(parts[1].substr(1))) {
-        out += "/*";
-    } else {
-        out += "/api/" + std::string(parts[1]);
-        const std::string_view word = parts[2];
-        const bool show = !word.empty() && word.size() <= 32 && !(cut && parts.size() == 3) &&
-                          word.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string_view::npos;
-        out += show ? "/" + std::string(word) : "/*";
-        for (size_t i = 3; i < parts.size() && i < 8; i++) out += "/*";
-        if (parts.size() > 8) out += "/...";
-    }
-    return out + (cut ? "..." : query ? "?*" : "");
+    const auto only = [](std::string_view s, size_t most, const char* chars) {
+        return !s.empty() && s.size() <= most && s.find_first_not_of(chars) == std::string_view::npos;
+    };
+    if (parts.size() < 3 || parts[0] != "api" || !parts[1].starts_with('v')) return any;
+    if (!only(parts[1].substr(1), 2, "0123456789")) return any;
+    std::string out = std::string(method) + " /api/" + std::string(parts[1]);
+    out += only(parts[2], 32, "abcdefghijklmnopqrstuvwxyz_") ? "/" + std::string(parts[2]) : "/*";
+    for (size_t i = 3; i < parts.size() && i < 8; i++) out += "/*";
+    if (parts.size() > 8) out += "/...";
+    return out + (path.size() < target.size() ? "?*" : "");
 }
 
 // What the log says about a TLS connection and the last request on it: times, counts, the status and how it ended.
-// Nothing of what was sent or received is given to it. Times are in ms, from any start.
+// Of what was sent it is only given request_label's text, and of what was received, the status. Times are in ms, from
+// any start.
 struct OnlineConn {
     int id = 0;
     std::string host;
@@ -270,7 +271,13 @@ struct OnlineConn {
 // The last connections, oldest first. Not locked: its user's lock covers it.
 class OnlineTrace {
     static constexpr size_t kKept = 12;
+    struct Answer {
+        int conn, status;
+        std::string host, request;
+        int64_t at;
+    };
     std::vector<OnlineConn> conns_;
+    std::vector<Answer> answers_;  // the last ones' final statuses, also of connections that were left out since
     int next_ = 0;
 
     OnlineConn* find(int id) {
@@ -329,7 +336,16 @@ public:
             if (!c->interim) c->bytes = c->early_bytes;
         }
         c->last = now, c->bytes += bytes;
-        if (status) c->status = status;
+        if (!status) return;
+        c->status = status;
+        if (answers_.size() >= kKept) answers_.erase(answers_.begin());
+        answers_.push_back({id, status, c->host, c->request, now});
+    }
+    // The last request's label, "" when there is none or the connection was left out.
+    std::string request(int id) const {
+        for (const OnlineConn& c : conns_)
+            if (c.id == id) return c.request;
+        return {};
     }
     // Only the first end counts: the game closes its side after any other.
     void end(int id, const std::string& how, int64_t now) {
@@ -342,7 +358,13 @@ public:
     }
     std::vector<std::string> report(int64_t now) const {
         std::vector<std::string> out;
-        for (const OnlineConn& c : conns_) out.push_back(c.text(now));
+        for (const OnlineConn& c : conns_) out.push_back("connection " + c.text(now));
+        for (const Answer& a : answers_) {
+            char age[32];
+            std::snprintf(age, sizeof age, "%.1f", double(std::max<int64_t>(now - a.at, 0)) / 1000);
+            out.push_back("answer " + std::to_string(a.status) + " to " + a.request + ", " + age +
+                          " s ago (connection #" + std::to_string(a.conn) + " " + a.host + ")");
+        }
         return out;
     }
 };

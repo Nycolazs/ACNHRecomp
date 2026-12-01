@@ -174,7 +174,6 @@ struct Conn {
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     HttpStatusWatch status;       // the status of the server's answers, for the log
-    std::string request;          // the last request's request_label
     int trace = 0;                // its entry in g_conn_trace, 0 before the first handshake call
     std::vector<uint8_t> peeked;  // plaintext Peek took off the TLS layer, handed out first by Read
     const char* alpn_list[2] = {"http/1.1", nullptr};
@@ -342,14 +341,15 @@ uint32_t handshake(Conn& c) {
 
 // An answer of 400 or more, as it comes. The status, the server's name and the kind of request (request_label), never
 // the rest of the request, the headers (the account's token is in them) or the answer.
-void note_status(const Conn& c, int status) {
+void note_status(const Conn& c, int status, const std::string& request) {
     static std::mutex mu;
     static LogLimit limit{20, 60'000};  // 20 lines, then one a minute
     {
         std::lock_guard lk(mu);
         if (!limit.take(now_ms())) return;
     }
-    log("online: %s answered HTTP %d to %s", server_label(c.host).c_str(), status, c.request.c_str());
+    log("online: %s answered HTTP %d%s%s", server_label(c.host).c_str(), status, request.empty() ? "" : " to ",
+        request.c_str());
 }
 
 // The game let a connection go with a request unanswered: its line, also when no error is shown later.
@@ -377,11 +377,13 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
         if (r > 0) {
             const int status = c.status.received(buf, size_t(r));
+            std::string request;
             {
                 std::lock_guard lk(g_conn_trace_mu);
                 g_conn_trace.received(c.trace, size_t(r), status, c.status.unanswered(), c.status.interim(), now_ms());
+                if (status >= 400) request = g_conn_trace.request(c.trace);
             }
-            if (status >= 400) note_status(c, status);
+            if (status >= 400) note_status(c, status, request);
         }
         return r;
     }
@@ -596,8 +598,11 @@ void Write(CPU& c) {
         return void(c.x[0] = map_error(r));
     }
     if (r > 0) {
-        const std::string request = k.status.sent(buf, size_t(r)) ? request_label(buf, size_t(r)) : std::string();
-        if (!request.empty()) k.request = request;
+        // The word only where it is the kind of request: the game's server, and no request still waiting for its
+        // answer, whose body these bytes could be (or whose answer could be taken for this one's).
+        const bool word = k.host == kGameApiHost && !k.status.unanswered();
+        const bool start = k.status.sent(buf, size_t(r));
+        const std::string request = start ? request_label(buf, size_t(r), word) : std::string();
         std::lock_guard lk(g_conn_trace_mu);
         g_conn_trace.sent(k.trace, request, now_ms());
     }
@@ -675,7 +680,7 @@ void ssl_report() {
         lines = g_conn_trace.report(now_ms());
     }
     if (lines.empty()) log("online: no TLS handshake was started");
-    for (const std::string& l : lines) log("online: connection %s", l.c_str());
+    for (const std::string& l : lines) log("online: %s", l.c_str());
 }
 
 // Library

@@ -175,36 +175,54 @@ static void diag_test() {
     CHECK(server_label(std::string(250, 'a') + ".com") == "a server not given by name");
 
     // The kind of request: its method and one word, and nothing that could be an id, a name or a secret.
-    const auto kind = [](const std::string& r) {
-        return request_label(reinterpret_cast<const uint8_t*>(r.data()), r.size());
+    const auto kind = [](const std::string& r, bool word = true) {
+        return request_label(reinterpret_cast<const uint8_t*>(r.data()), r.size(), word);
     };
-    CHECK(kind("GET /api/v1/friends HTTP/1.1\r\nAuthorization: Bearer secret\r\n") == "GET /api/v1/friends");
+    const auto get = [&](const std::string& target) { return kind("GET " + target + " HTTP/1.1\r\nCookie: secret\r\n"); };
+    CHECK(get("/api/v1/friends") == "GET /api/v1/friends" && kind("GET /api/v1/friends HTTP/1.0\r\n") == "GET /api/v1/friends");
     CHECK(kind("POST /api/v1/friend_requests?target_user_id=123 HTTP/1.1\r\n") == "POST /api/v1/friend_requests?*");
-    CHECK(kind("GET /api/v12/lands/0123abcd/secretname/x?token=secret HTTP/1.1\r\n") == "GET /api/v12/lands/*/*/*?*");
-    CHECK(kind("DELETE /api/v1/lands/ HTTP/1.1\r\n") == "DELETE /api/v1/lands/*");
-    CHECK(kind("GET /api/v1/a/b/c/d/e/f/g/h HTTP/1.1\r\n") == "GET /api/v1/a/*/*/*/*/*/...");
+    CHECK(get("/api/v12/lands/0123abcd/secretname/x?token=secret/a?b") == "GET /api/v12/lands/*/*/*?*");
+    CHECK(kind("DELETE /api/v1/lands/ HTTP/1.1\r\n") == "DELETE /api/v1/lands/*" && get("/api/v1/a?") == "GET /api/v1/a?*");
+    CHECK(get("/api/v1/a/b/c/d/e/f") == "GET /api/v1/a/*/*/*/*/*");  // 8 parts
+    CHECK(get("/api/v1/a/b/c/d/e/f/g") == "GET /api/v1/a/*/*/*/*/*/...");
+    CHECK(get("/api/v1/" + std::string(32, 's')) == "GET /api/v1/" + std::string(32, 's'));
+    CHECK(get("/api/v1/" + std::string(33, 's')) == "GET /api/v1/*");
     for (const char* path : {"/api/v1/123", "/api/v1/deadbeef0", "/api/v1/Name", "/api/v1/a-b", "/api/v1/a%20b",
-                             "/api/v1/a@b", "/api/v1/",
-                             "/api/v1/abcdefghijklmnopqrstuvwxyzabcdefg", "/api/v1/a;secret=b",
-                             "/api/v1/a#b", "/api/v1/\xc3\xa9"})
-        CHECK(kind("GET " + std::string(path) + " HTTP/1.1\r\n") == "GET /api/v1/*");
-    for (const char* path : {"/", "/secret", "/api", "/api/v1", "/api/secret/a", "/api/v/a", "/api/v123/a", "/api/v1x/a",
-                             "/secret/v1/a", "/API/v1/a",
-                             "//api/v1/a", "/api//v1/a", "*", "https://user:secret@host/api/v1/a", "api/v1/a"})
-        CHECK(kind("GET " + std::string(path) + " HTTP/1.1\r\n") == "GET /*");
+                             "/api/v1/a@b", "/api/v1/", "/api/v1/..", "/api/v1/a;b=c", "/api/v1/a#b", "/api/v1/\xc3\xa9"})
+        CHECK(get(path) == "GET /api/v1/*");
+    for (const char* path : {"", "/", "/secret", "/api", "/api/v1", "/api/secret/a", "/api/v/a", "/api/v123/a", "*",
+                             "/api/v1x/a", "/secret/v1/a", "/API/v1/a", "//api/v1/a", "/api//v1/a", "/x/../api/v1/a",
+                             "https://user:secret@host/api/v1/a", "api/v1/a", "?/api/v1/a"})
+        CHECK(get(path) == "GET /*");
+    CHECK(get(std::string("/api/v1/a\0b", 11)) == "GET /api/v1/*");
+    // Another server, or a request still waiting: never the word.
+    CHECK(kind("GET /api/v1/secret HTTP/1.1\r\n", false) == "GET /*" && kind("{}", false).empty());
+    // Not a whole request line: a body can start like one.
+    for (const char* r : {"GET /api/v1/secret", "GET /api/v1/secret ", "GET /api/v1/secret and more", "GET /api/v1/secret\r\n",
+                          "GET /api/v1/secret HTTP/1.1", "GET /api/v1/secret HTTP/1.1\r", "GET /api/v1/secret HTTP/1.1\n",
+                          "GET /api/v1/secret HTTP/2\r\n", "GET /api/v1/secret HTTP/1.1 x\r\n", "GET  /api/v1/secret HTTP/1.1\r\n",
+                          "GET /api/v1/secret\r\n HTTP/1.1\r\n", "GET /api/v1/secret x HTTP/1.1\r\n"})
+        CHECK(kind(r) == "GET /*");
     for (const char* other : {"", "GET", "get /a HTTP/1.1", "CONNECT host:443 HTTP/1.1", "{\"secret\": 1}", " GET /a",
                               "GETS /a", "Bearer secret"})
         CHECK(kind(other).empty());
-    // Every way to cut it short: what is shown is never more than the whole one's, and no part of a word.
-    const std::string whole = "GET /api/v1/lands/secret?id=secret HTTP/1.1\r\nAuthorization: secret\r\n\r\n";
-    for (size_t n = 0; n <= whole.size(); n++) {
-        const std::string k = kind(whole.substr(0, n));
-        CHECK(k.empty() || k == "GET /*..." || k == "GET /api/v1/*..." || k == "GET /api/v1/lands/*..." ||
-              k == "GET /api/v1/lands/*?*");
+    for (size_t extra : {0, 1, 2}) {  // the line's end is the 1023rd, 1024th or 1025th byte
+        const std::string start = "GET /api/v1/lands/", end = " HTTP/1.1\r\n";
+        const std::string r = start + std::string(1023 + extra - start.size() - end.size(), 's') + end;
+        CHECK(r.size() == 1023 + extra && kind(r) == (extra < 2 ? "GET /api/v1/lands/*" : "GET /*"));
     }
-    CHECK(kind("GET /api/v1/lands/" + std::string(5000, 's') + " HTTP/1.1\r\n") == "GET /api/v1/lands/*...");
-    CHECK(kind("GET /api/v1/" + std::string(5000, 's') + " HTTP/1.1\r\n") == "GET /api/v1/*...");
-    CHECK(kind("GET /api/v1/a\r\nsecret") == "GET /api/v1/a" && kind(std::string("GET /api/v1/a\0b HTTP", 21)) == "GET /api/v1/*");
+    // Every way to cut each method's request: HttpStatusWatch and the label agree on what starts one, and the word is
+    // only there with the whole line.
+    for (const char* method : {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE"}) {
+        const std::string line = std::string(method) + " /api/v1/lands/secret?id=secret HTTP/1.1\r\n";
+        const std::string whole = line + "Authorization: secret\r\n\r\n";
+        for (size_t n = 0; n <= whole.size(); n++) {
+            HttpStatusWatch w;
+            const std::string r = whole.substr(0, n), k = kind(r);
+            CHECK(w.sent(reinterpret_cast<const uint8_t*>(r.data()), n) == !k.empty());
+            if (!k.empty()) CHECK(k == std::string(method) + (n < line.size() ? " /*" : " /api/v1/lands/*?*"));
+        }
+    }
 
     // A connection's line in the log: how far its last request got, and how the connection ended. The bytes go through
     // HttpStatusWatch, as in hle_ssl.cpp.
@@ -213,7 +231,8 @@ static void diag_test() {
     const auto line = [&](int id, int64_t now) { return trace.line(id, now); };
     const auto write = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
         const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
-        trace.sent(id, w.sent(bytes, data.size()) ? request_label(bytes, data.size()) : "", now);
+        const bool word = !w.unanswered();  // as hle_ssl.cpp, for the game's server
+        trace.sent(id, w.sent(bytes, data.size()) ? request_label(bytes, data.size(), word) : "", now);
     };
     const auto read = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
         const int status = w.received(reinterpret_cast<const uint8_t*>(data.data()), data.size());
@@ -244,7 +263,41 @@ static void diag_test() {
     trace.end(c1, "closed by the game", 12900);
     CHECK(has(line(c1, 13000), ", no answer; closed by the server 0.5 s ago"));
     write(c1, w1, "OPTIONS /x", 12950);
-    CHECK(has(line(c1, 13000), "; request 3 (OPTIONS /*...) sent") && !has(line(c1, 13000), "answer 403"));
+    CHECK(has(line(c1, 13000), "; request 3 (OPTIONS /*) sent") && !has(line(c1, 13000), "answer 403"));
+
+    CHECK(trace.request(c1) == "OPTIONS /*" && trace.request(99).empty());
+
+    // The last answers, in order, with their requests; also when the connection isn't kept any more. A body, or a
+    // second request before the first one's answer, doesn't show its word.
+    OnlineTrace order;
+    HttpStatusWatch w4;
+    const int api = order.open("api.example", 0);
+    const auto ask = [&](const std::string& data, int64_t now) {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+        const bool word = !w4.unanswered();
+        order.sent(api, w4.sent(bytes, data.size()) ? request_label(bytes, data.size(), word) : "", now);
+    };
+    const auto answer = [&](const std::string& data, int64_t now) {
+        const int status = w4.received(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+        order.received(api, data.size(), status, w4.unanswered(), w4.interim(), now);
+    };
+    ask("GET /api/v1/lands/1 HTTP/1.1\r\n\r\n", 1000), answer("HTTP/1.1 404 No\r\n\r\n", 1500);
+    ask("GET /api/v1/friends HTTP/1.1\r\n\r\n", 2000), answer("HTTP/1.1 100 Go\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", 2500);
+    ask("POST /api/v1/up HTTP/1.1\r\n\r\n", 3000), ask("GET /api/v1/secret HTTP/1.1\r\n\r\n", 3100);
+    answer("HTTP/1.1 503 No\r\n\r\n", 3500), answer("body", 3600);
+    const std::vector<std::string> said = order.report(4000);
+    CHECK(said.size() == 4 && said[0].starts_with("connection #1 api.example: opened 4.0 s ago") && !has(said[0], "secret"));
+    CHECK(said[1] == "answer 404 to GET /api/v1/lands/*, 2.5 s ago (connection #1 api.example)");
+    CHECK(said[2] == "answer 200 to GET /api/v1/friends, 1.5 s ago (connection #1 api.example)");
+    CHECK(said[3] == "answer 503 to GET /*, 0.5 s ago (connection #1 api.example)");
+    for (int i = 0; i < 12; i++) order.open("more.example", 5000);
+    CHECK(order.line(api, 5000).empty() && order.request(api).empty() && order.report(5000).size() == 12 + 3);
+    for (int i = 0; i < 12; i++) {  // 12 answers are kept
+        const int id = order.open("more.example", 6000 + i);
+        order.sent(id, "GET /*", 6000 + i), order.received(id, 20, 200 + i, false, false, 6000 + i);
+    }
+    const std::vector<std::string> full = order.report(7000);
+    CHECK(full.size() == 24 && full[12].starts_with("answer 200 ") && full[23].starts_with("answer 211 "));
 
     // 100 Continue isn't the answer: in its own read, in pieces, or with the final one in the same read.
     const std::string go = "HTTP/1.1 100 Continue\r\n\r\n", busy = "HTTP/1.1 503 Busy\r\n\r\n";
