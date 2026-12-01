@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="./assets/acnhrecomp.png" alt="The Project Dodo emblem" height="160">
-
-# Project Dodo — New Horizons Recomp
+![Project Logo](./artwork/projectLogo.png)
 
 **A native PC port of Animal Crossing: New Horizons, made by static recompilation.**
 

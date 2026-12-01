@@ -43,6 +43,15 @@ foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
     file(WRITE "${NX_LAUNCHER_GEN}/${font}.tmp" "static const unsigned char ${var}[] = {${hex}};\n")
     configure_file("${NX_LAUNCHER_GEN}/${font}.tmp" "${NX_LAUNCHER_GEN}/${font}.inc" COPYONLY)
 endforeach()
+# The project's artwork (artwork/*.png), compiled in the same way: the icon in the header, the logo on the home page.
+foreach(art iconRounded fullProjectLogoBrown)
+    set(png "${CMAKE_SOURCE_DIR}/artwork/${art}.png")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${png}")
+    file(READ "${png}" hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+    file(WRITE "${NX_LAUNCHER_GEN}/${art}.tmp" "static const unsigned char k${art}[] = {${hex}};\n")
+    configure_file("${NX_LAUNCHER_GEN}/${art}.tmp" "${NX_LAUNCHER_GEN}/${art}.inc" COPYONLY)
+endforeach()
 target_include_directories(acnhrecomp_launcher PRIVATE launcher runtime/src ${NX_LAUNCHER_IMGUI} ${NX_LAUNCHER_GEN})
 # No /arch:AVX2 (the top CMakeLists.txt adds it on Windows) in the launcher and the libraries it links: on a CPU
 # without AVX2 it must start, and tell the player why the game cannot run (cpu_check.cpp), instead of crashing.

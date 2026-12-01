@@ -236,6 +236,88 @@ ImFont* g_body = nullptr;
 bool g_portrait = false;
 bool g_exit = false;
 
+// The project's artwork (artwork/*.png, compiled in by launcher.cmake). Null with an SDL older than 3.4 (no PNG
+// loader) or if it fails, and the caller draws the emblem instead.
+#include "iconRounded.inc"
+#include "fullProjectLogoBrown.inc"
+struct Art {
+    SDL_Surface* full = nullptr;  // as loaded, ABGR8888
+    SDL_Texture* tex = nullptr;
+    int level = -1;  // how many times tex was halved from full
+};
+
+Art load_art(const unsigned char* png, size_t n) {
+    Art a;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_Surface* s = SDL_LoadPNG_IO(SDL_IOFromConstMem(png, n), true);
+    if (!s) return a;
+    a.full = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ABGR8888);
+    SDL_DestroySurface(s);
+#else
+    (void)png, (void)n;
+#endif
+    return a;
+}
+
+// Half the size, each pixel the average of four weighted by their alpha (no dark fringe from the transparent ones).
+SDL_Surface* halve(SDL_Surface* s) {
+    SDL_Surface* d = SDL_CreateSurface(std::max(1, s->w / 2), std::max(1, s->h / 2), SDL_PIXELFORMAT_ABGR8888);
+    if (!d) return nullptr;
+    for (int y = 0; y < d->h; y++)
+        for (int x = 0; x < d->w; x++) {
+            unsigned sum[4] = {};
+            for (int k = 0; k < 4; k++) {
+                const Uint8* q = static_cast<const Uint8*>(s->pixels) + (2 * y + k / 2) * s->pitch + (2 * x + k % 2) * 4;
+                for (int c = 0; c < 3; c++) sum[c] += q[c] * q[3];
+                sum[3] += q[3];
+            }
+            Uint8* o = static_cast<Uint8*>(d->pixels) + y * d->pitch + x * 4;
+            for (int c = 0; c < 3; c++) o[c] = Uint8(sum[3] ? sum[c] / sum[3] : 0);
+            o[3] = Uint8(sum[3] / 4);
+        }
+    return d;
+}
+
+// The artwork as a texture for drawing `px_w` pixels wide: halved until less than twice that, so the renderer's
+// linear filter (four samples) shrinks it smoothly. Made again only when that number of halvings changes.
+SDL_Texture* art_at(Art& a, float px_w) {
+    if (!a.full) return nullptr;
+    int level = 0;
+    while ((a.full->w >> (level + 1)) >= px_w) level++;
+    if (level == a.level) return a.tex;
+    SDL_Surface* s = a.full;
+    for (int i = 0; i < level && s; i++) {
+        SDL_Surface* h = halve(s);
+        if (s != a.full) SDL_DestroySurface(s);
+        s = h;
+    }
+    if (s == a.full) s = SDL_DuplicateSurface(a.full);
+    if (!s) return a.tex;
+    // Premultiplied alpha: the transparent pixels (black) then add nothing where the linear filter mixes them into an
+    // edge, instead of a dark outline.
+    for (int y = 0; y < s->h; y++)
+        for (int x = 0; x < s->w; x++) {
+            Uint8* q = static_cast<Uint8*>(s->pixels) + y * s->pitch + x * 4;
+            for (int c = 0; c < 3; c++) q[c] = Uint8((q[c] * q[3] + 127) / 255);
+        }
+    SDL_Texture* t = SDL_CreateTextureFromSurface(SDL_GetRenderer(g_window), s);
+    SDL_DestroySurface(s);
+    if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    if (t) {
+        if (a.tex) SDL_DestroyTexture(a.tex);
+        a.tex = t, a.level = level;
+    }
+    return a.tex;
+}
+SDL_Texture* icon_texture(float w) {
+    static Art a = load_art(kiconRounded, sizeof kiconRounded);
+    return art_at(a, w * ImGui::GetIO().DisplayFramebufferScale.x);
+}
+SDL_Texture* logo_texture(float w) {
+    static Art a = load_art(kfullProjectLogoBrown, sizeof kfullProjectLogoBrown);
+    return art_at(a, w * ImGui::GetIO().DisplayFramebufferScale.x);
+}
+
 struct Item {
     std::string path;
     FileCheck check;
@@ -1011,7 +1093,10 @@ void ribbon() {
     float tsz = font_size(g_title) * 1.05f, ssz = font_size(g_body) * 0.82f;
     ImVec2 ts = measure(g_title, tsz, name, -1), ss = measure(g_body, ssz, sub, -1);
     float h = std::max(S(64), ts.y + ss.y + S(12));
-    nx::ui::theme_emblem(dl, ImVec2(p.x + S(24), p.y + h * 0.5f), S(48));
+    if (SDL_Texture* icon = icon_texture(S(48)))
+        dl->AddImage((ImTextureID)(intptr_t)icon, ImVec2(p.x, p.y + h * 0.5f - S(24)), ImVec2(p.x + S(48), p.y + h * 0.5f + S(24)));
+    else
+        nx::ui::theme_emblem(dl, ImVec2(p.x + S(24), p.y + h * 0.5f), S(48));
     // Measured in the combo's own font, with room for the frame padding, the arrow and the globe.
     float combo_w = measure(g_body, font_size(g_body), language_shown().c_str(), -1).x + ImGui::GetFrameHeight() +
                     ImGui::GetStyle().FramePadding.x * 2 + S(48);
@@ -3516,15 +3601,26 @@ void page_home() {
         const float room = ImGui::GetContentRegionAvail().y;
         if (hero_h > 0 && hero_h < room) ImGui::SetCursorPosY(std::floor(ImGui::GetCursorPosY() + (room - hero_h) * 0.5f));
         const float y0 = ImGui::GetCursorPosY();
-        {
-            float w = ImGui::GetContentRegionAvail().x, r = S(g_portrait ? 36 : 44);
+        const float logo_w = std::min(ImGui::GetContentRegionAvail().x, S(g_portrait ? 280 : 340));
+        if (SDL_Texture* logo = logo_texture(logo_w)) {  // the full logo in place of the emblem and its title
+            float w = ImGui::GetContentRegionAvail().x, lw, lh;
+            SDL_GetTextureSize(logo, &lw, &lh);
+            float dw = logo_w, dh = dw * lh / lw;
             ImVec2 p = ImGui::GetCursorScreenPos();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 c(p.x + w * 0.5f, p.y + r);
-            nx::ui::theme_emblem(dl, c, r * 16 / 7);  // its tile is 2r wide (14 of its 16 units)
-            ImGui::Dummy(ImVec2(w, 2 * r + S(12)));
+            ImVec2 a(std::floor(p.x + (w - dw) * 0.5f), p.y);
+            ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)logo, a, ImVec2(a.x + dw, a.y + dh));
+            ImGui::Dummy(ImVec2(w, dh));
+        } else {
+            {
+                float w = ImGui::GetContentRegionAvail().x, r = S(g_portrait ? 36 : 44);
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImVec2 c(p.x + w * 0.5f, p.y + r);
+                nx::ui::theme_emblem(dl, c, r * 16 / 7);  // its tile is 2r wide (14 of its 16 units)
+                ImGui::Dummy(ImVec2(w, 2 * r + S(12)));
+            }
+            centered(tr("launcher.home.title"), g_title, 1.1f, kInk);
         }
-        centered(tr("launcher.home.title"), g_title, 1.1f, kInk);
         ImGui::Dummy(ImVec2(0, S(8)));
         contents_row();
         ImGui::Dummy(ImVec2(0, S(14)));
