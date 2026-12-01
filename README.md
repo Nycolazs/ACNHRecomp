@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="./assets/acnhrecomp.png" alt="The Project Dodo emblem" height="160">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.svg">
+  <img src="./assets/logo.svg" alt="Project Dodo" height="200">
+</picture>
 
 # Project Dodo — New Horizons Recomp
 
