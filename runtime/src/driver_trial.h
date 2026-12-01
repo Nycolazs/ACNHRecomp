@@ -33,10 +33,10 @@ public:
     // video.gpu_driver value to use instead, or "" to go on with `driver`.
     std::string start(const std::string& driver, const std::string& custom) {
         if (driver == good_) {
-            if (!trying_.empty()) trying_.clear(), starts_ = 0, save();
+            if (!trying_.empty()) trying_.clear(), starts_ = 0, notice_ = false, save();
             return "";
         }
-        if (driver != trying_) trying_ = driver, starts_ = 0;
+        if (driver != trying_) trying_ = driver, starts_ = 0, notice_ = false;  // the player's own change
         if (starts_ >= kStarts) {
             const std::string to = fallback(custom);
             if (to == driver) return "";  // nothing else to try
@@ -57,11 +57,13 @@ public:
     // This start says nothing about the driver (the player left before the trial ended): the trial goes on with the
     // next one.
     void left() {
+        left_ = true;
         if (counted_) counted_ = false, starts_--, save();
     }
-    // The game ran for a while with the driver.
+    // The game ran for a while with the driver; also in a start that wasn't counted (nothing else to try, or a change
+    // that couldn't be written).
     void worked() {
-        if (!counted_) return;
+        if (left_ || trying_.empty()) return;
         good_ = trying_, trying_.clear(), starts_ = 0, counted_ = false;
         save();
     }
@@ -77,6 +79,7 @@ private:
     std::string good_, trying_;
     int starts_ = 0;
     bool counted_ = false;  // this start is one of them
+    bool left_ = false;
     bool notice_ = false;
 
     static std::string value(const std::string& driver) { return driver.substr(0, driver.find(':')); }

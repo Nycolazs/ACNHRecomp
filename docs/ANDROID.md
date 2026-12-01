@@ -218,7 +218,8 @@ Vulkan driver; it applies after a restart. If the game ends by itself two starts
 seconds with another driver (from its first picture), it goes back to the last driver that worked, or to Automatic, and
 says so. Leaving the game or going to another app doesn't count, and neither does `NX_GPU_DRIVER`. A driver that
 shows a wrong picture (black or noise), or fails later, has to be changed by hand; one that ran for those 20 seconds
-counts as working. Too little memory can look like a driver that ends the game:
+counts as working. Android ending
+the game for lack of memory can look like a driver that ends it; the game's own memory limit doesn't count:
 
 - **Automatic** (default): the bundled Turnip on Adreno 6xx/7xx; the phone's own driver on Adreno 8xx (the bundled
   Turnip draws only noise there), on Mali and on Xclipse.

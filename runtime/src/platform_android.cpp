@@ -914,6 +914,7 @@ std::mutex g_trial_mu;
 std::unique_ptr<nx::DriverTrial> g_trial;  // null: none
 std::string g_trial_notice;                // the driver was changed: told once there is a picture
 bool g_trial_paused = false;               // the app is in the background
+bool g_trial_seen = false;                 // it hasn't been since the first picture: the notice was on screen
 
 std::string custom_driver_id() {
     const std::string so = custom_driver_file();
@@ -931,10 +932,7 @@ std::string driver_trial_start(const std::string& pick) {
     if (g_trial_paused) return pick;  // left already: Android may end the app
     g_trial = std::make_unique<nx::DriverTrial>(g_cache_dir + "/driver_trial.txt");
     const std::string to = g_trial->start(pick == "custom" && !custom.empty() ? custom : pick, custom);
-    if (g_trial->notice()) {
-        nx::ui::ui_set_language(nx::config_get("ui.language", "auto"));  // the settings screen sets it only later
-        g_trial_notice = nx::ui::tr("video.gpu_driver.recovered");
-    }
+    if (g_trial->notice()) g_trial_notice = nx::ui::tr("video.gpu_driver.recovered");
     if (to.empty()) return pick;
     nx::log("vulkan: the game ended early %d times in a row with video.gpu_driver = %s: %s instead",
             nx::DriverTrial::kStarts, pick.c_str(), to.c_str());
@@ -951,7 +949,9 @@ void driver_trial_left() {
 void driver_trial_paused(bool paused) {
     std::lock_guard lk(g_trial_mu);
     g_trial_paused = paused;
-    if (paused && g_trial) g_trial->left();
+    if (!paused) return;
+    g_trial_seen = false;
+    if (g_trial) g_trial->left();
 }
 
 void driver_trial_picture() {
@@ -959,12 +959,13 @@ void driver_trial_picture() {
     {
         std::lock_guard lk(g_trial_mu);
         notice.swap(g_trial_notice);
+        g_trial_seen = !g_trial_paused;
         if (g_trial)
             std::thread([] {
                 std::this_thread::sleep_for(kTrialTime);
                 std::lock_guard lk(g_trial_mu);
                 g_trial->worked();
-                if (!g_trial_paused) g_trial->notice_shown();
+                if (g_trial_seen) g_trial->notice_shown();
             }).detach();
     }
     if (!notice.empty()) nx::ui::ui_notice(notice, 10.0f);
@@ -1761,6 +1762,9 @@ extern "C" void android_main(android_app* app) {
     // config.ini (the settings screen's file, as on the other platforms): NX_* defaults for what config.txt left unset.
     // Without it the game language, frame generation and the frame rate chosen there were ignored on Android.
     nx::config_apply();
+    // For the texts before the settings screen is there (the GPU driver's notice). Here, on a thread Java knows: "auto"
+    // asks it for the phone's language, which would leave a game thread attached, and that aborts when it ends.
+    nx::ui::ui_set_language(nx::config_get("ui.language", "auto"));
     // The heap (scudo) zero-fills every allocation and gives freed pages back at once by default: in the replay, a
     // memset under each allocation and madvise churn (docs/nvn/android-perf/PLAN.md, phase 2). NX_MALLOC_TUNE=0: as
     // the system set it.

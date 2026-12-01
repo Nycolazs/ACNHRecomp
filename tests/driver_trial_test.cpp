@@ -81,10 +81,44 @@ int main() {
         DriverTrial t(file);
         CHECK(t.start("auto", "") == "" && t.notice());
         t.worked();
-        CHECK(t.notice());
+        CHECK(t.notice() && DriverTrial(file).notice());  // it worked, and isn't known to have been seen
         t.notice_shown();
     }
     CHECK(!DriverTrial(file).notice() && start("auto") == "" && !DriverTrial(file).notice());
+    // Not when the player chose another since: it would be about a driver that isn't in use.
+    fs::remove(file);
+    CHECK(start("system") == "" && start("system") == "" && start("system") == "auto" && DriverTrial(file).notice());
+    CHECK(start("turnip") == "" && !DriverTrial(file).notice());
+    fs::remove(file);
+    CHECK(works(a, a) == "" && start("system") == "" && start("system") == "" && start("system") == "auto");
+    CHECK(DriverTrial(file).notice() && start(a, a) == "" && !DriverTrial(file).notice());
+
+    // The start that changes the driver is the first with "auto": it can be left, and it can work.
+    const auto starts = [&] {
+        std::ifstream f(file);
+        std::string l;
+        std::getline(f, l), std::getline(f, l), std::getline(f, l);
+        return l;
+    };
+    for (bool leave : {true, false}) {
+        fs::remove(file);
+        CHECK(start("system") == "" && start("system") == "");
+        DriverTrial t(file);
+        CHECK(t.start("system", "") == "auto" && starts() == "1" && t.on_trial());
+        if (leave) t.left();
+        CHECK(starts() == (leave ? "0" : "1"));
+        t.worked();
+        CHECK(t.on_trial() == leave && DriverTrial(file).on_trial() == leave);
+        CHECK(start("turnip") == "" && start("turnip") == "" && start("turnip") == "auto");
+    }
+
+    // Nothing else to try, and then it works: it is a driver that worked, with no starts left over.
+    fs::remove(file);
+    CHECK(start("auto") == "" && start("auto") == "" && start("auto") == "" && DriverTrial(file).on_trial());
+    CHECK(works("auto") == "" && !DriverTrial(file).on_trial());
+    fs::remove(file);
+    CHECK(works(a, a) == "" && start("auto", b) == "" && start("auto", b) == "");
+    CHECK(works("auto", b) == "" && works("auto", b) == "" && start("auto", a) == "");  // not changed to `a`
 
     // Custom drivers: another file is another driver, and one that worked is only used while it is the same file.
     fs::remove(file);
@@ -112,6 +146,25 @@ int main() {
         CHECK(t.start("system", "") == "" && !t.notice());
     }
     fs::remove_all(dir / "driver_trial.txt.tmp");
+    {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << "turnip\nsystem\n2\n0\n";
+        fs::create_directories(dir / "driver_trial.txt.tmp" / "x");
+        DriverTrial t(file);
+        CHECK(t.start("system", "") == "");
+        fs::remove_all(dir / "driver_trial.txt.tmp");
+        t.worked();  // it can be written again
+    }
+    CHECK(start("system") == "" && !DriverTrial(file).on_trial());
+    // The new file is written but can't take the old one's place: a folder has its name. Nothing was read from it, so
+    // the starts are this object's own.
+    {
+        const fs::path taken = dir / "taken";
+        fs::create_directories(taken / "x");
+        DriverTrial t(taken);
+        for (int i = 0; i < 4; i++) CHECK(t.start("system", "") == "" && !t.notice());
+        fs::remove(dir / "taken.tmp", ec);
+    }
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "turnip\nsystem\n2\n0\n";
     CHECK(start("system") == "turnip");
     CHECK(!fs::exists(dir / "missing") && !fs::exists(dir / "driver_trial.txt.tmp"));
 
