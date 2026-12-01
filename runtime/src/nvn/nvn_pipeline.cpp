@@ -16,6 +16,7 @@
 #include <unistd.h>
 #endif
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -442,18 +443,11 @@ bool descriptor_layout_counts(VkDescriptorSetLayout layout, uint32_t (&out)[16])
 
 // ---- layouts ----------------------------------------------------------------------------------------------------------
 
-const ProgramLayout& program_layout(const std::vector<const ShaderInfo*>& stages) {
+// Any thread (a PerThread is the replay's threads' only: program_layout is not for the pipeline workers).
+static const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>& shared_layout(const std::vector<const ShaderInfo*>& stages) {
     static std::map<std::vector<const ShaderInfo*>, ProgramLayout> cache;
-    static PerThread<const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*> last_pt;  // entries stay
-    auto& last = *last_pt;
-    if (last && last->first == stages) return last->second;  // runs of draws use one program
-    static PerThread<std::map<std::vector<const ShaderInfo*>, const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*>*> front_pt;
-    auto& front = *front_pt;
-    if (!front) front = new std::map<std::vector<const ShaderInfo*>, const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*>();
-    if (auto f = front->find(stages); f != front->end()) return (last = f->second)->second;
     std::lock_guard lk(cache_mutex());
-    auto it = cache.find(stages);
-    if (it != cache.end()) return (*front)[stages] = last = &*it, last->second;
+    if (auto it = cache.find(stages); it != cache.end()) return *it;
     std::map<uint32_t, VkDescriptorSetLayoutBinding> sets[4];
     for (const ShaderInfo* s : stages)
         for (const DescriptorBinding& b : s->refl.bindings) {
@@ -504,7 +498,18 @@ const ProgramLayout& program_layout(const std::vector<const ShaderInfo*>& stages
     const VkPushConstantRange motion{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kMotionPushSize};
     if (temporal_object_motion_on()) ci.pushConstantRangeCount = 1, ci.pPushConstantRanges = &motion;
     p_vkCreatePipelineLayout(vk_device(), &ci, nullptr, &pl.layout);
-    return cache[stages] = pl;
+    return *cache.emplace(stages, pl).first;
+}
+
+const ProgramLayout& program_layout(const std::vector<const ShaderInfo*>& stages) {
+    static PerThread<const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*> last_pt;  // entries stay
+    auto& last = *last_pt;
+    if (last && last->first == stages) return last->second;  // runs of draws use one program
+    static PerThread<std::map<std::vector<const ShaderInfo*>, const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*>*> front_pt;
+    auto& front = *front_pt;
+    if (!front) front = new std::map<std::vector<const ShaderInfo*>, const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*>();
+    if (auto f = front->find(stages); f != front->end()) return (last = f->second)->second;
+    return ((*front)[stages] = last = &shared_layout(stages))->second;
 }
 
 // ---- graphics pipelines ---------------------------------------------------------------------------------------------
@@ -618,14 +623,11 @@ void pipe_stats_log(const PipeBuild& b, VkPipeline p) {
     if (f) std::fclose(f);
 }
 
+void make_modules(PipeBuild& b);
+
 VkPipeline compile(PipeBuild& b) {
     VkPipeline p = VK_NULL_HANDLE;
-    for (uint32_t k = 0; k < b.nstages; k++)
-        if (!b.stages[k].module && b.modules[k].s) {
-            const auto& mr = b.modules[k];
-            b.stages[k].module = module_of(mr.s, mr.has_kinds ? mr.kinds : nullptr, mr.unwritten, mr.scaled, mr.alpha_func, mr.alpha_ref,
-                                         mr.inst_binding, mr.inst_step, mr.clamp, mr.motion);
-        }
+    make_modules(b);
     const bool stats = pipe_stats_wanted(b.fs_hash);
     if (stats)
         b.ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR | VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
@@ -646,6 +648,7 @@ VkPipeline compile(PipeBuild& b) {
 // needs the result first: whoever moves `state` 0 -> 1 runs it.
 struct PipeTask {
     std::unique_ptr<PipeBuild> build;
+    std::function<VkPipeline()> other;  // instead of build: a stage's library, a compute pipeline
     std::atomic<int> state{0};  // 0 queued, 1 running, 2 done
     VkPipeline pipeline = VK_NULL_HANDLE;
     uint64_t wanted_ns = 0;  // when a draw first asked for it (replay thread only): 0 = only prewarmed so far
@@ -654,14 +657,14 @@ struct PipeTask {
     void run() {
         int expect = 0;
         if (!state.compare_exchange_strong(expect, 1)) return;
-        VkPipeline p = compile(*build);
+        VkPipeline p = other ? other() : compile(*build);
         {
             std::lock_guard lk(m);
             pipeline = p;
             state.store(2);
         }
         cv.notify_all();
-        build.reset();
+        build.reset(), other = nullptr;
     }
     VkPipeline wait() {
         run();  // not started: do it here
@@ -684,7 +687,12 @@ Pool& pool() {
         auto* pl = new Pool;
         const char* e = std::getenv("NX_PIPE_THREADS");
         unsigned hw = std::thread::hardware_concurrency();
+#ifdef _WIN32
+        // Half the CPU: a frame's new shaders are built side by side (compile_linked).
+        unsigned n = e ? unsigned(std::atoi(e)) : std::clamp(hw / 2, 1u, 8u);
+#else
         unsigned n = e ? unsigned(std::atoi(e)) : std::min(2u, hw > 1 ? hw - 1 : 1u);
+#endif
         pl->threads = std::min(n, 8u);
         for (unsigned i = 0; i < pl->threads; i++)
             std::thread([pl] {
@@ -716,6 +724,86 @@ void enqueue(const std::shared_ptr<PipeTask>& t, bool front = false) {
             pl.q.push_back(t);
     }
     pl.cv.notify_one();
+}
+
+// ---- pipelines linked from libraries (vk_pipeline_libraries) ---------------------------------------------------------
+// Nearly all of a build is the shaders' compile (ACNH's effects: vertex 25-50 ms, fragment 5-20 ms, RTX 4060 Ti), and
+// it depends on no other state: digging a hole built 6 + 6 + 9 pipelines one after the other, 385 + 317 + 414 ms. So the
+// stages are built as libraries, side by side on the workers, from the first time the game binds the program
+// (pipeline_program_bound), and the draw links them (0.03 ms). A library of the same shader with other state costs the
+// driver 0.01 ms. The GPU's time is the same, but the island's replay took 7.6 ms with every pipeline linked, 7.1 with
+// none: the whole pipeline is built on a worker meanwhile and takes the linked one's place (adopt_finished).
+
+// One of b's libraries (a VkGraphicsPipelineLibraryFlagBitsEXT).
+VkPipeline library(const PipeBuild& b, VkGraphicsPipelineLibraryFlagsEXT part) {
+    VkGraphicsPipelineLibraryCreateInfoEXT l{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT};
+    l.pNext = b.ci.pNext, l.flags = part;
+    VkGraphicsPipelineCreateInfo ci = b.ci;
+    ci.pNext = &l, ci.flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    const bool vs = part == VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT;
+    const bool fs = part == VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT && b.nstages == 2;
+    ci.stageCount = vs || fs ? 1 : 0, ci.pStages = fs ? &b.stages[1] : &b.stages[0];
+    VkPipeline p = VK_NULL_HANDLE;
+    if (p_vkCreateGraphicsPipelines(vk_device(), b.cache, 1, &ci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    return p;
+}
+
+// What a stage's code depends on: the module, its specialization constants and the layout.
+using StageKey = std::tuple<VkShaderModule, std::string, VkPipelineLayout>;
+std::mutex g_stage_lock;
+std::map<StageKey, std::shared_ptr<PipeTask>> g_stages;  // kept: the driver's code for a stage lives with its library
+
+// Stage k of the build, queued to a worker unless it was already. `keep`: the build, when it would not outlive the task.
+std::shared_ptr<PipeTask> stage_task(PipeBuild& b, uint32_t k, std::shared_ptr<PipeBuild> keep) {
+    const auto& st = b.stages[k];
+    std::string spec;
+    if (const auto* si = st.pSpecializationInfo) spec.assign(static_cast<const char*>(si->pData), si->dataSize);
+    std::lock_guard lk(g_stage_lock);
+    auto& t = g_stages[{st.module, spec, b.ci.layout}];
+    if (!t) {
+        t = std::make_shared<PipeTask>();
+        t->other = [&b, k, keep = std::move(keep)] {
+            return library(b, k ? VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT
+                                : VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT);
+        };
+        enqueue(t, true);
+    }
+    return t;
+}
+
+void make_modules(PipeBuild& b) {
+    for (uint32_t k = 0; k < b.nstages; k++)
+        if (!b.stages[k].module && b.modules[k].s) {
+            const auto& mr = b.modules[k];
+            b.stages[k].module = module_of(mr.s, mr.has_kinds ? mr.kinds : nullptr, mr.unwritten, mr.scaled, mr.alpha_func, mr.alpha_ref,
+                                         mr.inst_binding, mr.inst_step, mr.clamp, mr.motion);
+        }
+}
+
+bool linkable(const PipeBuild& b) {
+    return vk_pipeline_libraries() && !b.ci.renderPass && b.nstages && b.stages[0].stage == VK_SHADER_STAGE_VERTEX_BIT;
+}
+
+// Null: not here, or a library failed (the whole pipeline is built then).
+VkPipeline compile_linked(PipeBuild& b) {
+    if (!linkable(b)) return VK_NULL_HANDLE;
+    const uint64_t t0 = plat::monotonic_ns();
+    make_modules(b);
+    std::shared_ptr<PipeTask> stages[2];
+    for (uint32_t k = 0; k < b.nstages; k++) stages[k] = stage_task(b, k, nullptr);
+    for (uint32_t k = b.nstages; k--;) stages[k]->wait();  // this thread builds one no worker has taken
+    VkPipeline libs[4] = {}, p = VK_NULL_HANDLE;
+    bool ok = true;
+    for (uint32_t k = 0; k < 4 && ok; k++) ok = (libs[k] = library(b, 1u << k)) != VK_NULL_HANDLE;
+    if (ok) {
+        VkPipelineLibraryCreateInfoKHR pl{VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR};
+        pl.libraryCount = 4, pl.pLibraries = libs;
+        VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        ci.pNext = &pl, ci.layout = b.ci.layout;
+        if (p_vkCreateGraphicsPipelines(vk_device(), b.cache, 1, &ci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    }
+    note_pipeline_created(plat::monotonic_ns() - t0, false);
+    return p;  // the libraries are kept: they must outlive it, and no pipeline here is destroyed
 }
 
 // NX_PIPE_VERIFY=1: what the pipeline create info says, without pointers, for comparing the raw key's build with the
@@ -789,9 +877,25 @@ std::string serialize_build(const PipeBuild& b) {
 // Replay-thread state: pipelines by canonical key, and compiles in flight.
 std::unordered_map<PKey, VkPipeline, ByteKeyHash> g_canon;
 std::unordered_map<PKey, std::shared_ptr<PipeTask>, ByteKeyHash> g_inflight;
+std::unordered_map<PKey, VkPipeline, ByteKeyHash> g_raw;  // by the raw key; entries are never erased
+struct Linked {
+    PKey key;
+    VkPipeline linked;
+    std::shared_ptr<PipeTask> whole;
+};
+std::vector<Linked> g_linked;  // in use while their whole pipelines are built
 size_t g_prewarm_inflight = 0;
 
 void adopt_finished() {
+    std::erase_if(g_linked, [](const Linked& l) {
+        if (l.whole->state.load() != 2) return false;
+        if (VkPipeline p = l.whole->pipeline) {
+            g_canon[l.key] = p;
+            for (auto& [k, v] : g_raw)
+                if (v == l.linked) v = p;
+        }
+        return true;
+    });
     for (auto it = g_inflight.begin(); it != g_inflight.end();) {
         if (it->second->state.load() == 2) {
             g_canon.emplace(it->first, it->second->pipeline);
@@ -854,6 +958,12 @@ VkPipeline pipeline_for(const PipelineKey& canon, const ProgramLayout& layout, b
                 const uint64_t limit = t->state.load() == 1 ? 1'000'000'000ull : 150'000'000ull;
                 if (now - t->wanted_ns < limit) return *pending = true, VK_NULL_HANDLE;
             }
+            if (VkPipeline p = compile_linked(*prepare_graphics_pipeline(canon, layout))) {
+                g_linked.push_back({ck, p, t});
+                g_canon.emplace(ck, p);
+                g_inflight.erase(ck);
+                return p;
+            }
             const uint64_t t0 = plat::monotonic_ns();
             t->wait();
             note_pipeline_waited(plat::monotonic_ns() - t0);
@@ -872,7 +982,15 @@ VkPipeline pipeline_for(const PipelineKey& canon, const ProgramLayout& layout, b
         enqueue(t, true);
         return *pending = true, VK_NULL_HANDLE;
     }
-    VkPipeline p = compile(*build);
+    VkPipeline p = pool().threads ? compile_linked(*build) : VK_NULL_HANDLE;
+    if (p) {
+        auto t = std::make_shared<PipeTask>();
+        t->build = std::move(build);
+        enqueue(t);
+        g_linked.push_back({ck, p, t});
+    } else {
+        p = compile(*build);
+    }
     g_canon.emplace(ck, p);
     return p;
 }
@@ -894,6 +1012,65 @@ void prewarm(const PipelineKey& canon) {
 }  // namespace
 
 void pipeline_skip_allowed(bool allowed, bool always) { (*g_skip_allowed) = allowed, (*g_skip_always) = always; }
+
+namespace {
+std::mutex g_bound_lock;
+bool g_device_ready = false;                                   // a submit began: the device and its caches are there
+std::vector<std::vector<const ShaderInfo*>> g_bound_programs;  // bound before that
+std::map<const ShaderInfo*, std::shared_ptr<PipeTask>> g_compute_tasks;
+
+VkPipeline build_compute(const ShaderInfo* cs, VkPipelineLayout layout, VkPipelineCache cache);
+
+void queue_program(const std::vector<const ShaderInfo*>& shaders) {  // under g_bound_lock
+    auto t = std::make_shared<PipeTask>();
+    if (shaders[0]->stage == ShaderStage::Compute) {
+        if (!g_compute_tasks.emplace(shaders[0], t).second) return;
+        t->other = [shaders] { return build_compute(shaders[0], shared_layout(shaders).second.layout, pipeline_cache()); };
+        return enqueue(t);
+    }
+    if (!vk_pipeline_libraries()) return;
+    t->other = [shaders]() -> VkPipeline {
+        PipelineKey key;
+        std::memset(&key, 0, sizeof key);
+        for (const ShaderInfo* s : shaders)
+            if (s->stage == ShaderStage::Vertex) key.vs = s;
+            else if (s->stage == ShaderStage::Fragment) key.fs = s;
+            else return VK_NULL_HANDLE;
+        if (!key.vs) return VK_NULL_HANDLE;
+        key.motion = temporal_object_motion_active();
+        std::shared_ptr<PipeBuild> b = prepare_graphics_pipeline(key, shared_layout(shaders).second);
+        if (!linkable(*b)) return VK_NULL_HANDLE;
+        make_modules(*b);
+        for (uint32_t k = 0; k < b->nstages; k++) stage_task(*b, k, b);
+        return VK_NULL_HANDLE;
+    };
+    enqueue(t, true);
+}
+}  // namespace
+
+void pipeline_program_bound(const std::vector<const ShaderInfo*>& shaders) {
+#ifdef _WIN32  // measured there; elsewhere a program is built when it is first drawn with
+    if (shaders.empty()) return;
+    std::lock_guard lk(g_bound_lock);
+    if (!g_device_ready) g_bound_programs.push_back(shaders);
+    else if (pool().threads) queue_program(shaders);
+#else
+    (void)shaders;
+#endif
+}
+
+// Every submit (replay thread).
+void build_bound_programs() {
+    static bool first = true;
+    if (!first) return;
+    first = false;
+    pipeline_cache();  // made here, before any worker needs it
+    std::lock_guard lk(g_bound_lock);
+    g_device_ready = true;
+    if (pool().threads)
+        for (const auto& shaders : g_bound_programs) queue_program(shaders);
+    g_bound_programs = {};
+}
 
 bool fs_reads_fragcoord(const ShaderInfo* fs) {
     static std::map<const ShaderInfo*, bool> memo;
@@ -926,7 +1103,7 @@ bool instance_patchable(const ShaderInfo* vs, uint32_t binding) {
 VkPipeline graphics_pipeline(const PipelineKey& key, const ProgramLayout& layout) {
     // By the key's bytes, as before, but hashed (nvn_pipeline.h) instead of a ~700-byte std::string built and
     // compared down a tree per draw; and the last entry first: consecutive draws mostly share their state.
-    static std::unordered_map<PKey, VkPipeline, ByteKeyHash> cache;
+    auto& cache = g_raw;
     static PerThread<const std::pair<const PKey, VkPipeline>*> last_pt;  // entries are never erased
     auto& last = *last_pt;
     if (last && std::memcmp(&key, last->first.b, sizeof key) == 0) return last->second;
@@ -1359,6 +1536,7 @@ uint64_t g_submit_serial = 0;
 
 void pipeline_begin_submit() {
     g_submit_serial++;
+    build_bound_programs();
     pipeline_warm_step();
 }
 
@@ -1529,24 +1707,37 @@ VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape&
     return v;
 }
 
+namespace {
+VkPipeline build_compute(const ShaderInfo* cs, VkPipelineLayout layout, VkPipelineCache cache) {
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = module_of(cs);
+    ci.stage.pName = "main";
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sg{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
+    sg.requiredSubgroupSize = 32;
+    if (gpu_require_subgroup32()) ci.stage.pNext = &sg;
+    ci.layout = layout;
+    VkPipeline p = VK_NULL_HANDLE;
+    const VkResult made = p_vkCreateComputePipelines(vk_device(), cache, 1, &ci, nullptr, &p);
+    if (made != VK_SUCCESS) {
+        log("nvn/vk: compute pipeline for %s failed: VkResult %d", cs->hash.c_str(), int(made));
+        p = VK_NULL_HANDLE;
+    }
+    return p;
+}
+}  // namespace
+
 VkPipeline compute_pipeline(const ShaderInfo* cs, const ProgramLayout& layout) {
     static std::map<std::pair<const ShaderInfo*, VkPipelineLayout>, VkPipeline> cache;
     auto& p = cache[{cs, layout.layout}];
     if (!p) {
-        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        ci.stage.module = module_of(cs);
-        ci.stage.pName = "main";
-        VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sg{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
-        sg.requiredSubgroupSize = 32;
-        if (gpu_require_subgroup32()) ci.stage.pNext = &sg;
-        ci.layout = layout.layout;
-        const VkResult made = p_vkCreateComputePipelines(vk_device(), pipeline_cache(), 1, &ci, nullptr, &p);
-        if (made != VK_SUCCESS) {
-            log("nvn/vk: compute pipeline for %s failed: VkResult %d", cs->hash.c_str(), int(made));
-            p = VK_NULL_HANDLE;
+        std::shared_ptr<PipeTask> t;  // begun when the game loaded it, for the layout of {cs}
+        if (layout.layout == program_layout({cs}).layout) {
+            std::lock_guard lk(g_bound_lock);
+            if (auto it = g_compute_tasks.find(cs); it != g_compute_tasks.end()) t = it->second;
         }
+        p = t ? t->wait() : build_compute(cs, layout.layout, pipeline_cache());
     }
     return p;
 }

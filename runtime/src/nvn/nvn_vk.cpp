@@ -71,6 +71,7 @@ VkColorSpaceKHR g_sc_color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 VkSemaphore g_acquired = VK_NULL_HANDLE, g_rendered = VK_NULL_HANDLE;
 VkBool32 g_depth_clip_control = VK_FALSE;
 VkBool32 g_fragment_interlock = VK_FALSE;  // fragmentShaderPixelInterlock (vk_fragment_interlock)
+bool g_pipeline_libraries = false;         // vk_pipeline_libraries
 bool g_object_motion = false;              // vk_object_motion
 bool g_dynamic_rendering = true;  // vkCmdBeginRendering usable (core 1.3 or VK_KHR_dynamic_rendering)
 // Intel's Windows driver of the 101.2xxx branch and older (Gen9, Skylake to Comet Lake: HD 530/620/630): it crashed in
@@ -405,7 +406,31 @@ bool init() {
             *tail = &frob2, tail = &frob2.pNext;
         }
     }
+    // Pipelines linked from their stages' libraries (nvn_pipeline.cpp). NX_PIPE_LINK=0/1; on by default on NVIDIA on
+    // Windows, the one driver it was measured on.
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT fgpl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+    {
+        const char* e = std::getenv("NX_PIPE_LINK");
+#ifdef _WIN32
+        const bool want = e ? e[0] == '1' : dprops.vendorID == 0x10de;
+#else
+        const bool want = e && e[0] == '1';
+#endif
+        if (want && has_extension(dext, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+            has_extension(dext, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) {
+            VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT lp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &lp;
+            p_vkGetPhysicalDeviceProperties2(g_physical, &p2);
+            if (lp.graphicsPipelineLibraryFastLinking) {
+                dexts.push_back(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+                dexts.push_back(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+                *tail = &fgpl, tail = &fgpl.pNext;
+            }
+        }
+    }
     p_vkGetPhysicalDeviceFeatures2(g_physical, &features);
+    g_pipeline_libraries = fgpl.graphicsPipelineLibrary == VK_TRUE;
     frob2.robustImageAccess2 = VK_FALSE;  // buffers only: what Maxwell's constant and storage reads need
     frob2.nullDescriptor = VK_FALSE;
     if (frob2.robustBufferAccess2 && !features.features.robustBufferAccess) frob2.robustBufferAccess2 = VK_FALSE;  // VUID
@@ -773,6 +798,7 @@ uint32_t vk_queue_family() { return g_family; }
 bool vk_depth_clip_control() { return g_depth_clip_control; }
 bool vk_fragment_interlock() { return g_fragment_interlock; }
 bool vk_object_motion() { return g_object_motion; }
+bool vk_pipeline_libraries() { return g_pipeline_libraries; }
 bool vk_dynamic_rendering() { return g_dynamic_rendering; }
 bool vk_intel_windows_legacy() { return g_intel_windows_legacy; }
 const VkPhysicalDeviceFeatures& vk_features() { return g_features; }

@@ -4,11 +4,13 @@
 //
 // nvnProgramSetShaders(NVNprogram*, int count, const NVNshaderData*): {NVNbufferAddress code; const void* control}
 // per stage (0x10 bytes); the Ext variant's entries have a third, zero word (0x18 bytes).
+#include <atomic>
 #include <cstdlib>
 #include <string>
 #include <vector>
 
 #include "nvn.h"
+#include "nvn_pipeline.h"
 #include "nvn_shaders.h"
 
 namespace nx::nvn {
@@ -18,6 +20,7 @@ namespace {
 struct Program : Object {
     std::vector<const ShaderInfo*> shaders;  // a stage with no translation is left out (and logged once)
     uint32_t missing = 0;                    // stages left out: draws with it lose them (a fragment: depth only)
+    std::atomic<bool> bound{false};          // pipeline_program_bound was told
 };
 
 void ProgramInitialize(CPU& c) {  // NVNboolean (NVNprogram*, NVNdevice*)
@@ -49,7 +52,12 @@ void set_shaders(CPU& c, size_t stride) {
         for (const ShaderInfo* s : shaders) line += " " + s->hash;
         log("nvn: program %llx set:%s", (unsigned long long)c.x[0], line.c_str());
     }
-    if (auto* p = get<Program>(c.x[0])) p->shaders = std::move(shaders), p->missing = missing;
+    if (auto* p = get<Program>(c.x[0])) {
+        // Compute shaders (27 here, ~200 ms each the first time) are built as soon as the game has them.
+        const bool compute = !shaders.empty() && shaders[0]->stage == ShaderStage::Compute;
+        if (compute) pipeline_program_bound(shaders);
+        p->shaders = std::move(shaders), p->missing = missing, p->bound = compute;
+    }
     c.x[0] = 1;
 }
 
@@ -61,6 +69,11 @@ void ProgramSetShadersExt(CPU& c) { set_shaders(c, 0x18); }
 const std::vector<const ShaderInfo*>* program_shaders(uint64_t program) {
     auto* p = get<Program>(program);
     return p ? &p->shaders : nullptr;
+}
+
+void program_bound(uint64_t program) {
+    auto* p = get<Program>(program);
+    if (p && !p->bound.exchange(true, std::memory_order_relaxed)) pipeline_program_bound(p->shaders);
 }
 
 uint32_t program_missing_stages(uint64_t program) {

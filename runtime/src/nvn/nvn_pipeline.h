@@ -99,6 +99,8 @@ VkPipeline graphics_pipeline(const PipelineKey& key, const ProgramLayout& layout
 // Under NX_ASYNC_PIPELINES, whether the next graphics_pipeline may skip its draw while the pipeline compiles: only a
 // draw into a screen target, which the game draws again every frame (nvn_draw.cpp sets it per draw).
 void pipeline_skip_allowed(bool allowed, bool always = false);  // always: skipped without NX_ASYNC_PIPELINES too
+// A program the game binds for the first time (any thread): its stages are built on the workers from here on.
+void pipeline_program_bound(const std::vector<const ShaderInfo*>& shaders);
 // The pipelines an earlier session built (<pipeline cache>.keys): a canonical key with its two shaders by hash
 // (nvn_pipeline_cache.cpp). pipeline_warm_step, once per submit, compiles them on worker threads as the game loads
 // their shaders, and collects finished compiles.
