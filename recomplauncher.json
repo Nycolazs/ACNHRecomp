@@ -1,0 +1,475 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Project Dodo",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own extracted copy with update 3.0.3: one folder with exefs and romfs inside. No NSP, XCI or keys.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "nup_build_id": "FF1D1C05670DB6021C85B624A710B963"
+      }
+    },
+    {
+      "id": "dlc",
+      "label": "Happy Home Paradise: the extracted RomFS folder of your own add-on, with Model directly inside.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "acnh_prepare.exe",
+      "acnh_prepare",
+      "ACNHRecomp.app/Contents/MacOS/acnh_prepare"
+    ],
+    "args": [
+      "{input:game}",
+      "--dlc={input:dlc}",
+      "--out",
+      "{data}/game",
+      "--progress"
+    ],
+    "label": "Building the game from your copy (this can take a while)",
+    "done": [
+      "{data}/game/game.ini",
+      "{data}/game/.import/complete"
+    ],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": [
+      "acnh.exe",
+      "acnh",
+      "ACNHRecomp.app/Contents/MacOS/acnh"
+    ],
+    "env": {
+      "NX_DATA_ROOT": "{data}/game",
+      "NX_LOG": "{data}/game/nx_play.log"
+    }
+  },
+  "saves": [
+    "{data}/game/user/device_save",
+    "{data}/game/user/device_save.size",
+    "{data}/game/user/profiles",
+    "{data}/game/user/save",
+    "{data}/game/users.txt",
+    "{data}/game/user/save_4e584855534552310000000000000002",
+    "{data}/game/user/save_4e584855534552310000000000000003",
+    "{data}/game/user/save_4e584855534552310000000000000004",
+    "{data}/game/user/save_4e584855534552310000000000000005",
+    "{data}/game/user/save_4e584855534552310000000000000006",
+    "{data}/game/user/save_4e584855534552310000000000000007",
+    "{data}/game/user/save_4e584855534552310000000000000008"
+  ],
+  "folders": {
+    "game": [
+      {
+        "path": "{data}/game"
+      }
+    ],
+    "saves": [
+      {
+        "path": "{data}/game/user"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/game"
+      }
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/game/config.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "language",
+      "label": "Game Language",
+      "group": "Game",
+      "help": "Portuguese uses the fan translation that comes with the game's package.",
+      "choices": [
+        {
+          "label": "System language",
+          "set": {
+            "game/language": "auto"
+          }
+        },
+        {
+          "label": "English (US)",
+          "set": {
+            "game/language": "en-US"
+          }
+        },
+        {
+          "label": "English (UK)",
+          "set": {
+            "game/language": "en-GB"
+          }
+        },
+        {
+          "label": "Español (España)",
+          "set": {
+            "game/language": "es"
+          }
+        },
+        {
+          "label": "Español (Latinoamérica)",
+          "set": {
+            "game/language": "es-419"
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "game/language": "fr"
+          }
+        },
+        {
+          "label": "Français (Canada)",
+          "set": {
+            "game/language": "fr-CA"
+          }
+        },
+        {
+          "label": "Deutsch",
+          "set": {
+            "game/language": "de"
+          }
+        },
+        {
+          "label": "Italiano",
+          "set": {
+            "game/language": "it"
+          }
+        },
+        {
+          "label": "Nederlands",
+          "set": {
+            "game/language": "nl"
+          }
+        },
+        {
+          "label": "Русский",
+          "set": {
+            "game/language": "ru"
+          }
+        },
+        {
+          "label": "日本語",
+          "set": {
+            "game/language": "ja"
+          }
+        },
+        {
+          "label": "한국어",
+          "set": {
+            "game/language": "ko"
+          }
+        },
+        {
+          "label": "简体中文",
+          "set": {
+            "game/language": "zh-CN"
+          }
+        },
+        {
+          "label": "繁體中文",
+          "set": {
+            "game/language": "zh-TW"
+          }
+        },
+        {
+          "label": "Português (Brasil)",
+          "set": {
+            "game/language": "pt-BR"
+          }
+        }
+      ],
+      "defaults": {
+        "game/language": "auto"
+      }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Full Screen",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/fullscreen": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/fullscreen": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fullscreen": "0"
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Internal Resolution",
+      "group": "Video",
+      "help": "What the game draws at. Lower is faster.",
+      "choices": [
+        {
+          "label": "Window",
+          "set": {
+            "video/resolution": "window"
+          }
+        },
+        {
+          "label": "Console",
+          "set": {
+            "video/resolution": "native"
+          }
+        },
+        {
+          "label": "540p",
+          "set": {
+            "video/resolution": "540"
+          }
+        },
+        {
+          "label": "720p",
+          "set": {
+            "video/resolution": "720"
+          }
+        },
+        {
+          "label": "1080p",
+          "set": {
+            "video/resolution": "1080"
+          }
+        },
+        {
+          "label": "1440p",
+          "set": {
+            "video/resolution": "1440"
+          }
+        },
+        {
+          "label": "2160p (4K)",
+          "set": {
+            "video/resolution": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "video/resolution": "native"
+      }
+    },
+    {
+      "id": "frame_rate",
+      "label": "Frame Rate",
+      "group": "Video",
+      "help": "30 is the console's own.",
+      "choices": [
+        {
+          "label": "30 FPS",
+          "set": {
+            "video/frame_rate": "30"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "video/frame_rate": "60"
+          }
+        }
+      ],
+      "defaults": {
+        "video/frame_rate": "30"
+      }
+    },
+    {
+      "id": "antialiasing",
+      "label": "Anti-aliasing",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/antialiasing": "off"
+          }
+        },
+        {
+          "label": "FXAA",
+          "set": {
+            "video/antialiasing": "fxaa"
+          }
+        },
+        {
+          "label": "1.5x supersampling",
+          "set": {
+            "video/antialiasing": "ssaa15"
+          }
+        },
+        {
+          "label": "2x supersampling",
+          "set": {
+            "video/antialiasing": "ssaa2"
+          }
+        }
+      ],
+      "defaults": {
+        "video/antialiasing": "off"
+      }
+    },
+    {
+      "id": "shadows",
+      "label": "Shadows",
+      "group": "Video",
+      "help": "Low and Off are faster.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "video/shadows": "on"
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "video/shadows": "low"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "video/shadows": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "video/shadows": "on"
+      }
+    },
+    {
+      "id": "anisotropy",
+      "label": "Texture Filtering",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Game's own",
+          "set": {
+            "video/anisotropy": "game"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "video/anisotropy": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/anisotropy": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "video/anisotropy": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "video/anisotropy": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "video/anisotropy": "game"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "video/vsync": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "video/vsync": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "video/vsync": "1"
+      }
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/show_fps": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/show_fps": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/show_fps": "0"
+      }
+    }
+  ],
+  "system": {
+    "windows": {
+      "version": "10.0.18362",
+      "graphics": {
+        "vulkan": "1.3"
+      }
+    },
+    "linux": {
+      "glibc": "2.35",
+      "graphics": {
+        "vulkan": "1.3"
+      }
+    },
+    "macos": {
+      "version": "15"
+    }
+  }
+}

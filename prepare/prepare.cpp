@@ -375,6 +375,23 @@ private:
         push(LogLine{job().st.stage, s});
     }
 
+    // Whether a folder holds only what the game keeps for the player, none of which the preparation touches: the
+    // settings changed or the saves put back before the game was prepared (RecompLauncher does both).
+    static bool only_the_players(const fs::path& folder) {
+        std::error_code ec;
+        fs::directory_iterator it(folder, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code e2;
+            const std::string n = str(it->path().filename());
+            const fs::file_status st = it->symlink_status(e2);
+            const bool file = n == "config.ini" || n == "users.txt" || n == "nx.log" || n == "nx.log.prev" ||
+                              n == "nx_play.log" || n == "nx_play.log.prev" ||
+                              n == ".DS_Store" || n == "desktop.ini";  // what Finder and Explorer leave in a folder
+            if (e2 || !(n == "user" ? fs::is_directory(st) : file && fs::is_regular_file(st))) return false;
+        }
+        return !ec;
+    }
+
     // The game folder: --out, else (in place) the one holding the probe's RomFS; empty when neither says which.
     fs::path game_folder() const {
         std::error_code ec;
@@ -462,7 +479,7 @@ private:
             refuse("the game folder cannot be the ExeFS folder itself (" + r_.exefs + "): choose another folder");
         if (fs::exists(out_, ec) && !fs::is_directory(out_, ec)) refuse(str(out_) + " is a file, not a folder");
         if (fs::is_directory(out_, ec) && !here && !fs::is_empty(out_, ec) && !fs::exists(out_ / "game.ini", ec) &&
-            !fs::exists(out_ / ".import", ec) && !fs::exists(out_ / "exefs", ec))
+            !fs::exists(out_ / ".import", ec) && !fs::exists(out_ / "exefs", ec) && !only_the_players(out_))
             refuse(str(out_) + " holds other things: choose an empty folder for the game (or one prepared before)");
         // gen/ and spirv/ are rewritten and deleted by the stages: only those the preparation made (in place too)
         for (const char* d : {"gen", "spirv"})

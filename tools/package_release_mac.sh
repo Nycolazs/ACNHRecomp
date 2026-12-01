@@ -155,6 +155,7 @@ xattr -dr com.apple.quarantine . 2>/dev/null
 open ACNHRecomp.app
 CMD
 chmod +x "$R/Start ACNHRecomp.command"
+cp recomplauncher.json "$R/recomplauncher.json"  # RecompLauncher sets the game up and starts it (README.md)
 tools/release_readme.sh "$R" macos "$VER" "$BUILD"
 (cd "$OUT" && ditto -c -k --sequesterRsrc --keepParent ACNHRecomp "../$(basename "$OUT").zip")
 rm -rf "${OUT:?}"

@@ -1,5 +1,5 @@
 // Memory guard (Linux), as memguard_mac.cpp: the process's resident memory (/proc/self/statm; the guest heap, host
-// allocations and what the GPU driver maps into us) is checked every 250 ms; past NX_MEM_LIMIT_GB (default 8) the
+// allocations and what the GPU driver maps into us) is checked every 250 ms; past NX_MEM_LIMIT_GB (default 10) the
 // process ends at once, so a leak can never push the machine into swap until it freezes. The footprint is logged
 // every 30 s so growth shows early.
 #include <unistd.h>
@@ -31,8 +31,8 @@ uint64_t footprint() {
 
 void start_memory_guard() {
     const char* e = std::getenv("NX_MEM_LIMIT_GB");
-    double gb = e ? std::atof(e) : 8.0;
-    if (gb <= 0) gb = 8.0;
+    double gb = e ? std::atof(e) : 10.0;  // as the launcher sets it: the same when another program starts the game
+    if (gb <= 0) gb = 10.0;
     const uint64_t limit = uint64_t(gb * double(1ull << 30));
     log("memory: guard on, limit %.1f GB (NX_MEM_LIMIT_GB)", gb);
     std::thread([limit, gb] {

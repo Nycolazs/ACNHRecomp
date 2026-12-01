@@ -3654,12 +3654,15 @@ void page_settings() {
     // The launcher's own: new releases looked for at each start (launcher.ini), and the version in use.
     {
         Ini& li = settings();
-        bool check = li.get("launcher.update_check", "1") != "0";
-        bool changed = toggle(tr("launcher.update.check"), &check);
-        if (changed) {
-            li.set("launcher.update_check", check ? "1" : "0");
-            li.save();
-            if (check) update_check_start();
+        if (updated_elsewhere()) {
+            text_small(tr("launcher.update.recomplauncher"));
+        } else {
+            bool check = li.get("launcher.update_check", "1") != "0";
+            if (toggle(tr("launcher.update.check"), &check)) {
+                li.set("launcher.update_check", check ? "1" : "0");
+                li.save();
+                if (check) update_check_start();
+            }
         }
         bool autostart = li.get("launcher.autostart", "1") != "0";
         bool autostart_changed = toggle(tr("launcher.autostart.setting"), &autostart);

@@ -20,6 +20,12 @@
 
 namespace gl {
 
+#ifndef _WIN32
+// Told each cancellable tool's process group when it starts and, negative, once it has ended. Set before any run()
+// (acnh_prepare --progress, whose helper ends those still running when acnh_prepare itself is killed).
+extern void (*g_tool_group)(int group);
+#endif
+
 struct Target {
     const char* name;      // "linux-x64": the folder under game/
     const char* triple;    // zig's -target

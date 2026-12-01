@@ -1,9 +1,12 @@
 // acnh_prepare: the game folder prepared from a terminal (prepare.h), the stages' progress printed as they go.
 //   acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [options]
 //   acnh_prepare GAME [--out DIR] ...   (GAME: one folder holding exefs/ and romfs/, or an emulator's dump folder)
+//   acnh_prepare --out DIR ...          (DIR prepared before: prepared again from what it holds)
 // Exit code 0 when the folder is ready; 2 refused (the files, the folder, the space, the tools), 1 a stage failed,
 // 4 cancelled (Ctrl+C), 64 a wrong command line.
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -26,6 +29,9 @@
 #define isatty _isatty
 #define fileno _fileno
 #else
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -46,6 +52,7 @@ namespace {
 const char* kUsage =
     "usage: acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [options]\n"
     "       acnh_prepare GAME [--out DIR] [options]\n"
+    "       acnh_prepare --out DIR [options]      (a game folder prepared before: again, from what it holds)\n"
     "\n"
     "Prepares the game folder Project Dodo plays, from the ExeFS and RomFS you extracted from your own copy of Animal\n"
     "Crossing: New Horizons with update 3.0.3 (Ryujinx: right-click the game, Extract Data; yuzu or Eden: Dump RomFS,\n"
@@ -56,7 +63,7 @@ const char* kUsage =
     "  --exefs DIR         the extracted ExeFS (main, sdk, subsdk0, main.npdm)\n"
     "  --romfs DIR         the extracted RomFS (Shader/, Bcsv/, ...)\n"
     "  --dlc DIR[:index]   add-on content's RomFS (Happy Home Paradise: index 1000, the default when its folder's name\n"
-    "                      does not say); repeatable\n"
+    "                      does not say); repeatable (also as --dlc=DIR)\n"
     "  --out DIR           the game folder (an empty folder, or one prepared before)\n"
     "  --platforms LIST    this (default), all, or a list of linux-x64, windows-x64, macos-arm64, android-arm64\n"
     "  --no-60fps          main without the native 60 FPS variant (tmouh's SpeedFix)\n"
@@ -69,6 +76,8 @@ const char* kUsage =
     "  --jobs N            compile jobs (default: the cores, as many as the memory holds)\n"
     "  --x86-level v2|v3   the level of the x86-64 platforms' code: v3 (AVX2, FMA: Intel Haswell, AMD Zen and newer)\n"
     "                      or v2 (SSE4.2: older processors); default: this computer's processor's\n"
+    "  --progress          lines for a program that starts this one: \"progress 0.42 what is being done\" (0 to 1, at\n"
+    "                      least every 30 s; recomplauncher.json)\n"
     "\n"
     "Prepared again on the same folder, what is already right is kept (another platform builds that one only).\n";
 
@@ -106,10 +115,60 @@ std::string beside(const std::vector<std::string>& names) {
     return "";
 }
 
-[[noreturn]] void usage_error(const std::string& what) {
-    std::fprintf(stderr, "acnh_prepare: %s\n\n%s", what.c_str(), kUsage);
+[[noreturn]] void usage_error(const std::string& what) {  // the reason last: another program may show the end only
+    std::fprintf(stderr, "%s\nacnh_prepare: %s\n", kUsage, what.c_str());
     std::exit(64);
 }
+
+#ifndef _WIN32
+// --progress: the program that started this one may stop it with SIGKILL, and its process group with it, but each tool
+// leads a group of its own (gamelib.cpp run()). This helper, also outside that group, is told each of them and kills
+// those left when its socket closes: this process has ended, however it did. Forked before any thread starts. A
+// socket, not a pipe: if the helper dies, a message fails instead of ending this process (SIGPIPE, which stays as it
+// is: the tools would inherit it ignored), and the preparation goes on without it.
+int g_helper = -1;
+void start_helper() {
+    int p[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, p) != 0) return;
+    for (int fd : p) fcntl(fd, F_SETFD, FD_CLOEXEC);  // no tool keeps it open
+#if defined(SO_NOSIGPIPE)  // macOS: no MSG_NOSIGNAL
+    const int one = 1;
+    setsockopt(p[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    const pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+        for (int sig : {SIGINT, SIGTERM, SIGHUP}) std::signal(sig, SIG_IGN);
+        const int null = open("/dev/null", O_RDWR);  // the caller's pipes: it would wait for them
+        for (int fd = 0; fd < 3 && null >= 0; fd++) dup2(null, fd);
+        close(p[1]);
+        std::vector<int> groups;
+        for (int g;;) {
+            const ssize_t n = read(p[0], &g, sizeof g);
+            if (n < 0 && errno == EINTR) continue;
+            if (n != ssize_t(sizeof g)) break;
+            if (g > 0) groups.push_back(g);
+            // one of them: an id used again may have been told before its first one's end
+            else if (auto at = std::find(groups.begin(), groups.end(), -g); at != groups.end()) groups.erase(at);
+        }
+        for (int g : groups) kill(-g, SIGKILL);
+        _exit(0);
+    }
+    close(p[0]);
+    if (pid < 0) return void(close(p[1]));
+    setpgid(pid, pid);  // also from here: before anything can be killed
+    g_helper = p[1];
+    gl::g_tool_group = [](int g) {
+#if defined(MSG_NOSIGNAL)
+        constexpr int kFlags = MSG_NOSIGNAL;
+#else
+        constexpr int kFlags = 0;
+#endif
+        while (g_helper >= 0 && send(g_helper, &g, sizeof g, kFlags) < 0)
+            if (errno != EINTR) close(g_helper), g_helper = -1;  // the helper is gone
+    };
+}
+#endif
 
 std::string percent(double f) {
     char b[16];
@@ -126,8 +185,13 @@ int main(int argc_, char** argv_) {
     prep::Options o;
     std::string platforms = "this";
     std::vector<std::string> exefs, romfs;
+    bool progress = false;
     for (int i = 1; i < argc; i++) {
-        const std::string a = argv[i];
+        std::string a = argv[i];
+        // --dlc=DIR, one argument: a program that starts this one leaves it out whole when there is no add-on
+        const bool joined = a.rfind("--dlc=", 0) == 0;
+        const std::string joined_value = joined ? a.substr(6) : std::string();
+        if (joined) a = "--dlc";
         auto value = [&]() -> std::string {
             if (i + 1 >= argc) usage_error(a + " needs a value");
             return argv[++i];
@@ -141,7 +205,8 @@ int main(int argc_, char** argv_) {
             romfs.push_back(value());
         } else if (a == "--dlc") {
             // DIR or DIR:index (the last ':' followed by digits only: a Windows drive's "C:\" is no index)
-            std::string v = value();
+            std::string v = joined ? joined_value : value();
+            if (v.empty()) usage_error("--dlc needs a folder");
             int index = -1;
             const size_t c = v.rfind(':');
             if (c != std::string::npos && c + 1 < v.size() && v.find_first_not_of("0123456789", c + 1) == std::string::npos) {
@@ -159,6 +224,8 @@ int main(int argc_, char** argv_) {
             o.variant_60fps = false;
         } else if (a == "--in-place") {
             o.in_place = true;
+        } else if (a == "--progress") {
+            progress = true;
         } else if (a == "--zig") {
             o.zig = value();
         } else if (a == "--zig-lib") {
@@ -188,6 +255,16 @@ int main(int argc_, char** argv_) {
         if (exefs.empty() || romfs.empty()) usage_error("--exefs and --romfs go together");
         o.inputs = {exefs[0], romfs[0]};
     }
+    // No game files, and a game folder prepared before: again from what it holds (as the launcher's Prepare again).
+    if (o.inputs.empty() && !o.out.empty() && !o.in_place) {
+        std::error_code ec;
+        if (fs::is_regular_file(u8(o.out) / "game.ini", ec) && fs::is_directory(u8(o.out) / ".import", ec))
+            o.inputs = {o.out};
+        else if (progress) {
+            std::fputs("This game isn't prepared yet: choose your own extracted copy (a folder with exefs and romfs).\n", stderr);
+            return 64;
+        }
+    }
     if (o.inputs.empty()) usage_error("no game files given");
     if (o.inputs.size() > 2) usage_error("one folder (holding exefs/ and romfs/) or two (the ExeFS, the RomFS)");
     if (o.out.empty() && !o.in_place) usage_error("--out DIR: where the game folder goes (or --in-place)");
@@ -207,14 +284,19 @@ int main(int argc_, char** argv_) {
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+#ifndef _WIN32
+    if (progress) start_helper();
+#endif
     if (!prep::start(o)) {
         std::fprintf(stderr, "acnh_prepare: a preparation is running already\n");
         return 1;
     }
-    const bool tty = isatty(fileno(stdout));
+    const bool tty = !progress && isatty(fileno(stdout));
     prep::Stage shown = prep::Stage::Idle;
     int last_pct = -1;
     std::string last_item;
+    auto told = std::chrono::steady_clock::now();
+    std::string told_text;
     bool line_open = false;  // a progress line written with \r, not ended yet
     auto end_line = [&] {
         if (line_open) std::fputs("\n", stdout), line_open = false;
@@ -238,7 +320,18 @@ int main(int argc_, char** argv_) {
             }
         }
         const int pct = int(st.fraction * 100);
-        if (!st.finished && (pct != last_pct || st.item != last_item)) {
+        if (progress && !st.finished && st.stage != prep::Stage::Idle) {
+            // the whole's percent and the stage; said again now and then (a long link must not look stuck)
+            const auto now = std::chrono::steady_clock::now();
+            char at[16];
+            std::snprintf(at, sizeof at, "%d.%02d", int(st.overall * 100 + 0.5) / 100, int(st.overall * 100 + 0.5) % 100);
+            const size_t link = st.item.find("linking ");  // after the platform
+            const std::string text = std::string(at) + " " + prep::stage_name(st.stage) + (link != std::string::npos ? ": " + st.item.substr(link) : "");
+            if (text != told_text || now - told >= std::chrono::seconds(30)) {
+                std::printf("progress %s\n", text.c_str());
+                told = now, told_text = text;
+            }
+        } else if (!st.finished && (pct != last_pct || st.item != last_item)) {
             const std::string text = percent(st.fraction) + "  " + st.item.substr(0, 100);
             if (tty) {
                 std::printf("\r\033[K%s", text.c_str());
@@ -255,6 +348,7 @@ int main(int argc_, char** argv_) {
     prep::wait();
     end_line();
     if (st.rc == 0) {
+        if (progress) std::puts("progress 1 Ready");
         std::printf("ready: %s (abi %s)\n", st.out.c_str(), gl::abi());
         return 0;
     }

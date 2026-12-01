@@ -324,7 +324,13 @@ std::string current_version() {
     return b;
 }
 
+bool updated_elsewhere() {
+    const char* e = std::getenv("RECOMPLAUNCHER");
+    return e && std::string(e) == "1";
+}
+
 void update_check_start() {
+    if (updated_elsewhere()) return;
     if (settings().get("launcher.update_check", "1") == "0" || g_update_started.exchange(true)) return;
     std::thread([] {
         std::error_code ec;
@@ -570,6 +576,7 @@ bool update_can_install() {
 }
 
 void update_install_start() {
+    if (updated_elsewhere()) return;
     if (!update_can_install() || g_install_started.exchange(true)) return;
     std::thread(install, update_info()).detach();
 }

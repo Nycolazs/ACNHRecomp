@@ -90,6 +90,7 @@ EOF
 chmod +x "$R/Start ACNHRecomp.sh"
 # The pt-BR translation and the SpeedFix files, which the player copies into the game folder (mod_fetch.cpp).
 tools/bundle_mods.sh "$R"
+cp recomplauncher.json "$R/recomplauncher.json"  # RecompLauncher sets the game up and starts it (README.md)
 tools/release_readme.sh "$R" linux "$VER" "$BUILD"
 # A tarball keeps the executables executable.
 tar -czf "$OUT.tar.gz" -C "$OUT" ACNHRecomp

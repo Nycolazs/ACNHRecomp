@@ -322,6 +322,29 @@ driver is the one requirement. The packages are made by the repository's **Build
 
 The sections below are for building from this repository instead (developers, other versions of the game).
 
+### With RecompLauncher
+
+From the first release after 0.12.0, the desktop packages also work with
+[RecompLauncher](https://recomplauncher.com), a launcher for PC recomps made by someone else. It installs and updates
+the package, prepares the game from your own extracted copy (a folder with `exefs/` and `romfs/`, update 3.0.3; the
+add-on is optional), starts it, and shows some of its settings. `recomplauncher.json` tells it how. **Packages (NSP,
+XCI) and keys are never asked for.** This has not been tried with RecompLauncher itself yet, on any system.
+
+- **It prepares a game folder of its own** (`recompdata/game` in its folder for the game), so an island you already
+  have is not in it. Use **Back up now** or **Export** in the old game's *Saves* page, then **Import** it in the new
+  one. Keep the old game folder until your island is there.
+- **Saves:** RecompLauncher makes its own copies of your saves and profiles, this computer's list of players
+  (`users.txt`) and `config.ini`, and of the saves in its cloud too when you sign in to it. Your Nextendo account's file
+  and keys are not in what it is given to copy. Before you uninstall the game in RecompLauncher, copy
+  `recompdata/game/user` somewhere else, and choose to keep your saves: its copies don't include the backups
+  (`user/backups`).
+- **Keep your extracted files.** After the preparation, RecompLauncher's *Free Up Space* can move the folders you chose
+  for your copy and the add-on **to the trash, whole**. A later version may need them again (to convert the shaders).
+- **Privacy:** `users.txt` can hold the first 10 characters of your account name on this computer. The game's log can
+  hold that name, folder names and your Nextendo user name. A report that you send from RecompLauncher can include the
+  log by itself, and more of it than its window shows. Look at `recompdata/game/nx_play.log` before you send one.
+- **Updates:** when RecompLauncher starts Project Dodo's own launcher, that one leaves updates to it.
+
 ### From the repository, with the launcher
 
 The launcher is a small program, built from this repository alone, that does the whole setup with you: it asks
@@ -443,7 +466,7 @@ Useful environment variables (they take precedence over `config.ini`):
 | `NX_AUDIO_REVERB=0` | Bypass the audio reverb |
 | `NX_MUTE=1` | No sound |
 | `NX_LOG=<file>` | Runtime log (default `private/acnh/nx_play.log`) |
-| `NX_MEM_LIMIT_GB=<n>` | Stop the process above this memory use (Linux preset default: 10) |
+| `NX_MEM_LIMIT_GB=<n>` | Stop the process above this memory use (default on Linux: 10) |
 | `NX_HEADLESS=1` | No window (automated tests) |
 
 Debugging switches are listed in [docs/STATUS.md](docs/STATUS.md).

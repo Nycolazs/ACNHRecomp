@@ -10,6 +10,7 @@
 // tools/fetch_zig.py into <zig folder> when it is not there; exit 77, skipped, when that cannot be done), the library
 // loaded and its ABI checked against the player's (NX_GAME_ABI).
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -720,6 +721,131 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     rc = sh(q(cli) + " " + q(in3) + " --in-place --platforms this --shader-tool " + q(tool));
     CHECK(rc == 0);
     check_folder(in3, in3, true, 0, {});
+
+    std::puts("acnh_prepare as recomplauncher.json runs it: GAME --dlc=DIR --out DIR --progress, then without the copy");
+    const fs::path rl = work / "rl copy", rldata = work / "rl data" / "game", said = work / "rl-said.txt";
+    make_inputs(rl);
+    const std::string rest = " --out " + q(rldata) + " --progress --shader-tool " + q(tool) + " > " + q(said);
+    CHECK(sh(q(cli) + " " + q(rl) + " " + q("--dlc=" + s(hhp)) + rest) == 0);
+    check_folder(rl, rldata, false, 1000, hhp);
+    {
+        const std::string out = text(said);
+        size_t lines = 0;
+        double last = 0;
+        bool rising = true, plain = out.find('\r') == std::string::npos || out.find("\r\n") != std::string::npos;
+        for (size_t at = 0, end; at < out.size(); at = end + 1) {
+            end = std::min(out.find('\n', at), out.size());
+            double v = 0;
+            if (out.compare(at, 9, "progress ") != 0 || std::sscanf(out.c_str() + at + 9, "%lf", &v) != 1) continue;
+            rising &= v >= last && v <= 1, last = v, lines++;
+        }
+        CHECK(lines >= 2 && rising && plain && last == 1 && out.find("progress 1 Ready") != std::string::npos);
+        CHECK(out.find("%  ") == std::string::npos);  // not the terminal's progress too
+    }
+    write_text(rldata / "user" / "device_save" / "main.dat", "island");
+    write_text(rldata / "config.ini", "[video]\nshadows = low\n");
+    fs::rename(rl, work / "rl gone");  // the copy deleted: the two arguments that name a pick are left out
+    CHECK(sh(q(cli) + rest) == 0 && text(said).find("progress 1 Ready") != std::string::npos);
+    check_folder(work / "rl gone", rldata, false, 1000, hhp);
+    CHECK(text(rldata / "user" / "device_save" / "main.dat") == "island" && text(rldata / "config.ini").find("low") != std::string::npos);
+    fs::create_directories(work / "rl empty");
+    CHECK(sh(q(cli) + " --out " + q(work / "rl empty") + " --progress 2> " + q(said)) == 64);  // nothing prepared there
+    CHECK(text(said) == "This game isn't prepared yet: choose your own extracted copy (a folder with exefs and romfs).\n");
+    CHECK(sh(q(cli) + " --frobnicate 2> " + q(said)) == 64);  // the reason is the last line
+    CHECK(text(said).ends_with("\nacnh_prepare: unknown option --frobnicate\n"));
+    // Settings changed or saves put back before the game is prepared: taken, and left as they are. Anything else: no.
+    for (int k = 0; k < 3; k++) {
+        const fs::path early = work / ("rl early " + std::to_string(k)) / "game";
+        if (k != 1) write_text(early / "config.ini", "[video]\nshadows = low\n");
+        if (k != 0) {
+            write_text(early / "users.txt", "4e584855534552310000000000000001 Player\n");
+            write_text(early / "user" / "device_save" / "main.dat", "island");
+            write_text(early / "user" / "profiles" / "default" / "device_save" / "main.dat", "other");
+        }
+        if (k == 2) write_text(early / "nx_play.log", "log");
+        const auto before = tree(early, false);
+        CHECK(sh(q(cli) + " --out " + q(early) + " --progress") == 64 && tree(early, false) == before);
+        CHECK(sh(q(cli) + " " + q(in) + " --out " + q(early) + " --progress --shader-tool " + q(tool)) == 0);
+        for (const char* f : {"config.ini", "users.txt", "user/device_save/main.dat",
+                              "user/profiles/default/device_save/main.dat", "nx_play.log"})
+            CHECK(fs::exists(early / f) == before.contains(f) && (!before.contains(f) || text(early / f).size() > 2));
+        if (k != 0) CHECK(text(early / "user" / "device_save" / "main.dat") == "island");
+    }
+    const fs::path others = work / "rl others";
+    write_text(others / "config.ini", "");
+    write_text(others / "photo.jpg", "mine");
+    CHECK(sh(q(cli) + " " + q(in) + " --out " + q(others) + " --progress --shader-tool " + q(tool)) == 2);
+    CHECK(text(others / "photo.jpg") == "mine");
+#if defined(__linux__)
+    // Killed with its process group, as RecompLauncher cancels: the tool, in a group of its own, ends too.
+    {
+        auto running = [&] {
+            int n = 0;
+            std::error_code ec;
+            for (fs::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string pid = it->path().filename().string();
+                if (pid.find_first_not_of("0123456789") != std::string::npos) continue;
+                std::ifstream f(it->path() / "cmdline", std::ios::binary);
+                const std::string cmd((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                if (cmd.find(s(tool)) != std::string::npos && cmd.find("rl killed") != std::string::npos &&
+                    cmd.find("acnh_prepare") == std::string::npos && cmd.find("--spirv") != std::string::npos)
+                    n++;
+            }
+            return n;
+        };
+        set_env("NX_FAKE_SHADER_SLEEP", "30");
+        const std::string a_out = s(work / "rl killed"), a_in = s(in), a_tool = s(tool), a_cli = s(cli);
+        const pid_t pid = fork();
+        if (pid == 0) {
+            setpgid(0, 0);
+            execl(a_cli.c_str(), a_cli.c_str(), a_in.c_str(), "--out", a_out.c_str(), "--progress", "--shader-tool",
+                  a_tool.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        set_env("NX_FAKE_SHADER_SLEEP", nullptr);
+        int seen = 0;
+        for (int k = 0; k < 100 && !(seen = running()); k++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        CHECK(pid > 0 && seen > 0);
+        kill(-pid, SIGKILL);
+        waitpid(pid, nullptr, 0);
+        for (int k = 0; k < 30 && running(); k++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        CHECK(running() == 0);
+    }
+    // The helper alone killed: the preparation goes on without it, to the end.
+    {
+        const std::string a_out = s(work / "rl alone"), a_in = s(in), a_tool = s(tool), a_cli = s(cli);
+        set_env("NX_FAKE_SHADER_SLEEP", "2");
+        const pid_t pid = fork();
+        if (pid == 0) {
+            execl(a_cli.c_str(), a_cli.c_str(), a_in.c_str(), "--out", a_out.c_str(), "--progress", "--shader-tool",
+                  a_tool.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        set_env("NX_FAKE_SHADER_SLEEP", nullptr);
+        int helper = 0;  // its child that runs the same program
+        std::error_code ec;
+        for (int k = 0; k < 100 && !helper; k++) {
+            for (fs::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string n = it->path().filename().string();
+                if (n.find_first_not_of("0123456789") != std::string::npos) continue;
+                std::string stat = text(it->path() / "stat");
+                const size_t p = stat.rfind(") ");
+                int parent = 0;
+                if (p == std::string::npos || std::sscanf(stat.c_str() + p + 4, "%d", &parent) != 1 || parent != pid) continue;
+                std::ifstream f(it->path() / "cmdline", std::ios::binary);
+                const std::string cmd((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                if (cmd.rfind(a_cli, 0) == 0) helper = std::atoi(n.c_str());
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(helper > 0);
+        if (helper > 0) kill(helper, SIGKILL);
+        int st = -1;
+        waitpid(pid, &st, 0);
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0 && fs::exists(work / "rl alone" / ".import" / "complete"));
+    }
+#endif
+    CHECK(sh(q(cli) + " " + q(in) + " --dlc= --out " + q(work / "out3")) == 64);
 
     std::puts("acnh_prepare: refused and wrong command lines");
     write_text(work / "game.nsp", "PFS0");

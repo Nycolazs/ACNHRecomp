@@ -175,6 +175,11 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(update_url_test tests/update_url_test.cpp)
     target_include_directories(update_url_test PRIVATE launcher)
     add_test(NAME update_url COMMAND update_url_test)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)  # recomplauncher.json against the programs, settings and saves it names
+        add_test(NAME recomplauncher COMMAND "${Python3_EXECUTABLE}" -I
+                 "${CMAKE_SOURCE_DIR}/tests/recomplauncher_test.py" "${CMAKE_SOURCE_DIR}")
+    endif()
     add_executable(shortcut_test tests/shortcut_test.cpp)
     target_include_directories(shortcut_test PRIVATE launcher runtime/src)
     add_test(NAME shortcut COMMAND shortcut_test)
