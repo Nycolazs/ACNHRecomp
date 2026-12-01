@@ -173,7 +173,8 @@ struct Conn {
     bool configured = false, handshaken = false, refused = false;
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
-    HttpStatusWatch status;       // the status of the server's answers, for the log
+    HttpStatusWatch status;       // the status of the server's answers, for the log; under g_conn_trace_mu
+    bool game_api = false;        // the game itself named its API server (not a name found from the address)
     int trace = 0;                // its entry in g_conn_trace, 0 before the first handshake call
     std::vector<uint8_t> peeked;  // plaintext Peek took off the TLS layer, handed out first by Read
     const char* alpn_list[2] = {"http/1.1", nullptr};
@@ -293,6 +294,7 @@ bool configure(Conn& c) {
     if (mbedtls_ssl_setup(&c.ssl, &c.conf) != 0) return false;
     // SNI routes the connection at Nextendo's proxy: the name the game set, else the one its address was resolved
     // from (a connection opened by IP).
+    c.game_api = c.host == kGameApiHost;
     std::string sni = c.host;
     if (sni.empty() || is_ip_literal(sni)) {
         const sock_t s = sock_t(hostnet_native_fd(c.fd));
@@ -358,6 +360,7 @@ void note_unanswered(const Conn& c) {
     std::string line;
     {
         std::lock_guard lk(g_conn_trace_mu);
+        if (!c.status.unanswered()) return;
         line = g_conn_trace.line(c.trace, now_ms());
         if (line.empty() || !limit.take(now_ms())) return;
     }
@@ -376,10 +379,11 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
             trace_end(c, "read error " + tls_error(r));  // here for Peek too
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
         if (r > 0) {
-            const int status = c.status.received(buf, size_t(r));
+            int status;
             std::string request;
             {
-                std::lock_guard lk(g_conn_trace_mu);
+                std::lock_guard lk(g_conn_trace_mu);  // both at once: a request sent now isn't taken for this answer's
+                status = c.status.received(buf, size_t(r));
                 g_conn_trace.received(c.trace, size_t(r), status, c.status.unanswered(), c.status.interim(), now_ms());
                 if (status >= 400) request = g_conn_trace.request(c.trace);
             }
@@ -452,7 +456,7 @@ void ConnectionDestroy(CPU& c) {
     }
     if (conn) {
         trace_end(*conn, "closed by the game");
-        if (conn->status.unanswered()) note_unanswered(*conn);
+        note_unanswered(*conn);
     }
     if (conn && conn->handshaken) mbedtls_ssl_close_notify(&conn->ssl);
     st<uint64_t>(obj, 0);
@@ -598,12 +602,12 @@ void Write(CPU& c) {
         return void(c.x[0] = map_error(r));
     }
     if (r > 0) {
-        // The word only where it is the kind of request: the game's server, and no request still waiting for its
-        // answer, whose body these bytes could be (or whose answer could be taken for this one's).
-        const bool word = k.host == kGameApiHost && !k.status.unanswered();
+        // The word only where it is the kind of request: the game's server, and no request, now or before this one,
+        // that was sent while another waited (these bytes could be its body, and its answer taken for this one's).
+        std::lock_guard lk(g_conn_trace_mu);
+        const bool word = k.game_api && !k.status.unanswered() && !k.status.overlapped();
         const bool start = k.status.sent(buf, size_t(r));
         const std::string request = start ? request_label(buf, size_t(r), word) : std::string();
-        std::lock_guard lk(g_conn_trace_mu);
         g_conn_trace.sent(k.trace, request, now_ms());
     }
     if (out) st<int32_t>(out, r);

@@ -117,7 +117,7 @@ class HttpStatusWatch {
     char line_[13] = {};  // "HTTP/1.1 200" and what ends the number
     size_t n_ = 0;
     size_t end_ = 0;  // how much of the "\r\n\r\n" that ends a 1xx answer was read
-    bool waiting_ = false, skipping_ = false, interim_ = false;
+    bool waiting_ = false, skipping_ = false, interim_ = false, overlapped_ = false;
 
     int take_line() {
         const std::string_view l(line_, sizeof line_);
@@ -138,6 +138,7 @@ public:
         for (const char* method : {"GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD ", "OPTIONS "})
             if (text.starts_with(method)) {
                 std::fill(std::begin(line_), std::end(line_), '\0');
+                overlapped_ = overlapped_ || waiting_;
                 n_ = end_ = 0, waiting_ = true, skipping_ = interim_ = false;
                 return true;
             }
@@ -165,6 +166,9 @@ public:
         return 0;
     }
     bool interim() const { return interim_; }  // a 1xx answer came for the last request
+    // A request was sent while another waited for its answer, or a body looked like one. For good: from then on, an
+    // answer may be to any of them, and a request without its own may still be sending its body.
+    bool overlapped() const { return overlapped_; }
     bool unanswered() const { return waiting_; }  // a request was sent, and its last answer's status hasn't come
 };
 
@@ -288,7 +292,8 @@ class OnlineTrace {
 
 public:
     int open(const std::string& label, int64_t now) {
-        // Full: the one that ended longest ago goes (the first one opened may have just failed), else the oldest.
+        // Full: the one that ended longest ago goes (the first one opened may have just failed), else the oldest, whose
+        // later answers aren't kept.
         if (conns_.size() >= kKept) {
             auto out = conns_.end();
             for (auto c = conns_.begin(); c != conns_.end(); ++c)
@@ -362,8 +367,8 @@ public:
         for (const Answer& a : answers_) {
             char age[32];
             std::snprintf(age, sizeof age, "%.1f", double(std::max<int64_t>(now - a.at, 0)) / 1000);
-            out.push_back("answer " + std::to_string(a.status) + " to " + a.request + ", " + age +
-                          " s ago (connection #" + std::to_string(a.conn) + " " + a.host + ")");
+            out.push_back("answer " + std::to_string(a.status) + (a.request.empty() ? "" : " to ") + a.request +
+                          ", " + age + " s ago (connection #" + std::to_string(a.conn) + " " + a.host + ")");
         }
         return out;
     }

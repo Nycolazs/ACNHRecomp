@@ -231,7 +231,7 @@ static void diag_test() {
     const auto line = [&](int id, int64_t now) { return trace.line(id, now); };
     const auto write = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
         const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
-        const bool word = !w.unanswered();  // as hle_ssl.cpp, for the game's server
+        const bool word = !w.unanswered() && !w.overlapped();  // as hle_ssl.cpp, for the game's server
         trace.sent(id, w.sent(bytes, data.size()) ? request_label(bytes, data.size(), word) : "", now);
     };
     const auto read = [&](int id, HttpStatusWatch& w, const std::string& data, int64_t now) {
@@ -274,7 +274,7 @@ static void diag_test() {
     const int api = order.open("api.example", 0);
     const auto ask = [&](const std::string& data, int64_t now) {
         const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
-        const bool word = !w4.unanswered();
+        const bool word = !w4.unanswered() && !w4.overlapped();
         order.sent(api, w4.sent(bytes, data.size()) ? request_label(bytes, data.size(), word) : "", now);
     };
     const auto answer = [&](const std::string& data, int64_t now) {
@@ -285,6 +285,38 @@ static void diag_test() {
     ask("GET /api/v1/friends HTTP/1.1\r\n\r\n", 2000), answer("HTTP/1.1 100 Go\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", 2500);
     ask("POST /api/v1/up HTTP/1.1\r\n\r\n", 3000), ask("GET /api/v1/secret HTTP/1.1\r\n\r\n", 3100);
     answer("HTTP/1.1 503 No\r\n\r\n", 3500), answer("body", 3600);
+    // A, B, A's answer, then B's body: no request's answer is due as far as the status says, but B still has its own.
+    {
+        HttpStatusWatch w;
+        OnlineTrace t;
+        const int id = t.open("api.example", 0);
+        std::string labels;
+        const auto put = [&](const std::string& data) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+            const bool word = !w.unanswered() && !w.overlapped();
+            const std::string l = w.sent(bytes, data.size()) ? request_label(bytes, data.size(), word) : "";
+            t.sent(id, l, 0);
+            labels += l + ";";
+        };
+        const auto take = [&](const std::string& data) {
+            const int status = w.received(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+            t.received(id, data.size(), status, w.unanswered(), w.interim(), 0);
+        };
+        const std::string ok = "HTTP/1.1 200 OK\r\n\r\n";
+        put("GET /api/v1/first HTTP/1.1\r\n\r\n"), take(ok);  // one after the other: both words
+        put("GET /api/v1/second HTTP/1.1\r\n\r\n");
+        CHECK(!w.overlapped());
+        put("POST /api/v1/secret HTTP/1.1\r\n\r\n"), take(ok);
+        CHECK(!w.unanswered() && w.overlapped());
+        put("GET /api/v1/secretword HTTP/1.1\r\n\r\n"), take(ok), take(ok);  // its body, and the answers
+        put("GET /api/v1/secretlater HTTP/1.1\r\n\r\n"), take(ok);
+        CHECK(labels == "GET /api/v1/first;GET /api/v1/second;POST /*;GET /*;GET /*;");
+        for (const std::string& l : t.report(1000)) CHECK(!has(l, "secret"));
+    }
+    // An answer with no request known has no label.
+    OnlineTrace unasked;
+    unasked.received(unasked.open("api.example", 0), 10, 404, false, false, 0);
+    CHECK(unasked.report(100).back() == "answer 404, 0.1 s ago (connection #1 api.example)");
     const std::vector<std::string> said = order.report(4000);
     CHECK(said.size() == 4 && said[0].starts_with("connection #1 api.example: opened 4.0 s ago") && !has(said[0], "secret"));
     CHECK(said[1] == "answer 404 to GET /api/v1/lands/*, 2.5 s ago (connection #1 api.example)");
