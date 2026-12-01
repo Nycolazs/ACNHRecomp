@@ -1444,7 +1444,7 @@ std::string g_confirm_restore;
 // After an import or a restore the running game must not save again (it would write the old island over the new
 // one): the screen then only offers to quit. Also set by the game's own Island Backup restore (hle_olsc.cpp).
 std::atomic<bool> g_must_quit{false};
-// An import or a restore is changing the save files now: closing the window must not back them up half way.
+// An import or a restore is changing the save files now: closing the window must not back up the new island.
 std::atomic<bool> g_swapping{false};
 struct Swapping {
     Swapping() { g_swapping = true; }

@@ -381,6 +381,7 @@ bool config_save() {
             else all.push_back(e);
         }
         g_entries = std::move(all), g_unread = false;
+        g_generation.fetch_add(1, std::memory_order_acq_rel);  // for those that keep a setting until it changes
         log("config: %s can be read now: its settings are kept", path().c_str());
     }
     // Grouped by section, sections in first-seen order.

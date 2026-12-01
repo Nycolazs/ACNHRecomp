@@ -431,6 +431,7 @@ void olsc_backup_on_exit() {
         const fs::path main = fs::u8path(saves::save_dir()) / "main.dat";
         std::error_code ec;
         const auto t = fs::last_write_time(main, ec);
+        if (ui::ui_quit_pending()) return;  // one that started meanwhile: backup_due waits for it
         if (ec || fs::file_time_type::clock::now() - t < std::chrono::seconds(3)) return;
         if (const uint32_t rc = transfer(make_backup)) log("olsc: Island Backup at exit failed (%#x)", rc);
     } catch (...) {

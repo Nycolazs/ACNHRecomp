@@ -138,9 +138,9 @@ std::string join_mods(const std::vector<std::string>& ids) {
     return o.str();
 }
 
-std::vector<std::string> read_enabled(const std::string& data_root) {
-    std::ifstream f(config_path(data_root));
-    if (!f) return {};
+// game.mods in config.ini's text.
+std::vector<std::string> enabled_in(const std::string& text) {
+    std::istringstream f(text);
     std::string line, section;
     while (std::getline(f, line)) {
         line = trim(line);
@@ -158,16 +158,29 @@ std::vector<std::string> read_enabled(const std::string& data_root) {
     return {};
 }
 
-bool write_game_mods_key(const std::string& data_root, const std::string& value, std::string* error) {
+// Only to show which are on: what is written back comes from read_config.
+std::vector<std::string> read_enabled(const std::string& data_root) {
+    std::string text;
+    read_ini(config_path(data_root), text);
+    return enabled_in(text);
+}
+
+// config.ini's text ("" when there is none), for game.mods to be changed in: the list and the other settings come from
+// the same reading. A second one that worked after a first that didn't would turn off the player's other mods.
+bool read_config(const std::string& data_root, std::string& text, std::string* error) {
+    if (read_ini(config_path(data_root), text) != IniRead::Failed) return true;
+    return set_err(error, "cannot read config.ini: it isn't changed"), false;
+}
+
+// `text`: read_config's.
+bool write_game_mods_key(const std::string& data_root, const std::string& text, const std::string& value,
+                         std::string* error) {
     fs::path path = config_path(data_root);
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
 
     std::vector<std::pair<std::string, std::string>> entries;
     {
-        std::string text;
-        if (read_ini(path, text) == IniRead::Failed)
-            return set_err(error, "cannot read config.ini: it isn't changed"), false;
         std::istringstream f(text);
         std::string line, section;
         while (std::getline(f, line)) {
@@ -699,14 +712,15 @@ std::vector<ModInfo> list_mods(const std::string& data_root) {
     return ordered;
 }
 
-bool write_enabled(const std::string& data_root, const std::vector<std::string>& enabled_ids, std::string* error) {
+bool write_enabled(const std::string& data_root, const std::string& text, const std::vector<std::string>& enabled_ids,
+                   std::string* error) {
     std::vector<std::string> clean;
     std::set<std::string> seen;
     for (const std::string& id : enabled_ids) {
         if (!valid_id(id) || !seen.insert(id).second) continue;
         clean.push_back(id);
     }
-    return write_game_mods_key(data_root, join_mods(clean), error);
+    return write_game_mods_key(data_root, text, join_mods(clean), error);
 }
 
 bool set_enabled(const std::string& data_root, const std::string& id, bool on, std::string* error) {
@@ -714,26 +728,30 @@ bool set_enabled(const std::string& data_root, const std::string& id, bool on, s
     // from before names were kept free of them: "a,b" in game.mods would turn on the mods "a" and "b" instead
     if (on && id.find_first_of(",\r\n") != std::string::npos)
         return set_err(error, "this mod's name has a comma or a line break: rename it first"), false;
-    std::vector<std::string> cur = read_enabled(data_root);
+    std::string text;
+    if (!read_config(data_root, text, error)) return false;
+    std::vector<std::string> cur = enabled_in(text);
     auto it = std::find(cur.begin(), cur.end(), id);
     if (on) {
         if (it == cur.end()) cur.push_back(id);
     } else if (it != cur.end()) {
         cur.erase(it);
     }
-    return write_enabled(data_root, cur, error);
+    return write_enabled(data_root, text, cur, error);
 }
 
 bool move_enabled(const std::string& data_root, const std::string& id, int delta, std::string* error) {
     if (!valid_id(id) || delta == 0) return set_err(error, "invalid move"), false;
-    std::vector<std::string> cur = read_enabled(data_root);
+    std::string text;
+    if (!read_config(data_root, text, error)) return false;
+    std::vector<std::string> cur = enabled_in(text);
     auto it = std::find(cur.begin(), cur.end(), id);
     if (it == cur.end()) return set_err(error, "mod is not enabled"), false;
     size_t i = size_t(it - cur.begin());
     int ni = int(i) + delta;
     if (ni < 0 || ni >= int(cur.size())) return true;  // already at edge
     std::swap(cur[i], cur[size_t(ni)]);
-    return write_enabled(data_root, cur, error);
+    return write_enabled(data_root, text, cur, error);
 }
 
 bool import_mod(const std::string& data_root, const std::string& source_path, std::string* out_id, bool* had_exefs,
@@ -791,6 +809,8 @@ bool rename_mod(const std::string& data_root, const std::string& id, const std::
     fs::path root = mods_root(data_root), from = root / u8_path(id), dst = root / u8_path(to);
     std::error_code ec;
     if (!fs::is_directory(from, ec)) return set_err(error, "mod folder not found"), false;
+    std::string text;  // before the folder is renamed: its place in game.mods is kept, or nothing changes
+    if (!read_config(data_root, text, error)) return false;
     bool case_only = lower(to) == lower(id);  // the same folder on Windows and macOS: through a temporary name
     if (!case_only && fs::exists(dst, ec)) return set_err(error, "another mod is already named " + to), false;
     if (case_only) {
@@ -804,11 +824,11 @@ bool rename_mod(const std::string& data_root, const std::string& id, const std::
         fs::rename(from, dst, ec);
     }
     if (ec) return set_err(error, "cannot rename the mod folder: " + ec.message()), false;
-    std::vector<std::string> enabled = read_enabled(data_root);
+    std::vector<std::string> enabled = enabled_in(text);
     auto it = std::find(enabled.begin(), enabled.end(), id);
     if (it != enabled.end()) {
         *it = to;
-        if (!write_enabled(data_root, enabled, error)) return false;
+        if (!write_enabled(data_root, text, enabled, error)) return false;
     }
     log("mod_manager: renamed %s to %s", id.c_str(), to.c_str());
     return true;

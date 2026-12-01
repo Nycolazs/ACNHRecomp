@@ -13,6 +13,8 @@
 //   pipeline.cpp     the setup as a child process (stages, progress, cancel) and starting the game
 #pragma once
 
+#include "ini.h"
+
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -39,24 +41,6 @@ void pages_close_requested();                                // the window's clo
 bool pages_busy();                                           // something animates: draw at full rate
 
 // ---- a "section.key = value" file grouped under [section] headers, as config.cpp writes config.ini ----------
-
-class Ini {
-public:
-    void load(const std::string& path);  // a missing file is empty
-    // False when it can't be written, or is there and still can't be read: it stays as it is. When it can be read by
-    // now, its settings are kept, with what was set since on top.
-    bool save();
-    std::string get(const std::string& key, const std::string& fallback = "") const;
-    void set(const std::string& key, const std::string& value);
-    const std::string& path() const { return path_; }
-
-private:
-    std::string path_;
-    std::vector<std::pair<std::string, std::string>> entries_;  // file order
-    bool unread_ = false;                                       // the file is there but couldn't be read
-
-    void parse(const std::string& text);
-};
 
 Ini& settings();  // launcher.ini (launcher_ini_path)
 

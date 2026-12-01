@@ -358,11 +358,13 @@ void toast(const std::string& t) {
 
 // ---- persistence ----------------------------------------------------------------------------------------------
 
+// What the pages started with, or last saved: only the player's changes are saved (Ini::set_changed).
+std::string g_shown_game, g_shown_ptbr, g_shown_install;
 void save_files() {
     Ini& s = settings();
-    s.set("files.game", g_game.path);
-    s.set("files.ptbr", g_ptbr.path);
-    s.set("launcher.install", g_install);
+    s.set_changed("files.game", g_game.path, g_shown_game);
+    s.set_changed("files.ptbr", g_ptbr.path, g_shown_ptbr);
+    s.set_changed("launcher.install", g_install, g_shown_install);
     s.save();
 }
 
@@ -3983,6 +3985,7 @@ void pages_init(SDL_Window* window) {
     g_install = s.get("launcher.install", default_install_dir());
     if (std::string g = s.get("files.game"); is_dir(g)) set_item(g_game, Kind::Game, g);
     if (std::string z = s.get("files.ptbr"); is_file(z)) set_item(g_ptbr, Kind::Mod, z);
+    g_shown_game = g_game.path, g_shown_ptbr = g_ptbr.path, g_shown_install = g_install;
     std::string build = s.get("launcher.build");
     if (!build.empty()) {
         set_build(build, false);
