@@ -300,6 +300,13 @@ bool open_browser(const std::string& url) {
 #endif
 }
 
+// OAuth's error code ("invalid_grant"), or "" when `text` can't be one: last_error() goes into the log, which players
+// post, and nothing else that the server or the browser sent may be in it.
+std::string oauth_error_code(const std::string& text) {
+    const bool code = text.size() <= 40 && text.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos;
+    return code ? text : "";
+}
+
 void set_error(const std::string& e) {
     std::lock_guard lk(g_mu);
     g_last_error = e;
@@ -385,7 +392,8 @@ bool oauth_listen(const std::string& expect_state, std::string& code_out, int ti
     if (code.empty()) {
         // access_denied: the permissions were refused, or (Android) the sign-in screen was closed
         set_error(error == "access_denied" ? "Sign-in was cancelled."
-                  : !error.empty()        ? "Nextendo refused the sign-in (" + error.substr(0, 64) + ")."
+                  : !oauth_error_code(error).empty() ? "Nextendo refused the sign-in (" + oauth_error_code(error) + ")."
+                  : !error.empty()                   ? "Nextendo refused the sign-in."
                                           : "OAuth callback missing authorization code.");
         return false;
     }
@@ -403,10 +411,8 @@ bool exchange_token(const std::string& form, Account& out) {
                           "application/x-www-form-urlencoded");
     if (r.status != 200) {
         std::string err = r.error.empty() ? ("token exchange failed (HTTP " + std::to_string(r.status) + ")") : r.error;
-        // Of the body, only OAuth's error code ("invalid_grant"): this text goes into the log, which players post.
-        const std::string code = json_str(r.body, "error");
-        if (!code.empty() && code.size() <= 40 && code.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos)
-            err += ": " + code;
+        // nothing else of the body
+        if (const std::string code = oauth_error_code(json_str(r.body, "error")); !code.empty()) err += ": " + code;
         set_error(err);
         return false;
     }

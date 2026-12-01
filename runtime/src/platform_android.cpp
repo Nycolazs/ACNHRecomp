@@ -266,14 +266,18 @@ bool https_request(const std::string& method, const std::string& url,
         env->ExceptionClear();
         error = what;
         if (t) {
-            jclass tc = env->GetObjectClass(t);
-            if (jstring m = static_cast<jstring>(env->CallObjectMethod(t, env->GetMethodID(tc, "toString", "()Ljava/lang/String;")))) {
-                const char* c = env->GetStringUTFChars(m, nullptr);
-                if (c) error += std::string(": ") + c, env->ReleaseStringUTFChars(m, c);
-                env->DeleteLocalRef(m);
+            // The exception's class (java.net.SocketTimeoutException), never its message: this text goes into the log,
+            // which players post, and a connection's message can have the phone's own address.
+            jclass tc = env->GetObjectClass(t), cc = env->GetObjectClass(tc);
+            if (jmethodID name = env->GetMethodID(cc, "getName", "()Ljava/lang/String;")) {
+                if (jstring m = static_cast<jstring>(env->CallObjectMethod(tc, name)); m && !env->ExceptionCheck()) {
+                    const char* c = env->GetStringUTFChars(m, nullptr);
+                    if (c) error += std::string(": ") + c, env->ReleaseStringUTFChars(m, c);
+                    env->DeleteLocalRef(m);
+                }
             }
             if (env->ExceptionCheck()) env->ExceptionClear();
-            env->DeleteLocalRef(tc), env->DeleteLocalRef(t);
+            env->DeleteLocalRef(cc), env->DeleteLocalRef(tc), env->DeleteLocalRef(t);
         }
         return true;
     };

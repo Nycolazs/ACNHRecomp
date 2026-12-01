@@ -357,10 +357,10 @@ void note_unanswered(const Conn& c) {
     std::string line;
     {
         std::lock_guard lk(g_conn_trace_mu);
-        if (!limit.take(now_ms())) return;
         line = g_conn_trace.line(c.trace, now_ms());
+        if (line.empty() || !limit.take(now_ms())) return;
     }
-    if (!line.empty()) log("online: no answer to a request: connection %s", line.c_str());
+    log("online: no answer to a request: connection %s", line.c_str());
 }
 
 // Plaintext from the TLS layer; 0 at the peer's close_notify.
@@ -369,8 +369,8 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
         const int r = mbedtls_ssl_read(&c.ssl, buf, n);
         if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;  // TLS 1.3 housekeeping, not data
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) trace_end(c, "closed by the server");
-        else if (r == MBEDTLS_ERR_NET_CONN_RESET)  // bio_recv's end of the connection
-            trace_end(c, "closed by the other side without TLS's close");
+        else if (r == MBEDTLS_ERR_NET_CONN_RESET)  // bio_recv's end: by either side (the game's own Shutdown too)
+            trace_end(c, "ended without TLS's close");
         else if (r < 0 && r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE)
             trace_end(c, "read error " + tls_error(r));  // here for Peek too
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
