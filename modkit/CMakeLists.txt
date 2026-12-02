@@ -55,4 +55,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR (NX_TESTS AND NOT ANDRO
         "test/_inner=${CMAKE_CURRENT_SOURCE_DIR}/tests/libs/inner.luau"
         "test/outer=${CMAKE_CURRENT_SOURCE_DIR}/tests/libs/outer.luau")
     add_test(NAME modkit COMMAND modkit_test)
+    find_package(Python3 3.11 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME gen_types COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/gen_types_test.py")
+    endif()
 endif()
