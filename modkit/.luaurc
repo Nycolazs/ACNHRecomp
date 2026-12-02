@@ -1,0 +1,3 @@
+{
+    "aliases": { "acnh": "./types/acnh", "struct": "./types/struct" }
+}
