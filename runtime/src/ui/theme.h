@@ -76,7 +76,7 @@ ImU32 theme_rgb(int r, int g, int b, int a = 255);
 enum ThemeIcon {
     kIconLeaf, kIconScreen, kIconNote, kIconController, kIconHouse, kIconInfo,  // the settings pages
     kIconFolder, kIconKey, kIconBox, kIconPlus, kIconCheck, kIconCross, kIconPlay, kIconGear, kIconGlobe,
-    kIconWarning, kIconText,
+    kIconWarning, kIconText, kIconUp, kIconDown, kIconTrash,
 };
 
 // An icon at centre c with radius r: Lucide's glyph with the embedded icon font (theme_set_embedded_icons), else a
