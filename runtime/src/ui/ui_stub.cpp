@@ -23,6 +23,7 @@ void ui_open_online() {}
 void ui_must_quit() {}
 bool ui_touch(float, float, bool) { return false; }
 bool ui_text_field() { return false; }
+bool ui_wants_mouse() { return false; }
 void ui_text_input(const char*) {}
 void ui_text_key(TextKey) {}
 void amiibo_importer_poll() {}

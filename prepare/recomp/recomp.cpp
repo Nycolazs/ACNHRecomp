@@ -205,10 +205,18 @@ RecompResult recompile(const RecompOptions& opt) {
         funcs.erase(std::remove_if(funcs.begin(), funcs.end(), [&](const Function& f) { return !want.count(f.start); }), funcs.end());
     }
     Emitter e0(an, name);  // names only (fn)
+    std::vector<uint64_t> starts;
+    for (auto& f : an.functions) starts.push_back(f.start);
+    if (variant)
+        for (auto& f : variant->fresh) starts.push_back(f.start);
+    std::sort(starts.begin(), starts.end());
+    std::map<uint64_t, size_t> index;
+    for (size_t k = 0; k < starts.size(); k++) index[starts[k]] = k;
 
     {
         std::string h = cat("#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + ", hx(int64_t(opt.base - REF_BASE)),
                             "ull)\n\n");
+        h += cat("extern uint8_t ", name, "_hooked[];\nbool nx_detour(nx::CPU& c, uint64_t pc);\n\n");
         if (variant) {
             h += "extern \"C\" bool nx_variant_on;  // the runtime's NX_SPEEDFIX: the --variant bodies\n";
             h += "extern \"C\" uint64_t nx_variant_lo, nx_variant_hi;  // NX_VARIANT_RANGE: only these (bisecting)\n";
@@ -258,12 +266,12 @@ RecompResult recompile(const RecompOptions& opt) {
     auto worker = [&] {
         try {
             Emitter e(an, name);
-            e.hooks = hooks;
+            e.hooks = hooks, e.index = index;
             e.clobbers = &clobbers;
             std::unique_ptr<Emitter> e2;
             if (variant) {
                 e2 = std::make_unique<Emitter>(variant->an2, name);
-                e2->hooks = hooks;
+                e2->hooks = hooks, e2->index = index;
                 e2->clobbers = &clobbers;
             }
             for (;;) {
@@ -299,7 +307,7 @@ RecompResult recompile(const RecompOptions& opt) {
     std::string variant_path = opt.out_dir + "/code_variant.cpp";
     if (variant) {
         Emitter e2(variant->an2, name);
-        e2.hooks = hooks;
+        e2.hooks = hooks, e2.index = index;
         e2.clobbers = &clobbers;
         std::vector<std::string> code;
         for (const Function& f : variant->fresh) code.push_back(e2.function(f));
@@ -314,15 +322,11 @@ RecompResult recompile(const RecompOptions& opt) {
     // table.cpp
     {
         std::string o = "#include \"funcs.h\"\n#include <nx/module.h>\n\n";
-        std::vector<uint64_t> starts;
-        for (auto& f : an.functions) starts.push_back(f.start);
-        if (variant)
-            for (auto& f : variant->fresh) starts.push_back(f.start);
-        std::sort(starts.begin(), starts.end());
         for (uint64_t a : starts) o += cat("void ", e0.fn(a), "(nx::CPU& c);\n");
         o += "\nstatic const nx::FuncEntry funcs[] = {\n";
         for (uint64_t a : starts) o += cat("    {", hxu(a), ", ", e0.fn(a), "},\n");
         o += "};\n\n";
+        o += cat("uint8_t ", name, "_hooked[", dec(int64_t(starts.size())), "];\n\n");
         o += "static const nx::Reloc relocs[] = {\n";
         for (const Reloc& r : m.relocs) o += cat("    {", hxu(r.offset), ", ", dec(r.type), ", ", dec(r.sym), ", ", dec(r.addend), "ll},\n");
         o += "};\n\n";
@@ -346,6 +350,7 @@ RecompResult recompile(const RecompOptions& opt) {
         o += cat("    relocs, ", dec(int64_t(m.relocs.size())), ",\n");
         o += cat("    symbols, ", dec(int64_t(m.symbols.size())), ",\n");
         o += cat("    init_array, ", dec(int64_t(m.init_array.size())), ", fini_array, ", dec(int64_t(m.fini_array.size())), ",\n");
+        o += cat("    ", name, "_hooked,\n");
         o += "};\n";
         if (variant) {  // (offset, word) pairs, written into the image by the loader when the variant is on
             o += "\n#include <nx/runtime.h>\n";

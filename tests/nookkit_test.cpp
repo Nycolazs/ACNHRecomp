@@ -5,6 +5,7 @@
 // output for the same patches (its nookkit-formats crate), are compared byte for byte when given.
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -43,6 +44,43 @@ static int failures = 0;
     do {                                                                 \
         if (!(c)) std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c), failures++; \
     } while (0)
+
+// The game's own files use no more of their heaps than resource_size says.
+static void resource_sizes(const std::string& romfs) {
+    namespace fs = std::filesystem;
+    const std::string packed =
+        nookkit::raise_rstb(read_file(romfs + "/System/Resource/ResourceSizeTable.srsizetable"), {});
+    std::string table;  // packed has literals only: a byte of flags before each eight
+    for (size_t p = 17; p < packed.size(); p += 9) table.append(packed, p, 8);
+    auto word = [&](size_t at) {
+        uint32_t v;
+        std::memcpy(&v, table.data() + at, 4);
+        return v;
+    };
+    CHECK(table.compare(0, 4, "RSTC") == 0);
+    std::map<uint32_t, uint32_t> sizes;
+    for (size_t k = 0; k < word(4); k++) sizes[word(12 + k * 12)] = word(16 + k * 12);
+
+    int checked = 0;
+    for (auto& e : fs::recursive_directory_iterator(romfs)) {
+        if (!e.is_regular_file()) continue;
+        const auto u = fs::relative(e.path(), romfs).generic_u8string();
+        std::string name(u.begin(), u.end());
+        if (name.size() > 3 && name.compare(name.size() - 3, 3, ".zs") == 0) name.resize(name.size() - 3);
+        uint32_t crc = 0xFFFFFFFF;
+        for (char ch : name) {
+            crc ^= uint8_t(ch);
+            for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320 & (0 - (crc & 1)));
+        }
+        auto it = sizes.find(~crc);
+        if (it == sizes.end() || name == "Model/SysClothWind.Nin_NX_NVN") continue;
+        checked++;
+        const int64_t size = nookkit::resource_size(name, read_file(e.path().string()));
+        if (size < it->second) std::printf("FAIL %s: %lld < %u\n", name.c_str(), (long long)size, it->second), failures++;
+    }
+    std::printf("%d resource sizes\n", checked);
+    CHECK(checked > 0);
+}
 
 // A mod converted to JSON (NookKit/Bcsv/*.json, NookKit/Message/*.json) against the binary mod it came from: every
 // patched table must equal the mod's byte for byte, every patched message archive hold the mod's messages.
@@ -155,6 +193,7 @@ int main(int argc, char** argv) {
         CHECK(table == read_file(argv[2]));
         CHECK(byml == read_file(argv[3]));
     }
+    resource_sizes(g_root);
 
     std::printf(failures ? "%d failures\n" : "ok\n", failures);
     return failures != 0;

@@ -57,6 +57,7 @@ public:
     std::string prefix;
     std::set<uint64_t> trace_sp;  // NX_TRACE_SP (debug)
     std::set<uint64_t> hooks;
+    std::map<uint64_t, size_t> index;  // function start -> its place in table.cpp's funcs (and in the hooked flags)
     const Clobbers* clobbers = nullptr;  // analyze_clobbers(): what direct calls may change (null: not analyzed, anything)
     std::map<std::string, uint64_t> unhandled;
     uint64_t handled = 0;

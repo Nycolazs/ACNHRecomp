@@ -218,6 +218,16 @@ const std::vector<fs::path>& mod_roots() {
     return roots;
 }
 
+// The enabled mods' file of a RomFS path; empty when none has it. Not a ResourceSizeTable where the sizes are answered
+// for (games/acnh/resource_sizes.cpp): one mod's knows nothing of the others' files.
+fs::path layered_file(const std::string& relative_to_romfs) {
+    if (nookkit::resource_sizes_hooked && relative_to_romfs == "System/Resource/ResourceSizeTable.srsizetable") return {};
+    std::error_code ec;
+    for (const fs::path& root : mod_roots())
+        if (fs::path p = root / fs::u8path(relative_to_romfs); fs::is_regular_file(p, ec)) return p;
+    return {};
+}
+
 // The RomFS with the update applied, loose: <data root>/romfs (a game folder prepared in place, or by
 // ACNHRecomp-Importer) or
 // <data root>/extract/romfs (a setup's data folder).
@@ -247,13 +257,8 @@ fs::path resolve(const std::string& guest) {
     // The button icons of the chosen controller style (glyphs.cpp: a redrawn copy of the game's icon font).
     if (it->second == romfs && !rest.empty())
         if (std::string g = glyph_override(rest); !g.empty()) return fs::u8path(g);
-    if (!mod_roots().empty() && it->second == romfs && !rest.empty()) {
-        std::error_code ec;
-        for (const fs::path& root : mod_roots()) {
-            fs::path p = root / fs::u8path(rest);
-            if (fs::is_regular_file(p, ec)) return p;
-        }
-    }
+    if (it->second == romfs && !rest.empty())
+        if (fs::path p = layered_file(rest); !p.empty()) return p;
     return it->second / fs::u8path(rest);
 }
 
@@ -976,34 +981,50 @@ std::vector<std::string> romfs_mod_roots() {
     return v;
 }
 
-// As the game would read it without virtual files: from an enabled mod when one has it, else the RomFS (loose or
-// romfs.pak). Described here rather than in nx/runtime.h, whose text is part of NX_GAME_ABI.
-std::string read_game_file(const std::string& relative_to_romfs) {
-    std::string s, inside = relative_to_romfs;  // a name can come from a mod's .json (nookkit.cpp)
-    while (!inside.empty() && (inside[0] == '/' || inside[0] == '\\')) inside.erase(0, 1);
-    if (!contain_guest_path(inside)) return {};
-    fs::path p = romfs_root() / fs::u8path(inside);
-    std::error_code ec;
-    for (const fs::path& root : mod_roots())  // LayeredFS, as resolve()
-        if (fs::is_regular_file(root / fs::u8path(inside), ec)) {
-            p = root / fs::u8path(inside);
-            break;
-        }
-    std::string rel;
-    if (const Pak* k = in_pak(p, rel)) {
-        auto it = k->files.find(rel);
-        if (it == k->files.end()) return {};
-        s.resize(size_t(it->second.second));
-        s.resize(size_t(plat::read_at(k->f, it->second.first, s.data(), s.size())));
-        return s;
-    }
+// A name can come from a mod's .json (nookkit.cpp); false when it leaves the folder
+static bool inside_romfs(std::string& name) {
+    while (!name.empty() && (name[0] == '/' || name[0] == '\\')) name.erase(0, 1);
+    return contain_guest_path(name);
+}
+
+static std::string read_host_file(const fs::path& p) {
     FILE* f = plat::fopen_utf8(utf8(p), "rb");
     if (!f) return {};
+    std::string s;
     char buf[65536];
     size_t n;
     while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) s.append(buf, n);
     std::fclose(f);
     return s;
+}
+
+// As the game would read it without virtual files: from an enabled mod when one has it, else the RomFS (loose or
+// romfs.pak). Described here rather than in nx/runtime.h, whose text is part of NX_GAME_ABI.
+std::string read_game_file(const std::string& relative_to_romfs) {
+    std::string inside = relative_to_romfs;
+    if (!inside_romfs(inside)) return {};
+    fs::path p = layered_file(inside);
+    if (p.empty()) p = romfs_root() / fs::u8path(inside);
+    std::string rel;
+    if (const Pak* k = in_pak(p, rel)) {
+        auto it = k->files.find(rel);
+        if (it == k->files.end()) return {};
+        std::string s(size_t(it->second.second), '\0');
+        s.resize(size_t(plat::read_at(k->f, it->second.first, s.data(), s.size())));
+        return s;
+    }
+    return read_host_file(p);
+}
+
+std::string read_mod_file(const std::string& relative_to_romfs) {
+    std::string inside = relative_to_romfs;
+    if (!inside_romfs(inside)) return {};
+    {
+        std::lock_guard lk(g_fs);
+        if (auto it = g_virtual.find(virtual_key(fs::u8path(inside))); it != g_virtual.end()) return it->second;
+    }
+    const fs::path p = layered_file(inside);
+    return p.empty() ? std::string() : read_host_file(p);
 }
 
 }  // namespace nx

@@ -12,8 +12,12 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
+#include "modkit_libs.h"
+#include "mods.h"
 
 namespace nx {
+
+void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull,
                                 "io.github.acnhrecomp", "private/acnh",
@@ -137,6 +141,8 @@ void game::after_init() {
     else log("acnh: memory budget table of this build not known: left alone (docs/VERSIONS.md)");
     if (b) bind_clears(*b);
     else log("acnh: main is not a known build: the clear-on-bind fix is left out (docs/VERSIONS.md)");
+    resource_sizes_install(*module_at(main_base()));
+    mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
 void game::renderer_start() {}
 void game::first_frame() {}

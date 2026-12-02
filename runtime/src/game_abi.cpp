@@ -36,6 +36,7 @@ struct Api {
     void (*unimpl)(nx::CPU&, uint64_t, const char*);
     void (*hook)(nx::CPU&, uint64_t);
     void (*trace_sp)(nx::CPU&, uint64_t);
+    bool (*detour)(nx::CPU&, uint64_t);
 } g_api;
 }  // namespace
 
@@ -55,6 +56,7 @@ void msr(CPU& c, uint32_t sysreg, uint64_t value) { g_api.msr(c, sysreg, value);
 void trace_sp(CPU& c, uint64_t pc) { g_api.trace_sp(c, pc); }
 }  // namespace nx
 void nx_hook(nx::CPU& c, uint64_t pc) { g_api.hook(c, pc); }
+bool nx_detour(nx::CPU& c, uint64_t pc) { return g_api.detour(c, pc); }
 
 // The native 60 FPS variant (recomp --variant): its words and switch live here, the DLL's own; the player reads the
 // words (nx_game_variant) before it maps the modules and sets the switch after it decides (nx_game_set_variant).

@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "finger_queue.h"
+#include "mods.h"
 #include "platform.h"
 #include "types/hid.h"
 
@@ -189,6 +190,7 @@ bool connected(uint32_t id) {
 }
 
 void GetNpadState(CPU& c) {
+    mods_frame();
     auto* out = as<NpadState>(c.x[0]);
     uint32_t id = ld<uint32_t>(c.x[1]);
     *out = {};
@@ -219,6 +221,7 @@ void GetNpadState(CPU& c) {
 // Wonder ignores the return value and reads all 16 entries it asks for, telling new samples by their sampling
 // numbers, so every call adds a sample and returns up to 16 of the latest (older entries stay as they were).
 void GetNpadStatesFullKey(CPU& c) {
+    mods_frame();
     {
         static std::atomic<uint64_t> calls{0};
         uint64_t n = ++calls;
@@ -321,6 +324,7 @@ void zero(CPU& c) { c.x[0] = 0; }
 void one(CPU& c) { c.x[0] = 1; }
 
 void GetNpadStyleSet(CPU& c) {
+    mods_frame();
     static int logged = 0;
     uint32_t id = ld<uint32_t>(c.x[0]);
     if (logged++ < 4) log("hid: GetNpadStyleSet id %#x", id);

@@ -199,6 +199,14 @@ void svc(CPU&, uint32_t, uint64_t) {}
 uint64_t mrs(CPU&, uint32_t) { return 0; }
 void msr(CPU&, uint32_t, uint64_t) {}
 }
+// A mod's hook on every function, which only calls it (runtime/src/detours.cpp)
+bool nx_detour(nx::CPU& c, uint64_t pc) {
+    static uint64_t past = 0;
+    if (past == pc) { past = 0; return false; }
+    past = pc;
+    nx::call(c, pc);
+    return true;
+}
 static void map(uint64_t a, size_t n) { if (mmap((void*)a, n, 3, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) _exit(9); }
 int main(int, char** v) {
     map(NXB, IMAGE); map(BUF, 0x100000); map(STACK, 0x100000);
@@ -217,9 +225,12 @@ def run(seed, work, m, symbols, an, targets, totals):
     from unicorn import arm64_const as U
     e = emit.Emitter(an, prefix="t")
     e.clobbers = clobbers.analyze(an)
+    e.index = {x.start: k for k, x in enumerate(an.functions)}
     path = os.path.join(work, f"{seed}")
     with open(path + ".run.cpp", "w") as f:
         f.write(f"#define IMAGE {IMAGE}\n#define MEM {MEM}\n#define BUF {BUF}ull\n#define STACK {STACK}ull\n" + HEAD)
+        hooked = ", ".join(["1"] * len(an.functions)) if seed % 2 else "0"
+        f.write(f"uint8_t t_hooked[{len(an.functions)}] = {{{hooked}}};\n")
         f.write("\n\n".join(e.function(x) for x in an.functions) + "\nconst Entry entries[] = {")
         f.write(", ".join(f"{{{x.start:#x}, t_{x.start:08X}}}" for x in an.functions) + ", {0, nullptr}};\n")
     subprocess.run(["clang++", "-std=c++20", "-O1", "-march=x86-64-v3", f"-I{ROOT}/runtime/include", "-w",

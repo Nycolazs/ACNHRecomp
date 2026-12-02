@@ -24,6 +24,7 @@
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -40,6 +41,7 @@
 #include "config.h"
 #include "touch_layout.h"
 #include "game_clock.h"
+#include "mods.h"
 #include "platform.h"
 #include "saves.h"
 #include "ui/amiibo_importer.h"
@@ -76,8 +78,10 @@ const Page kPages[] = {
     {"tab.controls", rgb(166, 138, 214), kIconController}, {"tab.saves", kThemeCoral, kIconHouse},
     {"tab.online", kThemeLagoon, kIconGlobe}, {"tab.amiibo", rgb(246, 190, 80), kIconKey},
     {"tab.discord", rgb(110, 122, 240), kIconText}, {"tab.about", rgb(176, 140, 100), kIconInfo},
+    {"tab.mods", kThemeLeaf, kIconBox},  // only when there are any
 };
-constexpr int kPageCount = int(sizeof(kPages) / sizeof(kPages[0]));
+
+int page_count() { return int(std::size(kPages)) - (mods_loaded() ? 0 : 1); }
 
 int g_page = 0;
 constexpr int kOnlinePage = 5;
@@ -311,9 +315,8 @@ void choice(const std::string& restart_key, const std::string& cur, const Choice
     }
 }
 
-void combo(const std::string& key, const std::string& fallback, const Choices& choices, float width) {
-    g_row_key = key;
-    std::string cur = config_get(key, fallback);
+void combo_control(const std::string& cur, const Choices& choices, float width,
+                   const std::function<void(const std::string&)>& pick) {
     std::string shown = cur;
     int cur_idx = -1;
     for (size_t i = 0; i < choices.size(); i++) {
@@ -341,7 +344,7 @@ void combo(const std::string& key, const std::string& fallback, const Choices& c
     if (combo_open) {
         for (auto& [v, t] : choices) {
             bool sel = v == cur;
-            if (ImGui::Selectable(t.c_str(), sel)) store(key, v);
+            if (ImGui::Selectable(t.c_str(), sel)) pick(v);
             if (sel) ImGui::SetItemDefaultFocus();
         }
         drag_scroll();  // a long list (the resolutions) scrolls under the finger too
@@ -359,13 +362,18 @@ void combo(const std::string& key, const std::string& fallback, const Choices& c
         if (cur_idx >= 0 && choices.size() > 1) {
             if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
                 int next_idx = (cur_idx - 1 + int(choices.size())) % int(choices.size());
-                store(key, choices[next_idx].first);
+                pick(choices[next_idx].first);
             } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
                 int next_idx = (cur_idx + 1) % int(choices.size());
-                store(key, choices[next_idx].first);
+                pick(choices[next_idx].first);
             }
         }
     }
+}
+
+void combo(const std::string& key, const std::string& fallback, const Choices& choices, float width) {
+    g_row_key = key;
+    combo_control(config_get(key, fallback), choices, width, [&](const std::string& value) { store(key, value); });
 }
 
 // On/off as the Importer's toggle chip: pale leaf with a leaf edge and a filled check when on, paper with a sand edge
@@ -438,9 +446,7 @@ void toggle(const std::string& key, bool fallback, float width = 0) {
 bool g_slider_held = false;  // a slider under the finger this frame: it takes the drag, the page does not scroll
 
 
-void slider(const std::string& key, int lo, int hi, int fallback, const char* fmt, float width) {
-    g_row_key = key;
-    int v = config_get_int(key, fallback);
+bool slider_control(int& v, int lo, int hi, const char* fmt, float width) {
     ImGui::SetNextItemWidth(width);
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     const bool changed = ImGui::SliderInt("##s", &v, lo, hi, fmt);
@@ -448,15 +454,21 @@ void slider(const std::string& key, int lo, int hi, int fallback, const char* fm
     page_nav_item();
     frame_hover();
     g_slider_held |= ImGui::IsItemActive();
-    if (changed) {
-        config_set(key, std::to_string(v));
-        apply_live(key, std::to_string(v));
-    }
     if (ImGui::IsItemFocused()) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImVec2 rmin = ImGui::GetItemRectMin();
         ImVec2 rmax = ImGui::GetItemRectMax();
         dl->AddRect(rmin, rmax, kThemeLagoonDeep, ImGui::GetStyle().FrameRounding, 0, 2.5f * g_scale);
+    }
+    return changed;
+}
+
+void slider(const std::string& key, int lo, int hi, int fallback, const char* fmt, float width) {
+    g_row_key = key;
+    int v = config_get_int(key, fallback);
+    if (slider_control(v, lo, hi, fmt, width)) {
+        config_set(key, std::to_string(v));
+        apply_live(key, std::to_string(v));
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
 }
@@ -1687,6 +1699,58 @@ void page_about() {
     report_section();
 }
 
+// The settings of the running Luau mods (modkit's game.settings): they apply as they change
+void page_mods() {
+    const size_t count = mods_setting_count();
+    std::string mod;
+    for (size_t k = 0; k < count; k++) {
+        const mk_setting s = mods_setting(k);
+        if (mod != s.mod) {
+            mod = s.mod;
+            if (s.kind != MK_HEADING) section(s.mod);
+        }
+        if (s.kind == MK_HEADING) {
+            section(s.name);
+            continue;
+        }
+        ImGui::PushID(int(k));
+        row(s.name, s.info, [&](float w) {
+            if (s.kind == MK_TOGGLE) {
+                bool on = s.value != 0;
+                if (draw_toggle_pill(on, w)) mods_set_setting(k, on), save_settings();
+            } else if (s.kind == MK_NUMBER) {
+                // Counts steps, and shows the value they make
+                int v = int(std::lround((s.value - s.min) / s.step));
+                char text[32];
+                std::snprintf(text, sizeof text, "%.6g", s.value);
+                if (slider_control(v, 0, int(std::lround((s.max - s.min) / s.step)), text, w)) mods_set_setting(k, s.min + v * s.step);
+                if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
+            } else {
+                Choices choices;
+                for (size_t o = 0; o < s.option_count; o++) choices.emplace_back(std::to_string(o), s.options[o]);
+                combo_control(std::to_string(int(s.value)), choices, w, [&](const std::string& v) {
+                    mods_set_setting(k, std::atoi(v.c_str()));
+                    save_settings();
+                });
+            }
+        });
+        ImGui::PopID();
+    }
+    mk_time times[32];
+    std::string spent;
+    for (size_t k = 0, n = std::min(std::size(times), mods_times(times, std::size(times))); k < n; k++) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%s%s %.2f ms", k ? "  ·  " : "", times[k].mod, times[k].ms);
+        spent += text;
+    }
+    ImGui::TextDisabled("%s", spent.c_str());
+    section("mods.making");
+    row("mods.reload", "mods.reload.desc", [&](float w) { toggle("mods.reload", false, w); });
+    if (!button(tr("common.reset"))) return;
+    for (size_t k = 0; k < count; k++) mods_set_setting(k, mods_setting(k).initial);
+    save_settings();
+}
+
 // Android without a controller: the screen is used by touch, so no keyboard keys are shown (the footer's hints, the
 // PgUp / PgDn page buttons, "(Esc)" on the resume button); with a controller its buttons are.
 // A finger dragged over a list scrolls it, as on any phone (ImGui alone scrolls with a wheel or the bar, so on a touch
@@ -1773,10 +1837,10 @@ bool settings_draw(float scale, ImFont* title, float opening) {
     g_scale = scale, g_title_font = title;
     if (g_show_online.exchange(false)) g_page = kOnlinePage;
     static const bool cycle = std::getenv("NX_UI_CYCLE") != nullptr;  // tests: every page in turn, 10 s each
-    if (cycle) g_page = int(double(plat::monotonic_ns()) / 1e10) % kPageCount;
+    if (cycle) g_page = int(double(plat::monotonic_ns()) / 1e10) % page_count();
     static const char* page = std::getenv("NX_UI_PAGE");  // tests: that page (0 game, 1 video, ...) when opened
     static bool paged = false;
-    if (page && !paged) g_page = std::clamp(std::atoi(page), 0, kPageCount - 1), paged = true;
+    if (page && !paged) g_page = std::clamp(std::atoi(page), 0, page_count() - 1), paged = true;
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 ds = io.DisplaySize;
     static int last_page = -1;
@@ -1811,7 +1875,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         const bool editing = ctx.ActiveId && ctx.ActiveId == ctx.NavId;
         if (direction && g_nav_sidebar) {
             int next = g_sidebar_index + direction;
-            if (next < 0 || next >= kPageCount) {
+            if (next < 0 || next >= page_count()) {
                 g_nav_sidebar = false;
                 g_nav_target = next < 0 ? kResumeFocus : kQuitFocus;
             } else {
@@ -1906,10 +1970,10 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         const int previous_page = g_page;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) ||
             ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
-            g_page = (g_page - 1 + kPageCount) % kPageCount;
+            g_page = (g_page - 1 + page_count()) % page_count();
         } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) ||
                    ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) {
-            g_page = (g_page + 1) % kPageCount;
+            g_page = (g_page + 1) % page_count();
         }
         if (g_page != previous_page && g_nav_sidebar) {
             g_sidebar_index = g_page;
@@ -1958,7 +2022,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
 
         ImVec2 p_l = ImGui::GetCursorScreenPos();
         ImGui::PushID("bumper_l");
-        if (ImGui::InvisibleButton("##l", ImVec2(bw, bh))) g_page = (g_page - 1 + kPageCount) % kPageCount;
+        if (ImGui::InvisibleButton("##l", ImVec2(bw, bh))) g_page = (g_page - 1 + page_count()) % page_count();
         const float l_t = std::max(theme_hover(), l_down ? 1.0f : 0.0f);
         ImU32 l_bg = theme_mix(kThemeBoard, kThemeSun, l_t);
         ImU32 l_border = theme_mix(kThemeSandDeep, kThemeSunDeep, l_t);
@@ -1972,7 +2036,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
 
         ImVec2 p_r = ImGui::GetCursorScreenPos();
         ImGui::PushID("bumper_r");
-        if (ImGui::InvisibleButton("##r", ImVec2(bw, bh))) g_page = (g_page + 1) % kPageCount;
+        if (ImGui::InvisibleButton("##r", ImVec2(bw, bh))) g_page = (g_page + 1) % page_count();
         const float r_t = std::max(theme_hover(), r_down ? 1.0f : 0.0f);
         ImU32 r_bg = theme_mix(kThemeBoard, kThemeSun, r_t);
         ImU32 r_border = theme_mix(kThemeSandDeep, kThemeSunDeep, r_t);
@@ -1990,7 +2054,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
 
         ImVec2 p_l = ImGui::GetCursorScreenPos();
         ImGui::PushID("bumper_l");
-        if (ImGui::InvisibleButton("##l", ImVec2(bw, bh))) g_page = (g_page - 1 + kPageCount) % kPageCount;
+        if (ImGui::InvisibleButton("##l", ImVec2(bw, bh))) g_page = (g_page - 1 + page_count()) % page_count();
         const float l_t = std::max(theme_hover(), l_down ? 1.0f : 0.0f);
         ImU32 l_bg = theme_mix(kThemeBoard, kThemeSun, l_t);
         ImU32 l_border = theme_mix(kThemeSandDeep, kThemeSunDeep, l_t);
@@ -2002,7 +2066,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         ImGui::SameLine();
     }
 
-    for (int k = 0; k < kPageCount; k++) {
+    for (int k = 0; k < page_count(); k++) {
         if (portrait && k) ImGui::SameLine();
         ImGui::PushID(k);
         const char* label = tr(kPages[k].key);
@@ -2064,7 +2128,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
 
         ImVec2 p_r = ImGui::GetCursorScreenPos();
         ImGui::PushID("bumper_r");
-        if (ImGui::InvisibleButton("##r", ImVec2(bw, bh))) g_page = (g_page + 1) % kPageCount;
+        if (ImGui::InvisibleButton("##r", ImVec2(bw, bh))) g_page = (g_page + 1) % page_count();
         const float r_t = std::max(theme_hover(), r_down ? 1.0f : 0.0f);
         ImU32 r_bg = theme_mix(kThemeBoard, kThemeSun, r_t);
         ImU32 r_border = theme_mix(kThemeSandDeep, kThemeSunDeep, r_t);
@@ -2113,6 +2177,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         case 5: page_online(); break;
         case 6: settings_page_amiibo(g_scale); break;
         case 7: page_discord(); break;
+        case 9: page_mods(); break;
         default: page_about(); break;
     }
     g_page_navigation = false;

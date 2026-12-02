@@ -149,6 +149,8 @@ uint64_t system_tick();
 void add_virtual_file(const std::string& path, std::string data);
 // The contents of a real game file under the data folder ("" if missing).
 std::string read_game_file(const std::string& relative_to_romfs);
+// The same file when it is not the game's own: a virtual file, else an enabled mod's; "" when there is none.
+std::string read_mod_file(const std::string& relative_to_romfs);
 // Guest memory written by the host behind the GPU's back (a movie frame): textures over it are uploaded again
 // (nvn_objects.cpp).
 void textures_written(uint64_t addr, uint64_t size);
