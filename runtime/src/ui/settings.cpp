@@ -741,15 +741,23 @@ struct StatusCheck {
     std::mutex mu;
     std::atomic<bool> running{false};
     bool done = false;
+    bool rustendo = false;  // which server the last result is from: each has its own check
     nxo::ServiceStatus result;
+    ::nx::rustendo::ServerStatus rustendo_result;
 } g_status;
 
 void status_check_start() {
     if (g_status.running.exchange(true)) return;
     std::thread([] {
-        const nxo::ServiceStatus s = nxo::check_service_status();
+        const bool rustendo = ::nx::rustendo::active();
+        nxo::ServiceStatus s;
+        ::nx::rustendo::ServerStatus rs;
+        if (rustendo) rs = ::nx::rustendo::check_status();
+        else s = nxo::check_service_status();
         std::lock_guard lk(g_status.mu);
         g_status.result = s;
+        g_status.rustendo_result = rs;
+        g_status.rustendo = rustendo;
         g_status.done = true;
         g_status.running = false;
     }).detach();
@@ -768,10 +776,32 @@ std::string status_line(const char* name_key, int http, bool any_answer, int& ok
     return s + tr("online.server.down");
 }
 
+// Rustendo: each service as its status page shows it, then the game servers as seen from here.
+std::string rustendo_status_text(const ::nx::rustendo::ServerStatus& s) {
+    int ok = 0, total = 0;
+    std::string lines;
+    if (s.http != 200) {
+        lines = status_line("online.server.rustendo", s.http, false, ok, total) + "\n";
+    } else {
+        for (const auto& svc : s.services) {
+            total++;
+            ok += svc.state == "operational";
+            const char* key = svc.state == "operational" ? "online.server.ok"
+                            : svc.state == "degraded"    ? "online.server.state.degraded"
+                                                         : "online.server.state.outage";
+            lines += svc.name + ": " + tr(key) + "\n";
+        }
+    }
+    lines += status_line("online.server.game.here", s.game, true, ok, total);
+    const char* overall = ok == total ? "online.server.operational" : ok ? "online.server.partial" : "online.server.offline";
+    return std::string(tr(overall)) + "\n" + lines;
+}
+
 std::string status_text() {
     if (g_status.running) return tr("online.server.checking");
     std::lock_guard lk(g_status.mu);
-    if (!g_status.done) return tr("online.server.desc");
+    if (!g_status.done || g_status.rustendo != ::nx::rustendo::active()) return tr("online.server.desc");
+    if (g_status.rustendo) return rustendo_status_text(g_status.rustendo_result);
     const nxo::ServiceStatus& s = g_status.result;
     int ok = 0, total = 0;
     std::string lines = status_line("online.server.health", s.health, false, ok, total) + "\n";
@@ -962,7 +992,7 @@ void rustendo_server_rows() {
     });
 }
 
-// Network mode: Local Only (no online server), Nextendo, or Rustendo (account, friends; Nextendo also server status).
+// Network mode: Local Only (no online server), Nextendo, or Rustendo (account, friends, server status).
 // Local Play peer visits (docs/LOCAL_PLAY.md) follow their own switch in all of them.
 void page_online() {
     const std::string mode = config_get("online.mode", "nextendo");
@@ -993,9 +1023,11 @@ void page_online() {
         } else if (acc.signed_in) {
             std::string desc = trf("online.nextendo.signed_in", acc.username);
             if (!acc.friend_code.empty()) desc += "\n" + trf("online.nextendo.friend_code", acc.friend_code);
-            desc += std::string("\n") + tr("online.nextendo.requirements");  // the game's only sign is a generic error
+            // the game's only sign is a generic error
+            desc += std::string("\n") + tr(rustendo ? "online.rustendo.requirements" : "online.nextendo.requirements");
             if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();  // e.g. a refused game token
-            row("online.nextendo.account", desc.c_str(), [&](float w) {
+            if (rustendo && !::nx::rustendo::cloud_error().empty()) desc += "\n" + ::nx::rustendo::cloud_error();
+            row(rustendo ? "online.rustendo.account" : "online.nextendo.account", desc.c_str(), [&](float w) {
                 if (theme_button(tr("online.nextendo.sign_out"), ImVec2(w, 0))) nxo::sign_out();
                 page_nav_item();
             });
@@ -1009,7 +1041,7 @@ void page_online() {
                 page_nav_item();
             });
         } else {
-            std::string desc = rustendo ? std::string(tr("online.rustendo.desc"))
+            std::string desc = rustendo ? std::string(tr("online.rustendo.desc")) + "\n" + tr("online.rustendo.requirements")
                                         : std::string(tr("online.nextendo.desc")) + "\n" + tr("online.nextendo.requirements");
             if (nxo::client_id().empty()) desc += std::string("\n") + tr("online.nextendo.need_client_id");
             if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();
@@ -1027,19 +1059,16 @@ void page_online() {
         if (const std::string code = online_last_error(); !code.empty()) {
             const OnlineProblem p = online_problem(code);
             ImGui::TextWrapped("%s", trf("online.error.last", code).c_str());
-            ImGui::TextWrapped("%s", tr(p == OnlineProblem::Login  ? "online.error.login"
+            ImGui::TextWrapped("%s", tr(p == OnlineProblem::Login  ? (rustendo ? "online.error.login.rustendo" : "online.error.login")
                                         : p == OnlineProblem::Peer ? "online.error.peer"
                                                                    : "online.error.other"));
         }
-        if (!rustendo) {  // the status check asks Nextendo's status page
-            const std::string sdesc = status_text();
-            row("online.server", sdesc.c_str(), [&](float w) {
-                if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"),
-                                  ImVec2(w, 0)))
-                    status_check_start();
-                page_nav_item();
-            });
-        }
+        const std::string sdesc = status_text();  // asks whichever server is chosen
+        row("online.server", sdesc.c_str(), [&](float w) {
+            if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"), ImVec2(w, 0)))
+                status_check_start();
+            page_nav_item();
+        });
     }
     section("online.section.local");
     const bool busy = ldn_enabled();  // held until the session ends (hle_ldn.cpp): no switch to touch

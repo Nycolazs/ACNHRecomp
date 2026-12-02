@@ -3783,6 +3783,8 @@ void page_online_rustendo() {
     if (acc.signed_in) {
         ImGui::TextUnformatted(trf("online.nextendo.signed_in", acc.username).c_str());
         if (!acc.friend_code.empty()) ImGui::TextUnformatted(trf("online.nextendo.friend_code", acc.friend_code).c_str());
+        ImGui::TextWrapped("%s", tr("online.rustendo.requirements"));
+        if (!nx::nextendo::last_error().empty()) ImGui::TextWrapped("%s", nx::nextendo::last_error().c_str());
         if (button(tr("online.nextendo.sign_out"), kWhite)) {
             nx::nextendo::sign_out();
             toast(tr("online.nextendo.sign_out"));
@@ -3791,6 +3793,7 @@ void page_online_rustendo() {
         return;
     }
     ImGui::TextWrapped("%s", tr("online.rustendo.desc"));
+    ImGui::TextWrapped("%s", tr("online.rustendo.requirements"));
     const bool busy = nx::nextendo::sign_in_busy();
     if (button(tr(busy ? "online.nextendo.signing_in" : "online.rustendo.sign_in"), kMint, !busy))
         nx::nextendo::sign_in_start();

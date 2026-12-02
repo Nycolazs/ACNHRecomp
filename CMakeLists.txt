@@ -803,7 +803,7 @@ if(WIN32)  # threading_alt.h, which <mbedtls/threading.h> includes with MBEDTLS_
     endforeach()
 endif()
 target_sources(${NX_GAME} PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/nextendo_token.cpp
-    runtime/src/nextendo_status.cpp runtime/src/save_unlink.cpp)
+    runtime/src/nextendo_status.cpp runtime/src/rustendo_status.cpp runtime/src/save_unlink.cpp)
 target_link_libraries(${NX_GAME} PRIVATE mbedtls mbedx509 mbedcrypto)
 # zstd (BSD): the NookKit message patches unpack and repack the game's Message/*.sarc.zs in memory
 # (runtime/src/nookkit.cpp). Fetched as a release archive on the first configure, static, library only.

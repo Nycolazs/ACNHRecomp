@@ -15,7 +15,8 @@ Its account API is a variant of Nextendo's, so sign-in, friends and presence run
 
 By default the game plays on the live server: browser sign-in at `https://rustendo.network`, game servers at
 `188.40.72.254`. The website is behind Cloudflare, which passes only its HTTPS, so the Nintendo names go to the
-server's own address; the NAT check uses that address too, on ports 10025 and 10125.
+server's own address. The NAT check needs two different IPv4 addresses, both answering on UDP 10025: `nncs1` is
+`188.40.72.254`, `nncs2` is `188.40.72.239`.
 
 **Custom server** (under the sign-in button) chooses another Rustendo server:
 
@@ -47,6 +48,9 @@ Project Dodo). The game's `id_token` comes signed by the server (`GET /api/game/
 The sign-in is kept in `<data root>/rustendo_network_account.json` (live server) or `rustendo_account.json` (custom
 server), apart from Nextendo's, so switching never sends one server's tokens to another. Do not share those files.
 
+Online play needs only a confirmed e-mail address on the account: the server refuses a game token until it is
+confirmed. Island Backups (cloud saves) also need the account's Discord linked.
+
 On Rustendo the game names players by their NEX pid, which the game servers know them by. A save taken online under
 another network's id belongs to that account.
 
@@ -66,4 +70,20 @@ IPv4 server nothing changes.
 | Service | Where | What |
 |---|---|---|
 | Island Backups | `hle_olsc.cpp` | Each backup is also uploaded to the server (`/api/saves`, one per account; retried at the next boot when it fails). The restore list offers the server's copy when it is newer than this computer's. Needs the `saves` scope. |
+| Server status | `rustendo_status.cpp` | **Check server status** on the Online page reads the server's own status page (`/api/status`: each service operational, degraded or outage) and checks that this computer reaches the game servers. |
 | BCAT | `hle_bcat.cpp` | The delivery cache (events) is synced from `/api/bcat` once per boot into `<data root>/bcat/<title id>/`. Offline, the last synced files are kept. |
+
+## Error codes
+
+What the server refuses shows on the Online page (Settings > Online, and the launcher) as a coded line. The game's
+own codes (`2306-0802` and the like) show there too, with what is known of them.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `RUS-101` | The account's e-mail address is not confirmed: no online play | Confirm it on rustendo.network, then restart the game |
+| `RUS-102` | The account is suspended | Contact the server's staff |
+| `RUS-103` | The sign-in has expired or was revoked | Sign out, then sign in again |
+| `RUS-104` | The server did not answer | Check the connection and **Check server status** |
+| `RUS-105` | The sign-in lacks a permission the game needs | Sign out, sign in again and allow all |
+| `RUS-199` | Any other refusal; the server's reason follows | Send your log if it goes on |
+| `RUS-201` | Island Backups need a linked Discord account | Link Discord on rustendo.network (Settings); online play works without it |

@@ -4,7 +4,8 @@
 // friend fields and TLS key. Island Backups (hle_olsc.cpp) and the BCAT delivery cache (hle_bcat.cpp) are Rustendo's
 // alone and live here.
 //
-// The live server: website https://rustendo.network (browser sign-in, API), game servers 188.40.72.254. With
+// The live server: website https://rustendo.network (browser sign-in, API), game servers 188.40.72.254, second NAT
+// check 188.40.72.239. With
 // online.rustendo.custom = 1 another server: website online.rustendo_api, game servers online.rustendo.server.
 #pragma once
 
@@ -61,6 +62,21 @@ struct CloudSave {
 };
 // found: false when the account has no save for this title. Returns false when the server could not be asked.
 bool cloud_save_info(uint64_t title_id, bool& found, CloudSave& out);
+// The last Island Backup request's refusal as a coded line (RUS-201: Discord not linked...), "" after a success.
+std::string cloud_error();
+
+// ---- Server status (runtime only, rustendo_status.cpp) ----------------------------------------------------------
+
+struct ServerStatus {
+    struct Service {
+        std::string name, state;  // state: operational, degraded or outage
+    };
+    int http = 0;          // GET /api/status: 0 without an answer
+    std::string overall;   // the worst service's state
+    std::vector<Service> services;
+    int game = 0;          // the game servers from this computer: any HTTP status = up
+};
+ServerStatus check_status();  // blocking HTTP: call from a worker thread
 
 // ---- BCAT (runtime only) ---------------------------------------------------------------------------------------
 
