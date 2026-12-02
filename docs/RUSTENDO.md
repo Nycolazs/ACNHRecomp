@@ -59,6 +59,11 @@ another network's id belongs to that account.
 As with Nextendo, the game servers' public key is pinned instead of checking a certificate chain. The live server's
 key is built in; a custom server's goes in `rustendo.tls_pins`.
 
+When a game server presents another key, the game asks the website (`GET /api/tls-pins`, at most once a minute) and
+accepts the keys it announces, so a replaced certificate needs no new build. It asks only over HTTPS, where the
+website's own certificate vouches for the answer: a custom server at an `http://` address still needs
+`rustendo.tls_pins`.
+
 ## IPv6 servers
 
 The Switch speaks IPv4 only. When the server's address is IPv6 (a host with no public IPv4), the game is given a

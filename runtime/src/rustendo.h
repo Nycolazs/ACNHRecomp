@@ -47,7 +47,8 @@ bool fetch_id_token(nextendo::Account& a, std::string& error);
 void read_friend(const std::string& obj, nextendo::Friend& f);
 bool send_friend_request(const std::string& friend_code, std::string& message);
 bool answer_friend_request(uint64_t pid, bool accept, std::string& message);  // by friend code, from the request list
-// The live server's built-in game-server key (sha256 of the public key, base64); a custom server has none.
+// A game-server key (sha256 of the public key, base64) the server vouches for: the live server's built-in one, else
+// one its website announces at GET /api/tls-pins over HTTPS (asked when a key is refused: blocking HTTP).
 bool pinned(const std::string& key);
 
 // ---- Island Backups (runtime only) -----------------------------------------------------------------------------

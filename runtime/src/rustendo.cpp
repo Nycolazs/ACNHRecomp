@@ -161,11 +161,50 @@ bool answer_friend_request(uint64_t pid, bool accept, std::string& message) {
                     "{\"friend_code\":\"" + json_escape(code) + "\"}", message);
 }
 
+namespace {
+
+// The keys the server announces at GET /api/tls-pins, so a replaced game-server certificate needs no new build.
+// Asked when a key is refused, at most once a minute; only over HTTPS, where the website's own certificate vouches
+// for the answer (plain HTTP would let anyone on the path name their own key).
+std::mutex g_pins_mu;  // held while asking, so a handshake waits for the answer another one asked for
+std::vector<std::string> g_fetched_pins;
+uint64_t g_pins_asked = 0;
+
+bool fetched_pinned(const std::string& key) {
+    std::lock_guard lk(g_pins_mu);
+    const auto known = [&] {
+        for (const std::string& pin : g_fetched_pins)
+            if (key == pin) return true;
+        return false;
+    };
+    if (known() || now_unix() - g_pins_asked < 60) return known();
+    g_pins_asked = now_unix();
+    const std::string base = api();
+    if (base.rfind("https://", 0) != 0) return false;
+    const auto r = http_request("GET", base + "/api/tls-pins", {}, "", "", 15);
+    if (r.status != 200) {
+        log("rustendo: could not fetch the game servers' keys (%s)", error_text(r).c_str());
+        return false;
+    }
+    // {"pins": ["<base64>", ...]}: base64 has no quotes or escapes.
+    const std::string arr = json_member(r.body, "pins");
+    g_fetched_pins.clear();
+    for (size_t i = arr.find('"'); i != std::string::npos; i = arr.find('"', i)) {
+        const size_t e = arr.find('"', i + 1);
+        if (e == std::string::npos) break;
+        g_fetched_pins.push_back(arr.substr(i + 1, e - i - 1));
+        i = e + 1;
+    }
+    return known();
+}
+
+}  // namespace
+
 bool pinned(const std::string& key) {
-    if (custom()) return false;
-    for (const char* pin : kLivePins)
-        if (key == pin) return true;
-    return false;
+    if (!custom())
+        for (const char* pin : kLivePins)
+            if (key == pin) return true;
+    return fetched_pinned(key);
 }
 
 // ---- Island Backups ---------------------------------------------------------------------------------------------
