@@ -451,9 +451,10 @@ static void sample_input() {
     // The buttons of keys the settings screen acts on by itself are kept apart: it must not get both (ui_pad).
     uint64_t ui_keys = 0;
     auto press = [&](int key, uint64_t bit) { (nx::ui::ui_key_buttons(key) & bit ? ui_keys : p.buttons) |= bit; };
-    // The settings screen's text fields: SDL only sends typed characters while text input is on.
+    // The settings screen's text fields and the game's text entry (hle_hid.cpp GetKeyCode): SDL only sends typed
+    // characters while text input is on.
     static bool text_on = false;
-    if (g_window && nx::ui::ui_text_field() != text_on) {
+    if (g_window && (nx::ui::ui_text_field() || typing) != text_on) {
         text_on = !text_on;
         if (text_on) SDL_StartTextInput(g_window);
         else SDL_StopTextInput(g_window);
@@ -517,7 +518,7 @@ static void sample_input() {
         SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
         SDL_GetWindowSize(g_window, &ww, &wh);
         bool focus = SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS;
-        nx::plat::set_mouse_touch(!ui && focus && (mb & SDL_BUTTON_LMASK) && ww > 0 && wh > 0, mx / float(ww), my / float(wh));
+        nx::plat::set_mouse_touch(!ui && focus && (mb & SDL_BUTTON_LMASK) && ww > 0 && wh > 0, mx / float(ww), my / float(wh), !ui);
     }
     std::lock_guard lk(g_pad_lock);
     g_pad = p;
@@ -910,6 +911,8 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             nx::ui::ui_event(e);
+            if (e.type == SDL_EVENT_KEY_DOWN) nx::plat::key_pressed(int(e.key.scancode), SDL_TextInputActive(g_window));
+            if (e.type == SDL_EVENT_TEXT_INPUT) nx::plat::key_typed(e.text.text);
             switch (e.type) {
             case SDL_EVENT_QUIT:
                 nx::log("platform: quit requested (window closed)");

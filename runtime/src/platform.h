@@ -150,8 +150,8 @@ bool read_player_pad(int index, PadState& p);
 void rumble(float low_freq, float high_freq, uint32_t duration_ms);
 // The mouse as the console's touch screen (hle_hid.cpp): the left button held at (u, v), across the window (0..1).
 // The picture's place in the window comes from the present step (set_picture_box: x, y, w, h in 0..1), so a click
-// on the bars touches nothing.
-void set_mouse_touch(bool down, float u, float v);
+// on the bars touches nothing. `hovers`: its moves reach the game too (not while the settings screen is open).
+void set_mouse_touch(bool down, float u, float v, bool hovers);
 // A finger on it (Android), one at a time; it hovers nothing. Touches reach the game in order, also several between two
 // of its samples (finger_queue.h): each its start, the last of its moves each frame, and its end. Not all do: one that
 // ended over half a second before the game could see it does not, all but one that ended in a stall do not, nor do
@@ -176,6 +176,10 @@ bool keyboard_typing();
 // from then on, not the GetKeyCode guess (the game turns keys into characters whether its text entry is up or not).
 void keyboard_text_entry(bool open);
 bool keyboard_state_known();
+// The system's own text for the game's text entry (hle_hid.cpp GetKeyCode): each key press, whether text input was on
+// (its text then follows, if it types any), and the text, as UTF-8.
+void key_pressed(int usage, bool text_input);
+void key_typed(const char* utf8);
 // Keys that type a character (letters, digits, space, punctuation): the ones whose press tells typing from playing.
 inline bool key_types(int usage) { return (usage >= 4 && usage <= 39) || (usage >= 44 && usage <= 56); }
 // Touch controls to draw over the picture (touch_layout.cpp): circles at x, y (0..1
