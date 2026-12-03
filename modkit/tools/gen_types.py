@@ -105,13 +105,25 @@ FOUND = {
     "CharaMakeSeq": {"fields": {"face": "0x314 CharaMakeFace", "hairs": "0x330 ObjArray<u32>", "hairColors": "0x650 ObjArray<u32>",
                                 "eyes": "0x770 ObjArray<u32>", "eyeColors": "0xad0 ObjArray<u32>", "cheeks": "0xbb0 u32[3]",
                                 "mouths": "0xbc0 ObjArray<u32>", "faceColors": "0xca0 ObjArray<u32>",
-                                "iconTextures": "0xff0 void", "request": "0x1cfcc CharaMakeRequest"},
+                                "iconTextures": "0xff0 void", "request": "0x1cfcc CharaMakeRequest",
+                                "mw": "0x310 u32"},  # what the MW buttons pick: 0 or 1
                      "methods": {"enableGroup": "0x2ba7fe0 void(CharaMakeGroup group, u32 enable, u32 mode)"},
-                     "functions": {"fillMouths": "0x2b8fe60 void(ObjArray<u32>* mouths)"}},
+                     # cAppear_Enter fills the lists; a value is offered when the player has its event flag (AddHairColor,
+                     # AddBodyColor: faceColors are the skin's, UnlockPlayerHair44...). The eyes are filled in it, the noses
+                     # and cheeks are not lists. fillHairs' flag is the seq's 0x320 bit 0: without it, hair 1 is offered
+                     "functions": {"fillMouths": "0x2b8fe60 void(ObjArray<u32>* mouths)",
+                                   "fillHairs": "0x2b8f150 void(ObjArray<u32>* hairs, u8* player, u32 flag)",
+                                   "fillHairColors": "0x2b8f4f0 void(ObjArray<u32>* hairColors, u8* player)",
+                                   "fillEyeColors": "0x2b8fb00 void(ObjArray<u32>* eyeColors, u8* player)",
+                                   "fillFaceColors": "0x2b90010 void(ObjArray<u32>* faceColors, u8* player)"}},
     # A row of buttons or a list, as enableGroup turns them on and off
     "CharaMakeGroup": {"enum": "u32", "values": {"faceColor": 0, "hair": 1, "hairColor": 2, "eye": 3, "eyeColor": 4, "nose": 5,
                                                  "mouth": 6, "cheekColor": 7, "cheek": 8, "mw": 9, "myDesign": 10}},
-    "CharaMakeRequest": {"size": 12, "fields": {"state": "0x0 s32", "item": "0x4 s32", "category": "0x8 s32"}},
+    "CharaMakeRequest": {"size": 12, "fields": {"state": "0x0 s32", "item": "0x4 s32", "category": "0x8 CharaMakeCategory"}},
+    # What a request is for: picked (state 3), cPlay_Exec (0x2ba4a00) writes that byte of the face. Not the groups' order
+    "CharaMakeCategory": {"enum": "s32", "values": {"none": -1, "faceColor": 0, "hair": 1, "hairColor": 2, "eye": 3,
+                                                    "eyeColor": 4, "nose": 5, "mouth": 6, "cheek": 7, "cheekColor": 8,
+                                                    "mw": 9, "myDesign": 10}},
     # What the maker edits: copied from and back to MenuSequences' state (+0x28, at +0x920); named by the control that shows it
     "CharaMakeFace": {"size": 12, "fields": {"hair": "0x0 u8", "hairColor": "0x1 u8", "eye": "0x2 u8", "eyeColor": "0x3 u8",
                                              "nose": "0x4 u8", "mouth": "0x5 u8", "cheek": "0x6 u8", "cheekColor": "0x7 u8",
@@ -126,7 +138,11 @@ FOUND = {
                                  "eyeColorList0": "0x688 AppScrollBtnListCtrl*", "hairColorList1": "0x690 AppScrollBtnListCtrl*",
                                  "eyeColorList1": "0x698 AppScrollBtnListCtrl*"}},
     "CharaMakeParamMgr": {"instance": 0x4bf00a0, "size": 0x268,
-                          "fields": {"mouths": "0x38 Table*"}},  # CharaMakeMouthTypeParam (its vtable, 0x4827980)
+                          # The CharaMake*Param tables, by their vtables: HairStyle, HairColor, SkinColor, EyeColor,
+                          # NoseType, EyeType, MouthType, CheekType
+                          "fields": {"hairs": "0x8 Table*", "hairColors": "0x10 Table*", "skinColors": "0x18 Table*",
+                                     "eyeColors": "0x20 Table*", "noses": "0x28 Table*", "eyes": "0x30 Table*",
+                                     "mouths": "0x38 Table*", "cheeks": "0x40 Table*"}},
     "CharaMakeIconCtrl": {"fields": {"textures": "0x208 void*", "parts": "0x228 CharaMakeIconPart[7]"},
                           "methods": {"render": "0x2fc37ac void(CharaMakeFace* face)",
                                       "moveFrom": "0x2fc3ff0 void(CharaMakeIconCtrl* other, CharaMakeFace* face)",

@@ -139,11 +139,11 @@ it found, also to one of them:
 
 ```lua
 local types = require("@acnh").define({
-    CharaMakeSeq = { fields = { unk310 = "0x310 u32" } }, -- what the maker copies from MenuSequences' state
+    CharaMakeSeq = { fields = { flags320 = "0x320 u8" } }, -- bit 0 is from MenuSequences' state
 })
 
 types.CharaMakeSeq.enterAppear:after(function(seq)
-    print(seq.name:text(), seq.player, seq.face.mouth, seq.unk310)
+    print(seq.name:text(), seq.player, seq.face.mouth, seq.flags320)
 end)
 ```
 
