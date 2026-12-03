@@ -106,7 +106,26 @@ FOUND = {
                                              "hemisphere": "0x65204 Hemisphere"},
             "methods": {"weather": "0x986724 WeatherKind()", "weatherAt": "0x9868d0 WeatherKind(u8 hour)",
                         "patternOn": "0x98d9f0 WeatherPattern(SaveWeather* days, CalendarTime* date)",
-                        "weatherOn": "0x98d8a8 WeatherKind(CalendarTime* date)"}},
+                        "weatherOn": "0x98d8a8 WeatherKind(CalendarTime* date)",
+                        "calendar": "0x98ae20 u8(u16 month, u16 day, CalendarKind kind)"}},
+    # calendar(month, day, kind): the SeasonCalendar's value of that day, of the hemisphere's column (kind's _N or _S).
+    # A row is of the days up to its Month and Day: snow is 1 from Nov 26 to Dec 10 and 2 to Feb 24 in the north
+    "CalendarKind": {"enum": "u32", "values": {"shop": 0, "bush": 1, "spWeather": 2, "cloud": 3, "snow": 4, "season": 5,
+                                               "weed": 6, "fog": 7, "sakura": 8}},
+    # apply: the day's work when the island loads (0x266aab0), the weather's days among it: days is how many since the
+    # save's last (0 for none), today the day now (from 5 AM), last the save's
+    "DayChange": {"size": 0x30, "fields": {"days": "0x0 s64", "today": "0x10 CalendarTime", "last": "0x18 CalendarTime"},
+                  "functions": {"apply": "0x266dba0 void(DayChange* change)"}},
+    # write: a save, on the thread that asks for it (0x273d4c4 writes the files and commits them)
+    "SaveWriter": {"methods": {"write": "0x273d404 void(SaveRequest* request)"}},
+    "SaveRequest": {"fields": {"flags": "0x0 u64"}},
+    # The sound's triggers by name, played next frame: what SoundTriggerEmit adds (0xd832a8), an id of -1 for one not
+    # kept, at a position or (0, 0, 0)
+    "SoundMgr": {"instance": 0x59e2a30, "fields": {"triggers": "0x3048 SoundTrigger*", "triggerRoom": "0x3050 s32",
+                                                   "triggerStart": "0x3054 s32", "triggerCount": "0x3058 s32"}},
+    "SoundTrigger": {"size": 0xa0, "fields": {"id": "0x0 s32", "position": "0x4 vec3", "name": "0x10 TextBuffer"}},
+    "TextBuffer": {"size": 0x10, "fields": {"text": "0x0 ptr", "length": "0x8 s32", "room": "0xc s32"},
+                   "methods": {"set": "0x37d1670 u32(cstr text, s32 length)"}},
     # pick: a day's pattern from UniqId and the date, by the hemisphere's rates; events: festivals' own (EventDay00,
     # EventDay04). Each new day picks tomorrow's with it (0x27da85c): replaced, it sets the days to come; days already
     # in the save stay. ReserveWeatherPattern (52 for none) is today's once, set by SetWeatherPattern
