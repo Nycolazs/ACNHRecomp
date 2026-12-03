@@ -150,8 +150,8 @@ bool read_player_pad(int index, PadState& p);
 void rumble(float low_freq, float high_freq, uint32_t duration_ms);
 // The mouse as the console's touch screen (hle_hid.cpp): the left button held at (u, v), across the window (0..1).
 // The picture's place in the window comes from the present step (set_picture_box: x, y, w, h in 0..1), so a click
-// on the bars touches nothing.
-void set_mouse_touch(bool down, float u, float v);
+// on the bars touches nothing. `hovers`: its moves reach the game too (not while the settings screen is open).
+void set_mouse_touch(bool down, float u, float v, bool hovers);
 // A finger on it (Android), one at a time; it hovers nothing. Touches reach the game in order, also several between two
 // of its samples (finger_queue.h): each its start, the last of its moves each frame, and its end. Not all do: one that
 // ended over half a second before the game could see it does not, all but one that ended in a stall do not, nor do

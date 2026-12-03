@@ -750,7 +750,7 @@ bool touch_point(float u, float v, int32_t& px, int32_t& py) {
 }
 }  // namespace
 
-void set_mouse_touch(bool down, float u, float v) {
+void set_mouse_touch(bool down, float u, float v, bool hovers) {
     std::lock_guard lk(g_touch_lock);
     int32_t px, py;
     const bool inside = touch_point(u, v, px, py);
@@ -759,9 +759,10 @@ void set_mouse_touch(bool down, float u, float v) {
         g_mouse = {true, px, py};
     } else {
         g_mouse.down = false;
-        // A move of a couple of pixels or more: a resting mouse, or one outside the picture, hovers nothing.
+        // A move of a couple of pixels or more: a resting mouse, or one outside the picture, hovers nothing. Without
+        // `hovers` (the settings screen has the mouse) it is followed but not counted, so the game's cursor stays.
         int dx = px - g_hover.x, dy = py - g_hover.y;
-        if (inside && dx * dx + dy * dy >= 4) g_hover = {px, py, g_hover.moves + 1};
+        if (inside && dx * dx + dy * dy >= 4) g_hover = {px, py, g_hover.moves + (hovers ? 1 : 0)};
     }
 }
 
