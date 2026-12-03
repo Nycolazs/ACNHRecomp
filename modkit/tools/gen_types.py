@@ -232,8 +232,9 @@ FOUND = {
                                  "init": "0x1b0b8d4 void(SaveItemName* item, void* loader)",
                                  "make": "0x1b0bafc void(SaveItemName* item, void* loader)"}},
     "TextForm": {"size": 0x1e0, "fields": {"text": "0x8 char16*", "capacity": "0x10 u32"}},
-    # canPickUp: false for a visitor and some kinds of item (0x2326c14); pickUpPressed: the player's pressedActions.pickUp;
-    # other: the player's second item at 0x1ea0, that some of the time is shown in its place (0x226af00 calls it)
+    # canPickUp: false for a visitor and some kinds of item (0x2326c14); pickUpPressed: the player's pressedActions.pickUp,
+    # false on every call seen (the press picks up, or says the pockets are full, before it); other: the player's second
+    # item at 0x1ea0, that some of the time is shown in its place (0x226af00 calls it)
     "ItemBalloon": {"methods": {"show": "0x2ddbacc void(SaveItemName* item, PlayerIndex* player, bool canPickUp, "
                                          "bool pickUpPressed, SaveItemName* other)"}},
     "NameWindow": {"methods": {"show": "0x3011440 void(NameWindowItem* shown)"}},  # what the cursor is on
@@ -258,10 +259,12 @@ FOUND = {
     "TalkMgr": {"instance": 0x523ec08, "size": 0x89a0, "fields": {"message": "0x8 TalkMessage"}},
     # The part of an actor that talks, at an offset of its own in each class (the player's 0x1a10, a villager's
     # 0x189d8): no way back to the actor, so TalkMessage:speakerActor finds it. The message's "in" (0x1af9d74) puts
-    # the window by it. A message's listener is the player's: whose message it is comes from its player (0x1b04544)
-    "Talker": {"vtable": 0x493e560},
+    # the window by it. A message's owner is the talker whose conversation it is (a villager's, in one with them):
+    # whose message it is comes from its player (0x1b04544). player: the one in its conversation (a player's own index
+    # on theirs; not set by a passing remark), 0xff out of one
+    "Talker": {"vtable": 0x493e560, "fields": {"player": "0xc u8"}},
     "TalkMessage": {
-        "fields": {"context": "0x20 TalkContext*", "speaker": "0xc0 Talker*", "listener": "0xb8 Talker*", "bank": "0x2480 SafeString", "label": "0x24f0 SafeString",
+        "fields": {"context": "0x20 TalkContext*", "speaker": "0xc0 Talker*", "owner": "0xb8 Talker*", "bank": "0x2480 SafeString", "label": "0x24f0 SafeString",
                    "text": "0x28 MessageText*", "stateMachine": "0x40 StateMachine", "choiceOpens": "0xac bool",
                    "delay": "0x2464 s32", "goOn": "0x2476 bool", "hasChoices": "0x2478 bool", "endsNow": "0x247c bool"},
         "states": {i: (name, [f"{at:x}" for at in functions]) for i, (name, functions) in enumerate({
@@ -308,7 +311,8 @@ FOUND = {
                              "add": "0x257af90 void(PlayerIndex* player, u32 bells)",
                              "capacity": "0x257b6f0 u32(PlayerIndex* player, u32 reservedSlots)",  # of bells it takes
                              "slotsAfterPaying": "0x2579fe0 u32(PlayerIndex* player, u32 bells, u32 tickets)"}},
-    "ShopBuyTailorSeq": {"methods": {"checkOut": "0x311d3b0 void(bool)"}},
+    # wears: yes to "Do you want to wear what you picked out?" (DIALOG_Msg 2005; 0x31141cc)
+    "ShopBuyTailorSeq": {"methods": {"checkOut": "0x311d3b0 void(bool wears)"}},
     "Savings": {"functions": {"total": "0x257f8b0 u32(PlayerIndex* player)",
                               "deposit": "0x257f9f0 void(PlayerIndex* player, u32 bells)",  # out of nowhere, to 999999999
                               "withdraw": "0x257fb30 void(PlayerIndex* player, u32 bells)"}},
