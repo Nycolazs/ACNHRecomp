@@ -46,8 +46,8 @@ void IsNetworkAvailable(CPU& c) {
     if (up != last) {  // each change, with why: the gate the game sees before anything online
         last = up;
         nx_time_refresh_shared_clocks();  // the network clock follows the online state (svc_time.cpp)
-        log("nifm: network %s (Nextendo mode %d, signed in %d, version %s ok %d)", up ? "available" : "unavailable",
-            int(nextendo::is_nextendo()), int(nextendo::signed_in()), nextendo::game_version_string().c_str(),
+        log("nifm: network %s (online mode %d, signed in %d, version %s ok %d)", up ? "available" : "unavailable",
+            int(!nextendo::is_local()), int(nextendo::signed_in()), nextendo::game_version_string().c_str(),
             int(nextendo::version_ok_for_nextendo()));
     }
     c.x[0] = up ? 1 : 0;
@@ -122,7 +122,7 @@ void show_error(CPU& c) {
     }
     // Online errors (2306-xxxx, 2618-xxxx): the Nextendo wiki's error pages explain them by code.
     log("nn::err::%s(%#llx)%s", hle_current_name(), (unsigned long long)code,
-        nextendo::is_nextendo() ? (nextendo::signed_in() ? " [Nextendo signed in]" : " [Nextendo not signed in]") : "");
+        nextendo::is_local() ? "" : nextendo::signed_in() ? " [online signed in]" : " [online not signed in]");
     if (std::strstr(hle_current_name(), "ShowErrorENS_6Result") && (code & 0x1ff) == 219)
         online_error(result_code_text(uint32_t(code)));  // the same, given as a Result alone
     if (std::strstr(hle_current_name(), "9ErrorCode")) online_error(error_code_text(uint32_t(code), uint32_t(code >> 32)));

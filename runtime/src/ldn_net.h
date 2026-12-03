@@ -122,8 +122,8 @@ inline bool wait_socket(sock_t s, bool write, int ms) {
 
 // connect() that gives up after ms, as an unreachable address would take long. error: why it failed (-1: no answer
 // in time).
-inline sock_t connect_within(const sockaddr_in& a, int ms, int* error = nullptr) {
-    const sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+inline sock_t connect_within(const sockaddr* a, socklen_t alen, int ms, int* error = nullptr) {
+    const sock_t s = socket(a->sa_family, SOCK_STREAM, 0);
     if (s == kBadSock) {
         if (error) *error = sock_error();
         return kBadSock;
@@ -131,7 +131,7 @@ inline sock_t connect_within(const sockaddr_in& a, int ms, int* error = nullptr)
     no_sigpipe(s);
     set_nonblocking(s, true);
     int err = 0;
-    if (connect(s, reinterpret_cast<const sockaddr*>(&a), sizeof a)) {
+    if (connect(s, a, alen)) {
         err = sock_error();
 #ifdef _WIN32
         if (err == WSAEWOULDBLOCK) err = 0;
@@ -150,6 +150,9 @@ inline sock_t connect_within(const sockaddr_in& a, int ms, int* error = nullptr)
     }
     set_nonblocking(s, false);
     return s;
+}
+inline sock_t connect_within(const sockaddr_in& a, int ms, int* error = nullptr) {
+    return connect_within(reinterpret_cast<const sockaddr*>(&a), sizeof a, ms, error);
 }
 
 inline bool resolve(const std::string& host, uint16_t port, sockaddr_in& out) {

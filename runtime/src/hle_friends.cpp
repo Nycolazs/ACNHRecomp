@@ -10,6 +10,7 @@
 
 #include "kernel.h"
 #include "nextendo.h"
+#include "rustendo.h"
 #include "types/friends.h"
 
 namespace nx {
@@ -53,7 +54,10 @@ void AsyncGetSystemEvent(CPU& c) {
 
 // The id this friend's game announces, which ACNH matches against: their baasUserID only when ours is known too (both
 // sides are then linked to a console and announce it); otherwise every Nextendo client announces its pid.
-uint64_t friend_id(const nextendo::Friend& f) { return f.nsa && nextendo::account().nsa ? f.nsa : f.pid; }
+uint64_t friend_id(const nextendo::Friend& f) {
+    if (rustendo::active()) return f.pid;  // as network_service_account_id(): the NEX pid on Rustendo
+    return f.nsa && nextendo::account().nsa ? f.nsa : f.pid;
+}
 
 bool same_game(const nextendo::Friend& f) {
     return f.status != kOffline && std::strtoull(f.app_id.c_str(), nullptr, 16) == nextendo::kAcnhTitleId;

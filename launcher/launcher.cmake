@@ -21,6 +21,7 @@ add_executable(acnhrecomp_launcher WIN32
     launcher/cpu_check.cpp launcher/prepare_job.cpp
     runtime/src/ldn_lan.cpp
     runtime/src/nextendo.cpp
+    runtime/src/rustendo.cpp
     runtime/src/nextendo_http.cpp
     launcher/save_log_stub.cpp
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp

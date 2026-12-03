@@ -122,9 +122,10 @@ using Clock = std::chrono::steady_clock;
 // generation: the number may be given out again, this object never is, so a call that began before a Close can tell.
 // A datagram socket never blocks on the host: the waits are ours (wait_ready), and end soon after a Close.
 struct Host {
-    Host(sock_t sock, int t) : s(sock), type(t) {}
+    Host(sock_t sock, int t, bool dual) : s(sock), type(t), v6(dual) {}
     sock_t s;  // Bind may change it, under g_mu, with no other call in progress
     const int type;
+    const bool v6;  // a dual-stack IPv6 host socket (dual_stack())
     int calls = 0;                     // in progress, under g_mu
     std::atomic<bool> closed{false};   // by the game, under g_mu; a call still in progress ends with EBADF
     std::atomic<bool> nonblock{false};  // as the game asked
@@ -320,6 +321,79 @@ void write_sockaddr(uint64_t addr, uint64_t plen, const sockaddr_in& in) {
     if (len) *len = sizeof sa;
 }
 
+// ---- IPv6 servers ----------------------------------------------------------------------------------------------
+//
+// The Switch speaks IPv4 only. When the Rustendo server's address is IPv6 (a host with no public IPv4, as behind
+// CGNAT), the game is given a placeholder IPv4 for it from 198.18.0.0/15 (reserved for benchmarking, so never a real
+// peer), and host sockets are dual-stack IPv6 ones: a placeholder becomes the real address on the way out, IPv4 peers
+// travel as ::ffff:a.b.c.d, and an IPv6 peer that answers comes back as its placeholder. With an IPv4 server nothing
+// changes: plain IPv4 sockets, as before.
+
+bool dual_stack() {
+    static const bool on = nextendo::server_ip().find(':') != std::string::npos ||
+                           nextendo::nat_ip().find(':') != std::string::npos;
+    return on;
+}
+
+constexpr uint32_t kPlaceholderNet = 0xC6120000u, kPlaceholderMask = 0xFFFE0000u;  // 198.18.0.0/15, host order
+std::mutex g_v6_mu;
+std::vector<in6_addr> g_v6;  // placeholder kPlaceholderNet + k + 1 -> g_v6[k]
+
+uint32_t placeholder_for(const in6_addr& a) {  // network order
+    std::lock_guard lk(g_v6_mu);
+    size_t k = 0;
+    while (k < g_v6.size() && std::memcmp(&g_v6[k], &a, sizeof a) != 0) k++;
+    if (k == g_v6.size()) g_v6.push_back(a);
+    return htonl(kPlaceholderNet + uint32_t(k) + 1);
+}
+
+bool real_v6(uint32_t ip_be, in6_addr& out) {
+    const uint32_t ip = ntohl(ip_be);
+    if ((ip & kPlaceholderMask) != kPlaceholderNet) return false;
+    std::lock_guard lk(g_v6_mu);
+    const uint32_t k = ip - kPlaceholderNet - 1;
+    if (k >= g_v6.size()) return false;
+    out = g_v6[k];
+    return true;
+}
+
+// The guest's address as the host socket takes it.
+socklen_t to_host(const Host& h, const sockaddr_in& in, sockaddr_storage& out) {
+    std::memset(&out, 0, sizeof out);
+    if (!h.v6) {
+        std::memcpy(&out, &in, sizeof in);
+        return sizeof in;
+    }
+    auto& a = reinterpret_cast<sockaddr_in6&>(out);
+    a.sin6_family = AF_INET6;
+    a.sin6_port = in.sin_port;
+    if (!real_v6(in.sin_addr.s_addr, a.sin6_addr) && in.sin_addr.s_addr != INADDR_ANY) {
+        uint8_t* b = reinterpret_cast<uint8_t*>(&a.sin6_addr);  // ::ffff:a.b.c.d
+        b[10] = b[11] = 0xFF;
+        std::memcpy(b + 12, &in.sin_addr.s_addr, 4);
+    }
+    return sizeof a;
+}
+
+// A host address as the guest sees it. False: not an address family the guest knows.
+bool from_host(const sockaddr_storage& ss, sockaddr_in& out) {
+    std::memset(&out, 0, sizeof out);
+    out.sin_family = AF_INET;
+    if (ss.ss_family == AF_INET) {
+        out = reinterpret_cast<const sockaddr_in&>(ss);
+        return true;
+    }
+    if (ss.ss_family != AF_INET6) return false;
+    const auto& a = reinterpret_cast<const sockaddr_in6&>(ss);
+    out.sin_port = a.sin6_port;
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(&a.sin6_addr);
+    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    static const uint8_t zero[16] = {};
+    if (std::memcmp(b, mapped, 12) == 0) std::memcpy(&out.sin_addr.s_addr, b + 12, 4);
+    else if (std::memcmp(b, zero, 16) != 0) out.sin_addr.s_addr = placeholder_for(a.sin6_addr);
+    return true;
+}
+
 // Guest memory for resolver results. kernel_alloc never frees and rounds to pages, so one arena is cut into slots.
 // shortcut: a slot is reused after kSlots lookups, so a result held past that many resolves is overwritten; give
 // FreeAddrInfo a real allocator if a game ever keeps results that long.
@@ -339,7 +413,10 @@ uint64_t resolver_slot() {
 bool resolve_host(const std::string& host, uint32_t& ip_be) {
     std::string redirected;
     if (nextendo::redirect_host(host, redirected)) {
-        ip_be = inet_addr(redirected.c_str());
+        in6_addr v6{};
+        ip_be = redirected.find(':') != std::string::npos && inet_pton(AF_INET6, redirected.c_str(), &v6) == 1
+                    ? placeholder_for(v6)
+                    : inet_addr(redirected.c_str());
         nextendo::remember_sni(ip_be, host);
         log("hostnet: %s -> %s (Nextendo)", host.c_str(), redirected.c_str());
         return true;
@@ -414,7 +491,17 @@ void hostnet_Socket(CPU& c) {
     net_init();
     const int type = int(c.x[1]) & 0xFF;
     if (type != kSockStream && type != kSockDgram) return ret(c, fail(kEPROTONOSUPPORT));
-    sock_t s = ::socket(AF_INET, type == kSockStream ? SOCK_STREAM : SOCK_DGRAM, 0);
+    const int st = type == kSockStream ? SOCK_STREAM : SOCK_DGRAM;
+    sock_t s = dual_stack() ? ::socket(AF_INET6, st, 0) : kBadSock;
+    if (s != kBadSock) {
+        int off = 0;
+        if (setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&off), sizeof off) != 0) {
+            sock_close(s);
+            s = kBadSock;
+        }
+    }
+    const bool v6 = s != kBadSock;
+    if (!v6) s = ::socket(AF_INET, st, 0);  // an IPv4 server, or a host without IPv6
     if (s == kBadSock) return ret(c, host_fail());
     no_sigpipe(s);
 #ifdef _WIN32
@@ -426,7 +513,7 @@ void hostnet_Socket(CPU& c) {
         WSAIoctl(s, _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr);
     }
 #endif
-    const auto h = std::make_shared<Host>(s, type);
+    const auto h = std::make_shared<Host>(s, type, v6);
     if (type == kSockDgram) {
         set_nonblocking(s, true);
         h->udp = std::make_shared<UdpStats>();
@@ -453,9 +540,10 @@ constexpr auto kKeepFor = std::chrono::seconds(3);
 constexpr int kMaxKept = 16;
 
 sockaddr_in local_name(sock_t s) {  // zeros when it has none
+    sockaddr_storage host{};
+    socklen_t l = sizeof host;
     sockaddr_in me{};
-    socklen_t l = sizeof me;
-    if (getsockname(s, reinterpret_cast<sockaddr*>(&me), &l) != 0) return sockaddr_in{};
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&host), &l) != 0 || !from_host(host, me)) return sockaddr_in{};
     return me;
 }
 
@@ -488,7 +576,7 @@ bool start_expiring() {  // g_mu held; false: nothing would close them
 }
 
 void retire(const std::shared_ptr<Host>& h, const sockaddr_in& me) {  // g_mu held
-    sockaddr_in peer{};
+    sockaddr_storage peer{};
     socklen_t l = sizeof peer;
     const uint16_t port = ntohs(me.sin_port);
     const bool connected = getpeername(h->s, reinterpret_cast<sockaddr*>(&peer), &l) == 0;  // a real teardown
@@ -671,7 +759,9 @@ void hostnet_Bind(CPU& c) {
         return ret(c, 0);
     }
     if (h->closed) return ret(c, fail(kEBADF));
-    if (bind(h->s, reinterpret_cast<sockaddr*>(&in), sizeof in) != 0) return ret(c, call_fail(*h));
+    sockaddr_storage host;
+    const socklen_t hl = to_host(*h, in, host);
+    if (bind(h->s, reinterpret_cast<sockaddr*>(&host), hl) != 0) return ret(c, call_fail(*h));
     ret(c, 0);
 }
 
@@ -686,7 +776,9 @@ void hostnet_Connect(CPU& c) {
     if (!h) return ret(c, fail(kEBADF));
     sockaddr_in in;
     if (!read_sockaddr(c.x[1], c.x[2], in)) return ret(c, fail(kEINVAL));
-    if (connect(h->s, reinterpret_cast<sockaddr*>(&in), sizeof in) == 0) {
+    sockaddr_storage host;
+    const socklen_t hl = to_host(*h, in, host);
+    if (connect(h->s, reinterpret_cast<sockaddr*>(&host), hl) == 0) {
         h->peer = ntohl(in.sin_addr.s_addr);
         return ret(c, 0);
     }
@@ -721,11 +813,13 @@ int64_t do_send(int fd, uint64_t buf, uint64_t n, int flags, uint64_t to, uint64
     if (would_block(*h, flags, true)) return fail(kEAGAIN);
     sockaddr_in in;
     const bool has_to = to && read_sockaddr(to, tolen, in);
+    sockaddr_storage host;
+    const socklen_t hl = has_to ? to_host(*h, in, host) : 0;
     const auto start = Clock::now();
     for (;;) {
         if (h->closed) return fail(kEBADF);
         const int r = has_to ? int(sendto(h->s, reinterpret_cast<const char*>(buf), int(n), MSG_NOSIGNAL,
-                                          reinterpret_cast<sockaddr*>(&in), sizeof in))
+                                          reinterpret_cast<sockaddr*>(&host), hl))
                              : int(send(h->s, reinterpret_cast<const char*>(buf), int(n), MSG_NOSIGNAL));
         const int64_t res = r < 0 ? call_fail(*h) : r;
         if (h->type == kSockDgram && r < 0 && t_errno == kEAGAIN) {
@@ -750,10 +844,12 @@ int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint
     const auto start = Clock::now();
     for (;;) {
         if (h->closed) return fail(kEBADF);
-        sockaddr_in in{};
-        socklen_t inlen = sizeof in;
+        sockaddr_storage host{};
+        socklen_t inlen = sizeof host;
         const int r = int(recvfrom(h->s, reinterpret_cast<char*>(buf), int(n), host_flags,
-                                   reinterpret_cast<sockaddr*>(&in), &inlen));
+                                   reinterpret_cast<sockaddr*>(&host), &inlen));
+        sockaddr_in in{};
+        const bool ipv4_source = r >= 0 && inlen > 0 && from_host(host, in);
         int64_t res = r;
 #ifdef _WIN32
         // A datagram bigger than the buffer: Windows fails, the Switch (BSD) truncates.
@@ -765,7 +861,6 @@ int64_t do_recv(int fd, uint64_t buf, uint64_t n, int flags, uint64_t from, uint
             if (!wait_datagram(*h, flags, false, start)) return -1;
             continue;
         }
-        const bool ipv4_source = inlen >= sizeof(sockaddr_in) && in.sin_family == AF_INET;
         if (h->udp && !(flags & kMsgPeek))
             h->udp->received(ipv4_source ? ntohl(in.sin_addr.s_addr) : h->peer.load(),
                              reinterpret_cast<const void*>(buf), res);
@@ -936,9 +1031,11 @@ void hostnet_GetSockOpt(CPU& c) {
 void hostnet_GetSockName(CPU& c) {
     const Call h(int(c.x[0]));
     if (!h) return ret(c, fail(kEBADF));
+    sockaddr_storage host{};
+    socklen_t l = sizeof host;
+    if (getsockname(h->s, reinterpret_cast<sockaddr*>(&host), &l) != 0) return ret(c, call_fail(*h));
     sockaddr_in in{};
-    socklen_t l = sizeof in;
-    if (getsockname(h->s, reinterpret_cast<sockaddr*>(&in), &l) != 0) return ret(c, call_fail(*h));
+    from_host(host, in);
     write_sockaddr(c.x[1], c.x[2], in);
     ret(c, 0);
 }
@@ -946,9 +1043,11 @@ void hostnet_GetSockName(CPU& c) {
 void hostnet_GetPeerName(CPU& c) {
     const Call h(int(c.x[0]));
     if (!h) return ret(c, fail(kEBADF));
+    sockaddr_storage host{};
+    socklen_t l = sizeof host;
+    if (getpeername(h->s, reinterpret_cast<sockaddr*>(&host), &l) != 0) return ret(c, call_fail(*h));
     sockaddr_in in{};
-    socklen_t l = sizeof in;
-    if (getpeername(h->s, reinterpret_cast<sockaddr*>(&in), &l) != 0) return ret(c, call_fail(*h));
+    from_host(host, in);
     write_sockaddr(c.x[1], c.x[2], in);
     ret(c, 0);
 }
@@ -1034,15 +1133,15 @@ bool hostnet_is_nonblocking(int guest_fd) {
     return h && h->nonblock;
 }
 
-uint32_t hostnet_local_ip() {
-    // The interface the host would use to reach Nextendo: connect a UDP socket (sends nothing) and read its address.
-    net_init();
+namespace {
+// The interface the host would use to reach `target`: connect a UDP socket (sends nothing) and read its address.
+uint32_t interface_ip_toward(const char* target) {
     sock_t s = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (s == kBadSock) return 0;
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(443);
-    to.sin_addr.s_addr = inet_addr(nextendo::server_ip().c_str());
+    to.sin_addr.s_addr = inet_addr(target);
     sockaddr_in me{};
     socklen_t l = sizeof me;
     uint32_t ip = 0;
@@ -1050,6 +1149,19 @@ uint32_t hostnet_local_ip() {
         getsockname(s, reinterpret_cast<sockaddr*>(&me), &l) == 0)
         ip = me.sin_addr.s_addr;
     sock_close(s);
+    return ip;
+}
+}  // namespace
+
+uint32_t hostnet_local_ip() {
+    net_init();
+    const std::string server = nextendo::server_ip();
+    // An IPv6 server says nothing about the IPv4 interface Pia reports: ask toward the internet instead.
+    const uint32_t ip = interface_ip_toward(server.find(':') != std::string::npos ? "8.8.8.8" : server.c_str());
+    // A server on this computer (Rustendo on 127.0.0.1) would make the console's address loopback, which Pia never
+    // reports as its own (no ReplaceURL, so visitors get no port): use the LAN interface instead. Sends nothing.
+    if ((ip & 0xFF) == 127)
+        if (const uint32_t lan = interface_ip_toward("8.8.8.8")) return lan;
     return ip;
 }
 

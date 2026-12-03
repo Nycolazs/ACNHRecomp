@@ -11,6 +11,8 @@
 #include <string>
 #include <ctime>
 
+#include "rustendo.h"
+
 #include <mbedtls/base64.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
@@ -118,6 +120,7 @@ bool load_key() {
 
 std::string baas_id_token(const std::string& display_version) {
     const Account a = account();
+    if (rustendo::active()) return a.signed_in ? a.nex_token : std::string();  // signed by the server (rustendo.h)
     if (!a.signed_in || a.nex_token.empty()) return {};
     std::lock_guard lk(g_mu);
     if (!load_key()) return {};
