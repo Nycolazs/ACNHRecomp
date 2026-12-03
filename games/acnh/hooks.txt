@@ -9,6 +9,7 @@
 27d4c0  # nn::ui2d::Pane::Calculate entry (x0 = pane): layout root and full-screen panes at other aspects (nvn_ultrawide.cpp)
 37e5b5c  # sead::OrthoProjection::doUpdateMatrix entry (x0 = this): the 2D UI's projection over the whole screen (nvn_ultrawide.cpp)
 37e5958  # sead::PerspectiveProjection::doUpdateMatrix entry (x0 = this): wider/taller screen (nvn_ultrawide.cpp)
+37e572c  # sead::Projection::project before its epilogue (x20 = this, x19 = dst): temporal AA's jitter out (nvn_ultrawide.cpp)
 6d659c  # job worker's Havok thread registration (main+6d6514): skip it while the Phive singleton is half built
 31c3f98  # guiTouchManager::update (main+31c3b50) before its hit tests: window buttons kept reachable (pointer.cpp)
 3c48c60  # focus manager input (main+3c48c60): a click on a list item focuses it and presses A (pointer.cpp)
