@@ -101,12 +101,30 @@ FOUND = {
                                            "minute": "0x5 u8", "second": "0x6 u8"}},  # nn::time's
     # The character maker. Its icons' builder (0x2b9d7d0) gives each icon iconTextures and resets its parts; cAppear_Enter
     # fills mouths (fillMouths); a request is what the page asks the sequence for, reset to -1
-    "CharaMakeSeq": {"fields": {"face": "0x314 CharaMakeFace", "mouths": "0xbc0 ObjArray<u32>", "iconTextures": "0xff0 void",
-                                "request": "0x1cfcc CharaMakeRequest"},
-                     "methods": {"enableGroup": "0x2ba7fe0 void(u32 group, u32 enable, u32 mode)"},  # a tab's buttons
+    # The value of each list or row of buttons: cAppear_Enter (0x2ba1460) shows the face's value as the one at its index
+    "CharaMakeSeq": {"fields": {"face": "0x314 CharaMakeFace", "hairs": "0x330 ObjArray<u32>", "hairColors": "0x650 ObjArray<u32>",
+                                "eyes": "0x770 ObjArray<u32>", "eyeColors": "0xad0 ObjArray<u32>", "cheeks": "0xbb0 u32[3]",
+                                "mouths": "0xbc0 ObjArray<u32>", "faceColors": "0xca0 ObjArray<u32>",
+                                "iconTextures": "0xff0 void", "request": "0x1cfcc CharaMakeRequest"},
+                     "methods": {"enableGroup": "0x2ba7fe0 void(CharaMakeGroup group, u32 enable, u32 mode)"},
                      "functions": {"fillMouths": "0x2b8fe60 void(ObjArray<u32>* mouths)"}},
+    # A row of buttons or a list, as enableGroup turns them on and off
+    "CharaMakeGroup": {"enum": "u32", "values": {"faceColor": 0, "hair": 1, "hairColor": 2, "eye": 3, "eyeColor": 4, "nose": 5,
+                                                 "mouth": 6, "cheekColor": 7, "cheek": 8, "mw": 9, "myDesign": 10}},
     "CharaMakeRequest": {"size": 12, "fields": {"state": "0x0 s32", "item": "0x4 s32", "category": "0x8 s32"}},
-    "CharaMakeFace": {"size": 12, "fields": {"mouth": "0x5 u8"}},
+    # What the maker edits: copied from and back to MenuSequences' state (+0x28, at +0x920); named by the control that shows it
+    "CharaMakeFace": {"size": 12, "fields": {"hair": "0x0 u8", "hairColor": "0x1 u8", "eye": "0x2 u8", "eyeColor": "0x3 u8",
+                                             "nose": "0x4 u8", "mouth": "0x5 u8", "cheek": "0x6 u8", "cheekColor": "0x7 u8",
+                                             "faceColor": "0x8 u8", "myDesign": "0xa u16"}},
+    # Its builders (0x2b95580, 0x2b9656c) find them by pane: the field's name is the pane's (L_BtnNose_00..02 is noses)
+    "CharaMakePage": {"fields": {"mwMan": "0x588 AppUniteBtnCtrl*", "mwWoman": "0x590 AppUniteBtnCtrl*",
+                                 "noses": "0x598 AppUniteBtnCtrl*[3]", "mouths": "0x5b0 AppUniteBtnCtrl*[4]",
+                                 "cheekColors": "0x5d0 AppUniteBtnCtrl*[2]", "cheeks": "0x5e0 AppUniteBtnCtrl*[3]",
+                                 "myDesigns": "0x5f8 AppUniteBtnCtrl*[2]", "ok": "0x608 AppUniteBtnCtrl*",
+                                 "faceColors": "0x610 AppUniteBtnCtrl*[12]", "eyeList": "0x670 AppScrollBtnListCtrl*",
+                                 "hairList": "0x678 AppScrollBtnListCtrl*", "hairColorList0": "0x680 AppScrollBtnListCtrl*",
+                                 "eyeColorList0": "0x688 AppScrollBtnListCtrl*", "hairColorList1": "0x690 AppScrollBtnListCtrl*",
+                                 "eyeColorList1": "0x698 AppScrollBtnListCtrl*"}},
     "CharaMakeParamMgr": {"instance": 0x4bf00a0, "size": 0x268,
                           "fields": {"mouths": "0x38 Table*"}},  # CharaMakeMouthTypeParam (its vtable, 0x4827980)
     "CharaMakeIconCtrl": {"fields": {"textures": "0x208 void*", "parts": "0x228 CharaMakeIconPart[7]"},
