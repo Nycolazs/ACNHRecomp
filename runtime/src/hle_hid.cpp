@@ -42,6 +42,7 @@ struct Scripted {
     uint64_t frame;
     uint64_t buttons;
     int32_t lx = 0, ly = 0;  // left stick (LUp, LDown, LLeft, LRight): full tilt
+    int32_t ry = 0;          // right stick (RUp, RDown): the camera's tilt
     bool touch = false;      // T<x>x<y>: a touch at that point of the 1280x720 screen
     bool move = false;       // M<x>x<y>: the mouse moves to that point
     int32_t tx = 0, ty = 0;
@@ -65,6 +66,8 @@ std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
             if (b == "LDown") sc.ly = -kStickMax;
             if (b == "LLeft") sc.lx = -kStickMax;
             if (b == "LRight") sc.lx = kStickMax;
+            if (b == "RUp") sc.ry = kStickMax;
+            if (b == "RDown") sc.ry = -kStickMax;
             if (b.size() > 1 && b[0] == 'T' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.touch = true;
             if (b.size() > 1 && b[0] == 'M' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.move = true;
             v.push_back(sc);
@@ -155,10 +158,11 @@ PadState read() {
     read_pad(p);
     bool stick = false;  // after the pad: the script's stick wins while it holds it; LUp with LLeft is a diagonal
     for (const auto& s : script)
-        if ((s.lx || s.ly) && g_frame >= s.frame && g_frame < s.frame + 8) {
-            if (!stick) p.lx = p.ly = 0, stick = true;
+        if ((s.lx || s.ly || s.ry) && g_frame >= s.frame && g_frame < s.frame + 8) {
+            if (!stick) p.lx = p.ly = p.ry = 0, stick = true;
             if (s.lx) p.lx = s.lx;
             if (s.ly) p.ly = s.ly;
+            if (s.ry) p.ry = s.ry;
         }
     stick_buttons(p);
     return p;
