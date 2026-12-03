@@ -124,6 +124,20 @@ FOUND = {
     "SoundMgr": {"instance": 0x59e2a30, "fields": {"triggers": "0x3048 SoundTrigger*", "triggerRoom": "0x3050 s32",
                                                    "triggerStart": "0x3054 s32", "triggerCount": "0x3058 s32"}},
     "SoundTrigger": {"size": 0xa0, "fields": {"id": "0x0 s32", "position": "0x4 vec3", "name": "0x10 TextBuffer"}},
+    # land: an item that falls lands (0x10f0c94): on the cells of the position, x and z from (p - 2.5) / 5 made even, the
+    # field's items set as the game sets them (0x10f3880), seen at once. state 2 is a drop that is done; it is 0 after
+    "ItemDrop": {"size": 0x14, "fields": {"state": "0x8 s32", "item": "0xc SaveItemName"},
+                 "methods": {"land": "0x10f0c94 void(DropAt* at)"}},
+    "DropAt": {"size": 0x14, "fields": {"position": "0x8 vec3"}},
+    # measure: the cells an item takes, from its own (min, max: 0, 0 for one space of 2 x 2 cells), as it is set
+    "ItemArea": {"size": 0x28, "fields": {"minX": "0x10 s32", "minZ": "0x14 s32", "maxX": "0x20 s32", "maxZ": "0x24 s32"},
+                 "methods": {"measure": "0x11e5518 void(SaveItemName* item)"}},
+    # The field's items: its layers' cells are the save's (MainField.ItemLayer0's ItemArray[x][z] on the island), from
+    # origin (0, 32 there) of the field's cells
+    "FieldItemMgr": {"instance": 0x509d040, "fields": {"field": "0x1f8 FieldItems*"}},
+    "FieldItems": {"fields": {"layers": "0xc8 FieldItemSlot[8]"}},
+    "FieldItemSlot": {"size": 0x10, "fields": {"layer": "0x8 FieldItemLayer*"}},
+    "FieldItemLayer": {"fields": {"originX": "0x10 s32", "originZ": "0x14 s32"}},
     "TextBuffer": {"size": 0x10, "fields": {"text": "0x0 ptr", "length": "0x8 s32", "room": "0xc s32"},
                    "methods": {"set": "0x37d1670 u32(cstr text, s32 length)"}},
     # pick: a day's pattern from UniqId and the date, by the hemisphere's rates; events: festivals' own (EventDay00,
