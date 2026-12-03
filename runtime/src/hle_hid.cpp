@@ -308,13 +308,28 @@ void GetKeyboardState(CPU& c) {
 const char* const kGetKeyCodeName =
     "_ZN2nn3hid10GetKeyCodeEPtiNS_4util10BitFlagSetILi32ENS0_16KeyboardModifierEEENS2_7BitPackIjNS0_14KeyboardLayoutEEE";
 
-// The SDK's own GetKeyCode, called through: only the time is noted.
+// What the PC's own layout typed at each key's last press (plat::key_pressed, plat::key_typed): kKnown | a UTF-16
+// unit, kKnown alone for nothing (a dead key, a combination that types nothing), 0 when the system was not asked (no
+// text input on, or a platform without it).
+constexpr uint32_t kKnown = 0x10000;
+std::atomic<uint32_t> g_typed[256];
+std::atomic<int> g_typed_key{-1};  // the last key pressed, whose text the system sends after it
+
+// The SDK's own GetKeyCode, called through. It maps with the layout of the game's language (ACNH 3.0.3 main+31e6374:
+// US for English), not the player's keyboard, so what the system typed replaces a character it gives: the player's
+// layout, AltGr and dead keys. Control characters (Enter, Backspace, Tab) are kept.
 void GetKeyCode(CPU& c) {
     g_keycode_ms = now_ms();
     if (!g_typing_known && !g_typing.exchange(true))
         log("hid: the game types with the keyboard: its keys no longer drive the pad");
     static const uint64_t real = find_symbol(kGetKeyCodeName);
+    const uint64_t out = c.x[0];
+    const uint32_t usage = uint32_t(c.x[1]);
     call(c, real);
+    if (usage >= 256 || !out) return;
+    const uint32_t typed = g_typed[usage];
+    const uint16_t sdk = ld<uint16_t>(out);
+    if (typed && (typed != kKnown || (sdk >= 0x20 && sdk != 0x7f))) st<uint16_t>(out, uint16_t(typed));
 }
 
 void zero(CPU& c) { c.x[0] = 0; }
@@ -681,6 +696,39 @@ void keyboard_text_entry(bool open) {
 }
 
 bool keyboard_state_known() { return g_typing_known; }
+
+namespace {
+constexpr uint32_t last_code_point(const char* utf8) {
+    size_t n = 0;
+    while (utf8[n]) n++;
+    size_t i = n - 1;
+    while (i > 0 && (uint8_t(utf8[i]) & 0xc0) == 0x80) i--;
+    const uint8_t lead = uint8_t(utf8[i]);
+    uint32_t cp = lead < 0x80 ? lead : lead < 0xe0 ? lead & 0x1f : lead < 0xf0 ? lead & 0x0f : lead & 0x07;
+    for (size_t j = i + 1; j < n; j++) cp = cp << 6 | (uint8_t(utf8[j]) & 0x3f);
+    return cp;
+}
+static_assert(last_code_point("?") == '?');
+static_assert(last_code_point("\xc3\xaa") == 0xea);         // ê
+static_assert(last_code_point("^x") == 'x');
+static_assert(last_code_point("\xe2\x82\xac") == 0x20ac);  // €
+static_assert(last_code_point("\xf0\x9f\x98\x80") == 0x1f600);
+}  // namespace
+
+void key_pressed(int usage, bool text_input) {
+    if (usage < 0 || usage >= 256) return g_typed_key = -1, void();
+    g_typed[usage] = text_input ? kKnown : 0;
+    g_typed_key = usage;
+}
+
+void key_typed(const char* utf8) {
+    const int usage = g_typed_key;
+    if (usage < 0 || !utf8 || !*utf8) return;
+    // shortcut: one UTF-16 unit per key: the last character of the text (a dead key then a letter it can't go on gives
+    // both), and none outside the BMP; enough for the game's font.
+    const uint32_t cp = last_code_point(utf8);
+    g_typed[usage] = kKnown | (cp < 0x10000 ? cp : 0);
+}
 
 // A position across the picture (0..1) on the touch screen, whose 1280x720 are the 16:9 UI in the picture's middle:
 // `size` of its pixels span 1 / `wider` of the picture.

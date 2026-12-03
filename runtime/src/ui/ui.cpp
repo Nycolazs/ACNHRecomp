@@ -776,6 +776,9 @@ void ui_event(const SDL_Event& e) {
             push(mod);
             Input sh{Input::Key, ImGuiMod_Shift, (e.key.mod & SDL_KMOD_SHIFT) != 0};
             push(sh);
+            // AltGr comes as Ctrl + Alt on Windows: without Alt, ImGui takes its characters for a Ctrl shortcut
+            Input alt{Input::Key, ImGuiMod_Alt, (e.key.mod & SDL_KMOD_ALT) != 0};
+            push(alt);
             break;
         }
         case SDL_EVENT_TEXT_INPUT: {

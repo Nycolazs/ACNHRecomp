@@ -176,6 +176,10 @@ bool keyboard_typing();
 // from then on, not the GetKeyCode guess (the game turns keys into characters whether its text entry is up or not).
 void keyboard_text_entry(bool open);
 bool keyboard_state_known();
+// The system's own text for the game's text entry (hle_hid.cpp GetKeyCode): each key press, whether text input was on
+// (its text then follows, if it types any), and the text, as UTF-8.
+void key_pressed(int usage, bool text_input);
+void key_typed(const char* utf8);
 // Keys that type a character (letters, digits, space, punctuation): the ones whose press tells typing from playing.
 inline bool key_types(int usage) { return (usage >= 4 && usage <= 39) || (usage >= 44 && usage <= 56); }
 // Touch controls to draw over the picture (touch_layout.cpp): circles at x, y (0..1
