@@ -789,6 +789,32 @@ function acnh.player()
     return nil
 end
 
+-- Sets the game's clock to { year, month, day, hour?, minute?, second? }: a later day loads the island again, from 5 AM
+-- for a new one; an earlier day keeps the island's until it loads
+function acnh.setTime(time)
+    local clock = types.GameClock.instance()
+    local request = clock.request
+    request.year, request.month, request.day = time.year, time.month, time.day
+    request.hour, request.minute, request.second = time.hour or 0, time.minute or 0, time.second or 0
+    clock.requested = true
+end
+
+-- Plays a sound of the game by its trigger's name ("CleanedTwinkle"), next frame, as SoundTriggerEmit does: at a
+-- position (a vector), or everywhere. False when its list is full
+function acnh.playSound(name, position)
+    local sound = types.SoundMgr.instance()
+    if not sound or not sound.triggers or sound.triggerCount >= sound.triggerRoom then
+        return false
+    end
+    local index = (sound.triggerStart + sound.triggerCount) % sound.triggerRoom
+    local trigger = types.SoundTrigger(sound.triggers._address + index * types.SoundTrigger.size)
+    trigger.id = -1
+    trigger.position = position or vector.zero
+    trigger.name:set(name, -1)
+    sound.triggerCount += 1
+    return true
+end
+
 local PLAYERS = 8
 
 -- An item, for as long as mem.temp's: by its UniqueID or Label of @acnh/tables' ItemParam, nil when there is none

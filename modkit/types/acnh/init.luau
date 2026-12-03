@@ -48,6 +48,8 @@ return (nil :: any) :: {
     actions: events.Actions,
     queries: events.Queries,
     stage: () -> string,
+    setTime: (time: { year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> (),
+    playSound: (name: string, position: vector?) -> boolean,
     utf16: (text: string) -> (number, number),
     is: (object: any, class: string) -> boolean,
     cast: (object: any) -> any,

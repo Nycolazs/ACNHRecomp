@@ -28,7 +28,7 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `game.settings(list)` | What the player can change while it plays, see below |
 | `overlay.window(title, f)`, `overlay.text(s)`, `overlay.button(label)`, `overlay.checkbox(label, on)`, `overlay.number(label, value, step)`, `overlay.integer(label, value)`, `overlay.input(label, text)`, `overlay.color(label, r, g, b, a)`, `overlay.section(label, f)` | A window, shown as long as it is called each frame; those with a value return what the user made it, and `f` runs while its section is open |
 | `require("@struct")` | Typed memory and functions, see below. A library with a part of its name that starts with `_` (`@acnh/_keyboard`) is only for the others |
-| `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language) (3.0.3) |
+| `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)` (3.0.3) |
 | `acnh.actions.ShopBuyDone`, `acnh.queries.ShopHasBellCount` | What the game's events do and ask, by its names: `run`, `start`, `ask` take hooks, `get(name)` and `set(name, value)` are their parameters |
 | `require("@acnh/tables")` | The parameter tables: `tables.ItemParam:find("UniqueID", 123).Price = 1`, `acnh.hash(text)` for `.hshCstringRef` |
 | `require("@acnh/ui")` | `pages`, `pageOf(sequence)`, `onSequence(f(sequence, name))`, `onCommands(class, f)`, `useItem(...)`, `bubble(player, text)`, `onMap(f)`, `texture(name)`, see below |
@@ -103,6 +103,27 @@ for _, villager in acnh.villagers() do
         print(`{villager.name} is at {villager:friendship(me)}`)
     end
 end
+```
+
+`acnh.setTime{ year = 2027, month = 7, day = 20, hour = 9 }` sets the clock: a later day loads the island again, from
+5 AM for a new one, and an earlier one keeps the island's day until it loads. A day's work is `types.DayChange.apply`,
+as the island loads (it can run more than once then), with `days` since the save's last; a save is
+`types.SaveWriter.write`, on the thread that asks for it, with `:before` and `:after` around its files.
+`types.Env.instance()` is the island's weather and calendar: `pattern`, `weather()`, `days` (yesterday's, today's
+and tomorrow's) and `calendar(month, day, kind)`, the `SeasonCalendar`'s value of the day for the island's hemisphere
+(`"snow"` is 1 or 2 from late November in the north). `acnh.playSound(name, position)` plays a sound trigger of the
+game's, as its events do, next frame: at `position` (a vector) or everywhere; call it on the main thread (`game.onFrame`, a
+hook of the frame's).
+
+```lua
+types.DayChange.apply:after(function(change)
+    if change.days > 0 then
+        print(`{change.days} days since the last time`)
+    end
+end)
+types.SaveWriter.write:after(function()
+    print("saved")
+end)
 ```
 
 Views are equal (`==`) when they are of the same object, but are not the same key of a table: `acnh.store()` is a table by
