@@ -108,6 +108,12 @@ struct Setting {
     std::atomic<double> value = 0;
 };
 
+// A mod's game.data as the host has it
+struct Data {
+    std::string text;     // as last loaded or saved
+    bool broken = false;  // it could not be read: kept as it is, not saved over
+};
+
 }  // namespace
 
 struct mk_state {
@@ -120,6 +126,7 @@ struct mk_state {
     Clock::time_point since;  // when `current`'s mod started to run
     std::deque<Load> loads;
     std::map<std::string, Load*> mods;  // as they are now
+    std::map<std::string, Data> data;   // their game.data, in the registry as "modkit.data:<mod>"
     std::vector<Callback> frame;
     std::deque<Hook> hooks;
     uint64_t arena = 0, arena_left = 0;
@@ -1180,6 +1187,233 @@ int mod_print(lua_State* L) {
     return 0;
 }
 
+// ---- game.data: JSON, its objects' keys in order so that the same table is the same text ----------------------
+
+constexpr int kDataDepth = 64;
+
+void json_string(std::string& out, const char* p, size_t n) {
+    out += '"';
+    for (size_t k = 0; k < n; k++) {
+        const auto c = static_cast<unsigned char>(p[k]);
+        if (c == '"' || c == '\\') out += '\\', out += char(c);
+        else if (c == '\n') out += "\\n";
+        else if (c < 0x20) {
+            char escaped[8];
+            std::snprintf(escaped, sizeof escaped, "\\u%04x", c);
+            out += escaped;
+        } else
+            out += char(c);
+    }
+    out += '"';
+}
+
+// The value at the top: a boolean, a finite number, a string, or a table of them with string keys or keys 1 to n
+bool encode(lua_State* L, std::string& out, int depth, std::string& error) {
+    switch (lua_type(L, -1)) {
+        case LUA_TBOOLEAN:
+            out += lua_toboolean(L, -1) ? "true" : "false";
+            return true;
+        case LUA_TNUMBER: {
+            const double v = lua_tonumber(L, -1);
+            if (!std::isfinite(v)) return error = "a number that is not finite", false;
+            char text[32];
+            std::snprintf(text, sizeof text, "%.17g", v);
+            out += text;
+            return true;
+        }
+        case LUA_TSTRING: {
+            size_t n = 0;
+            const char* p = lua_tolstring(L, -1, &n);
+            json_string(out, p, n);
+            return true;
+        }
+        case LUA_TTABLE:
+            break;
+        default:
+            return error = std::string("a ") + luaL_typename(L, -1), false;
+    }
+    if (depth >= kDataDepth) return error = "tables more than 64 deep", false;
+    lua_checkstack(L, 4);
+
+    const int length = lua_objlen(L, -1);
+    int count = 0;
+    bool all_strings = true, all_indexes = true;
+    std::vector<std::string> keys;
+    for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) {
+        count++;
+        if (lua_type(L, -2) == LUA_TSTRING) {
+            size_t n = 0;
+            const char* key = lua_tolstring(L, -2, &n);
+            keys.emplace_back(key, n);
+            all_indexes = false;
+        } else {
+            const double index = lua_type(L, -2) == LUA_TNUMBER ? lua_tonumber(L, -2) : 0;
+            all_strings = false;
+            all_indexes = all_indexes && index >= 1 && index <= length && index == std::floor(index);
+        }
+    }
+    if (all_indexes && count == length && count) {
+        out += '[';
+        for (int k = 1; k <= length; k++) {
+            if (k > 1) out += ',';
+            lua_rawgeti(L, -1, k);
+            const bool good = encode(L, out, depth + 1, error);
+            lua_pop(L, 1);
+            if (!good) return false;
+        }
+        out += ']';
+        return true;
+    }
+    if (!all_strings) return error = "a table with keys that are not strings, nor 1 to n", false;
+
+    std::sort(keys.begin(), keys.end());
+    out += '{';
+    for (const std::string& key : keys) {
+        if (&key != keys.data()) out += ',';
+        json_string(out, key.data(), key.size());
+        out += ':';
+        lua_pushlstring(L, key.data(), key.size());
+        lua_rawget(L, -2);
+        const bool good = encode(L, out, depth + 1, error);
+        lua_pop(L, 1);
+        if (!good) return false;
+    }
+    out += '}';
+    return true;
+}
+
+struct JsonReader {
+    lua_State* L;
+    const char* p;
+    const char* end;
+
+    void space() {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    }
+    bool take(char c) {
+        space();
+        return p < end && *p == c ? (p++, true) : false;
+    }
+    bool hex4(uint32_t* v) {
+        if (end - p < 4) return false;
+        *v = 0;
+        for (int k = 0; k < 4; k++) {
+            const char c = *p++;
+            const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (digit < 0) return false;
+            *v = *v << 4 | digit;
+        }
+        return true;
+    }
+    bool string(std::string& text) {
+        if (!take('"')) return false;
+        while (p < end && *p != '"') {
+            if (*p != '\\') {
+                text += *p++;
+                continue;
+            }
+            if (++p == end) return false;
+            const char c = *p++;
+            uint32_t ch = 0;
+            switch (c) {
+                case 'n': text += '\n'; break;
+                case 't': text += '\t'; break;
+                case 'r': text += '\r'; break;
+                case 'b': text += '\b'; break;
+                case 'f': text += '\f'; break;
+                case '"': case '\\': case '/': text += c; break;
+                case 'u':
+                    if (!hex4(&ch)) return false;
+                    if (ch >= 0xD800 && ch < 0xDC00) {  // a pair
+                        uint32_t low = 0;
+                        if (end - p < 2 || p[0] != '\\' || p[1] != 'u') return false;
+                        p += 2;
+                        if (!hex4(&low) || low < 0xDC00 || low >= 0xE000) return false;
+                        ch = 0x10000 + ((ch - 0xD800) << 10) + (low - 0xDC00);
+                    }
+                    append_utf8(text, ch);
+                    break;
+                default: return false;
+            }
+        }
+        return take('"');
+    }
+    // Pushes it
+    bool value(int depth) {
+        space();
+        if (p == end || depth >= kDataDepth || !lua_checkstack(L, 4)) return false;
+        if (*p == '"') {
+            std::string text;
+            if (!string(text)) return false;
+            lua_pushlstring(L, text.data(), text.size());
+            return true;
+        }
+        if (*p == '{' || *p == '[') {
+            const bool array = *p++ == '[';
+            lua_newtable(L);
+            if (take(array ? ']' : '}')) return true;
+            for (int index = 1;; index++) {
+                std::string key;
+                if (!array && (!string(key) || !take(':'))) return false;
+                if (!value(depth + 1)) return false;
+                if (array) lua_rawseti(L, -2, index);
+                else lua_rawsetfield(L, -2, key.c_str());
+                if (take(array ? ']' : '}')) return true;
+                if (!take(',')) return false;
+            }
+        }
+        for (const char* word : {"true", "false"}) {
+            const size_t n = std::strlen(word);
+            if (size_t(end - p) >= n && std::memcmp(p, word, n) == 0) {
+                p += n;
+                lua_pushboolean(L, *word == 't');
+                return true;
+            }
+        }
+        const char* start = p;
+        while (p < end && std::strchr("+-.0123456789eE", *p)) p++;
+        const std::string number(start, p);
+        char* stop = nullptr;
+        const double v = std::strtod(number.c_str(), &stop);
+        if (number.empty() || *stop) return false;
+        lua_pushnumber(L, v);
+        return true;
+    }
+};
+
+// Pushes the table a JSON text is, or nothing for a text that is not one
+bool decode(lua_State* L, const std::string& text) {
+    const int top = lua_gettop(L);
+    JsonReader reader{L, text.data(), text.data() + text.size()};
+    if (reader.value(0) && lua_istable(L, -1) && (reader.space(), reader.p == reader.end)) return true;
+    lua_settop(L, top);
+    return false;
+}
+
+// Pushes a mod's game.data: as the host has it when it is first loaded, the same table when it is loaded again
+void push_data(lua_State* L, mk_state* s, const std::string& mod) {
+    const std::string key = "modkit.data:" + mod;
+    if (lua_getfield(L, LUA_REGISTRYINDEX, key.c_str()) != LUA_TNIL) return;
+    lua_pop(L, 1);
+
+    Data& data = s->data[mod];
+    std::string text;
+    if (s->host.load_data) {
+        text.resize(s->host.load_data(s->host.ctx, mod.c_str(), nullptr, 0));
+        text.resize(std::min(text.size(), s->host.load_data(s->host.ctx, mod.c_str(), text.data(), text.size())));
+    }
+    data.text = text.empty() ? "{}" : text;
+    if (text.empty() || !decode(L, text)) {
+        if (!text.empty()) {
+            report(s, mod, "its game.data could not be read: it starts empty, and what there was is kept as it was");
+            data.broken = true;
+        }
+        lua_newtable(L);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, key.c_str());
+}
+
 int mod_require(lua_State* L);
 
 // Pushes a sandboxed thread whose API functions carry whose they are, for one of its files
@@ -1226,6 +1460,10 @@ lua_State* new_thread(lua_State* L, Load* load, const std::string& file) {
     lua_setfield(T, -2, "version");
     lua_pushinteger(T, MODKIT_API);
     lua_setfield(T, -2, "api");
+    if (const auto mod = s->mods.find(load->name); mod != s->mods.end() && mod->second == load) {  // not a library's
+        push_data(T, s, load->name);
+        lua_setfield(T, -2, "data");
+    }
     publish("game");
 
     lua_newtable(T);
@@ -1466,6 +1704,22 @@ int mk_load(mk_state* s, const char* mod) {
     lua_unref(L, thread);
     load->off = !good;
     return done(good);
+}
+
+void mk_save(mk_state* s) {
+    if (!s->host.save_data) return;
+
+    lua_State* L = enter(s);
+    lua_checkstack(L, 2);
+    for (auto& [mod, data] : s->data) {
+        if (data.broken) continue;
+        lua_getfield(L, LUA_REGISTRYINDEX, ("modkit.data:" + mod).c_str());
+        std::string text, error;
+        if (!encode(L, text, 0, error)) report(s, mod, "its game.data was not saved: it has " + error);
+        else if (text != data.text) s->host.save_data(s->host.ctx, mod.c_str(), text.data(), text.size()), data.text = text;
+        lua_pop(L, 1);
+    }
+    leave(s);
 }
 
 void mk_frame(mk_state* s) {

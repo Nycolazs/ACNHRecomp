@@ -18,6 +18,7 @@ declare game: {
     run: (f: (...any) -> ...any, ...any) -> ...any,
     scope: () -> Scope,
     settings: (list: { Setting }) -> { [string]: any },
+    data: { [any]: any },
     call: (address: Pointer, signature: string, ...any) -> any,
     hook: (address: Pointer, signature: string, f: (original: (...any) -> any, ...any) -> any) -> (),
     callback: (signature: string, f: (...any) -> any) -> number,

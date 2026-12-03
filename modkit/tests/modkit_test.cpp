@@ -612,6 +612,43 @@ int main() {
 
     mk_destroy(s);
 
+    // game.data: as the host had it, saved when it changed; the same table when loaded again
+    write_file("kept/main.luau", R"lua(
+        local d = game.data
+        assert(not pcall(function() game.data = {} end))
+        if d.count == 2 then
+            assert(d.list[1] == 1 and d.list[2] == "a" and d.list[3] == true and d.nested.x == 1.5 and d.text == "é")
+            d.count, d.new, d.empty = 3, "é\n\"", {}
+        else
+            assert(d.count == 3 and d.new == "é\n\"")
+            d.reloaded = true
+        end
+    )lua");
+    write_file("broken/main.luau", "game.data.x = 1");
+    write_file("unsaved/main.luau", "game.data.f = print");
+    static std::vector<std::pair<std::string, std::string>> data_saved;
+    host.load_data = [](void*, const char* mod, char* text, size_t size) -> size_t {
+        const std::string has = !std::strcmp(mod, "kept")     ? R"({"count": 2, "list": [1, "a", true], "nested": {"x": 1.5}, "text": "é"})"
+                                : !std::strcmp(mod, "broken") ? "{oops"
+                                                              : "";
+        if (size) std::memcpy(text, has.data(), std::min(size, has.size()));
+        return has.size();
+    };
+    host.save_data = [](void*, const char* mod, const char* text, size_t size) { data_saved.emplace_back(mod, std::string(text, size)); };
+    s = mk_create(&host);
+    CHECK(mk_load(s, "kept") && mk_load(s, "broken") && mk_load(s, "unsaved"));
+    CHECK(g_log.find("[broken] error: its game.data could not be read") != g_log.npos);
+    mk_save(s);
+    CHECK(data_saved.size() == 1 && data_saved[0].first == "kept");
+    CHECK(data_saved[0].second == R"({"count":3,"empty":{},"list":[1,"a",true],"nested":{"x":1.5},"new":"é\n\"","text":"é"})");
+    CHECK(g_log.find("[unsaved] error: its game.data was not saved: it has a function") != g_log.npos);
+    mk_save(s);
+    CHECK(data_saved.size() == 1);  // the same
+    CHECK(mk_load(s, "kept"));
+    mk_save(s);
+    CHECK(data_saved.size() == 2 && data_saved[1].second.find("\"reloaded\":true") != std::string::npos);
+    mk_destroy(s);
+
     // What one mod may have
     write_file("greedy/main.luau", R"lua(
         assert(not pcall(function()

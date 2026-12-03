@@ -9,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <set>
@@ -154,6 +155,37 @@ int host_load_setting(void*, const char* key, char* text, size_t size) {
 
 void host_save_setting(void*, const char* key, const char* text) { config_set(setting_key(key), text); }
 
+// game.data: user/mod_data/<mod>.json, beside the island's save (user/device_save)
+std::filesystem::path data_file(const char* mod) {
+    return std::filesystem::u8path(plat::data_root() + "/user/mod_data/" + mod + ".json");
+}
+
+size_t host_load_data(void*, const char* mod, char* text, size_t size) {
+    std::ifstream file(data_file(mod), std::ios::binary);
+    const std::string all{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    if (size) std::memcpy(text, all.data(), std::min(size, all.size()));
+    return all.size();
+}
+
+// Whole or not at all: a new file, then in the old one's place
+void host_save_data(void*, const char* mod, const char* text, size_t size) {
+    const auto path = data_file(mod);
+    auto part = path;
+    part += ".part";
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    {
+        std::ofstream file(part, std::ios::binary | std::ios::trunc);
+        file.write(text, std::streamsize(size));
+        if (!file.flush()) {
+            log("mods: %s's game.data was not saved", mod);
+            return;
+        }
+    }
+    std::filesystem::rename(part, path, ec);
+    if (ec) log("mods: %s's game.data was not saved: %s", mod, ec.message().c_str());
+}
+
 std::string field(std::string text) {
     for (char& c : text)
         if (c == '\t' || c == '\n' || c == '\r') c = ' ';
@@ -272,6 +304,8 @@ void mods_load(const char* version, uint64_t base, const mk_lib* libs, size_t li
     host.callback = host_callback;
     host.load_setting = host_load_setting;
     host.save_setting = host_save_setting;
+    host.load_data = host_load_data;
+    host.save_data = host_save_data;
     g_load_thread = std::this_thread::get_id();
     g_mods = mk_create(&host);
     for (const std::string& name : g_names) load_mod(name);
@@ -287,6 +321,10 @@ void mods_frame() {
     reload_changed();
     mk_frame(g_mods);
     rethrow();
+}
+
+void mods_save() {
+    if (g_mods) mk_save(g_mods);
 }
 
 bool mods_have_ui() { return g_mods && mk_has_ui(g_mods); }

@@ -26,6 +26,7 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `game.run(f, ...)` | Runs a function as the mod's it is of: its errors are logged, its time is that mod's |
 | `game.scope()` | What holds while something runs, see below |
 | `game.settings(list)` | What the player can change while it plays, see below |
+| `game.data` | The mod's own table, kept with the game's save, see below |
 | `overlay.window(title, f)`, `overlay.text(s)`, `overlay.button(label)`, `overlay.checkbox(label, on)`, `overlay.number(label, value, step)`, `overlay.integer(label, value)`, `overlay.input(label, text)`, `overlay.color(label, r, g, b, a)`, `overlay.section(label, f)` | A window, shown as long as it is called each frame; those with a value return what the user made it, and `f` runs while its section is open |
 | `require("@struct")` | Typed memory and functions, see below. A library with a part of its name that starts with `_` (`@acnh/_keyboard`) is only for the others |
 | `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)`, `dropItem(item, position)`, `placeFurniture(item, position)`, `itemAt(position)`, `pickupItem(position)`, `removeFurniture(position)`, `hangItem(item, wall, along, row)` (3.0.3) |
@@ -47,6 +48,15 @@ local settings = game.settings({
 
 `settings.speed` always is what is chosen in the settings screen's Mods page (F1), kept in `config.ini`: read it when it
 is needed. A hook stays, so it asks its setting whether to do something.
+
+`game.data` is what a mod keeps of an island: as it was when the game last saved, written again each time the game
+saves (and only then, so it never runs ahead of the island). Its values are strings, numbers, booleans and tables of
+them, with keys that are strings or 1 to n; one with something else is not saved, and says so. Loaded again, a mod
+has the same table. This recomp keeps it in `user/mod_data/<mod>.json`, beside the island's save.
+
+```lua
+game.data.visits = (game.data.visits or 0) + 1
+```
 
 A signature is `result(arguments)`, a letter each: `p` address, `l` s64, `i` s32, `u` u32, `b` bool, `f` f32, `d` f64,
 `v` nothing, `V` (a result) a vector of three f32. A 64-bit value past 2^53 is a `"0x..."` string.

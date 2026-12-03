@@ -67,6 +67,11 @@ typedef struct mk_host {
     // load: into `text`, 0: nothing chosen
     int (*load_setting)(void* ctx, const char* key, char* text, size_t size);
     void (*save_setting)(void* ctx, const char* key, const char* text);
+
+    // A mod's game.data (JSON), kept by the host with the game's save; both may be null.
+    // load: its size, and up to `size` of it into `text`; 0: none
+    size_t (*load_data)(void* ctx, const char* mod, char* text, size_t size);
+    void (*save_data)(void* ctx, const char* mod, const char* text, size_t size);
 } mk_host;
 
 MK_API mk_state* mk_create(const mk_host* host);  // copies *host, not what it points to
@@ -78,6 +83,9 @@ MK_API int mk_load(mk_state* s, const char* mod);
 
 // Once per frame, on a guest thread: the game's main one
 MK_API void mk_frame(mk_state* s);
+
+// The game saved: each mod's game.data that changed goes to mk_host.save_data. From any guest thread
+MK_API void mk_save(mk_state* s);
 
 // A hooked function or a callback was called. `original` runs it with the registers it gets. Returns what the mods changed: 1 x[0],
 // 2 v[0], 4 v[0] to v[2], 0 nothing (the results of the original stand). From any guest thread: one runs Lua at a time, and none while

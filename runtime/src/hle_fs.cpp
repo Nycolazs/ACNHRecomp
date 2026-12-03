@@ -27,6 +27,7 @@
 #include <nx/runtime.h>
 
 #include "guest_path.h"
+#include "mods.h"
 #include "nookkit.h"
 #include "platform.h"
 #include "types/fs.h"
@@ -333,6 +334,7 @@ void Unmount(CPU& c) {
 // Saves are logged (rare, small): what the game created, wrote, renamed and committed, and each failure.
 void Commit(CPU& c) {  // (const char* mount[, const CommitOption&])
     log("fs: save: Commit(%s)", cstr(c.x[0]).c_str());
+    mods_save();
     c.x[0] = kOk;
 }
 
@@ -340,6 +342,7 @@ void CommitMultiple(CPU& c) {  // (const char* const* mounts, int count)
     std::string names;
     for (int k = 0; k < int(c.x[1]) && k < 8; k++) names += (k ? ", " : "") + cstr(as<uint64_t>(c.x[0])[k]);
     log("fs: save: Commit(%s)", names.c_str());
+    mods_save();
     c.x[0] = kOk;
 }
 
