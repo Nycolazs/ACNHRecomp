@@ -1,6 +1,6 @@
 // The C++ recompiler (prepare/recomp/) is a port of recomp/*.py and must give the same code. SOURCE records the
 // version of the Python it was ported from, as tools/setup_acnh.py's recomp_hash() computes it: sha256 over
-// "name\0content\0" of recomp/*.py in name order. A change to the Python without the same change here fails this test.
+// "name\0content\0" of recomp/*.py in name order, without CRs (a checkout may have CRLF). A change to the Python without the same change here fails this test.
 //   recomp_source_test <repository root> <SOURCE file>
 #include <algorithm>
 #include <cstdio>
@@ -34,7 +34,8 @@ int main(int argc, char** argv) {
     nx::Sha256 h;
     for (const std::string& n : names) {
         std::ifstream f(dir / n, std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
         if (!f.good() && !f.eof()) {
             std::fprintf(stderr, "FAIL cannot read %s\n", (dir / n).string().c_str());
             return 1;

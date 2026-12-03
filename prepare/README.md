@@ -118,7 +118,7 @@ build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_pr
 ## The source guard
 
 The Python and the C++ must generate the same code. `recomp/SOURCE` holds the version of `recomp/*.py` this port
-matches: sha256 over `name\0content\0` of `recomp/*.py` in name order, as `tools/setup_acnh.py`'s `recomp_hash()`
+matches: sha256 over `name\0content\0` of `recomp/*.py` in name order (without CRs), as `tools/setup_acnh.py`'s `recomp_hash()`
 computes it (and the Importer wrote it as `gen/recomp_source.txt`). `recomp_source_test` fails when `recomp/*.py` no
 longer has that hash. A change to the Python recompiler is then ported to `recomp/` here, checked to give the same
 output (`python -m recomp` and `acnh_recomp` with the same arguments on the game's modules), and the new hash, which

@@ -137,6 +137,7 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
         # registers up to date in the context and may change them (a game's NX_HOOK, runtime.h). Declared in the
         # functions that have one, so adding hooks does not touch cpu.h (which every generated file includes).
         self.hooks = set()
+        self.index = {}  # function start -> its place in table.cpp's funcs (and in the module's hooked flags)
         # clobbers.analyze(): what direct calls may change (None: not analyzed, anything).
         self.clobbers = None
         self.unhandled = collections.Counter()
@@ -309,6 +310,9 @@ class Emitter(Sdk20Ops, ExtOps, VecLdSt, IntOps, FpOps, NeonOps, NeonWideOps):
         out = regcache.apply(out, 0, self.clobbers)
         if self.called:
             out.insert(1, "    void " + ", ".join(f"{self.fn(t)}(nx::CPU&)" for t in sorted(self.called)) + ";")
+        # A mod's hook on this function (detours.cpp): before the registers are copied to locals
+        out.insert(1, f"    if ({self.prefix}_hooked[{self.index[f.start]}] && nx_detour(c, {B} + {f.start:#x}ull)) "
+                      "[[unlikely]] return;")
         return "\n".join(out)
 
     # ---- instruction dispatch -----------------------------------------------------------------------------

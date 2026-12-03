@@ -14,7 +14,7 @@ namespace nx {
 std::vector<std::string> romfs_mod_roots();
 
 // Reads the patches of every enabled mod and serves the files they change, patched, as virtual files (with the
-// ResourceSizeTable raised to fit them). Once, when the RomFS mounts; nothing when no mod has patches.
+// ResourceSizeTable raised to fit them where resource_sizes_hooked is not set). Once, when the RomFS mounts; nothing when no mod has patches.
 void nookkit_install();
 
 namespace nookkit {
@@ -112,6 +112,13 @@ std::string write_byml(const BymlNode& root, bool big_endian, uint16_t version);
 // A ResourceSizeTable (Yaz0 or plain) with the entries named in `growth` ("Message/LayoutMsg_USen.sarc") raised by
 // their byte counts. Empty when it cannot be read.
 std::string raise_rstb(const std::string& table, const std::map<std::string, int64_t>& growth);
+
+// The most bytes of its heap a resource uses while it loads (what ResourceSizeTable holds: the game's own files use
+// this much or less), by the table's name for it ("Model/X.Nin_NX_NVN") and its file, as it is in the RomFS.
+int64_t resource_size(const std::string& name, const std::string& file);
+
+// The game looks sizes up through it (games/acnh/resource_sizes.cpp): the table is left as it is
+extern bool resource_sizes_hooked;
 
 // For tests/nookkit_test.cpp: the msbt files of an archive that do not rebuild to the same bytes (-1: the archive
 // cannot be read), one message's text (UTF-16, NUL included; empty when not there), and a file of a SARC.

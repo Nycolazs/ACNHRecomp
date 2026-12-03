@@ -6,11 +6,11 @@
 // NookKit's other parts (pages, key guides, sequences, lists) are an API for Rust plugins, not data.
 //
 // NookKit hooks the game's loaders (MessageFile::findText, BcsvMgr::loadResource, FileCache::insert), at addresses
-// known for 3.0.3 only. Here nothing of the game is hooked and no file is written: when the RomFS mounts, each file a
+// known for 3.0.3 only. Here none of those is hooked and no file is written: when the RomFS mounts, each file a
 // patch touches is rebuilt in memory from the game's own (or a LayeredFS mod's) and served instead as a virtual file
 // (hle_fs.cpp), on every version of the game. The game sizes the buffers of these files from
-// System/Resource/ResourceSizeTable.srsizetable (a few hundred bytes to spare), so the entry of a file that grew is
-// raised the same way, in memory.
+// System/Resource/ResourceSizeTable.srsizetable (a few hundred bytes to spare): games/acnh/resource_sizes.cpp answers
+// for them; in a build whose lookup it does not know, the entry of a file that grew is raised here, in memory.
 //
 // Each kind loads its files in name order within a mod, mods from the last listed to the first, so the first listed
 // mod wins a label, row or file, as it wins a file in LayeredFS. A file name a higher mod also has is hidden.
@@ -31,6 +31,7 @@
 //   { "file": "Param/NpcHouse/wol13.byml", "archive": "StaticParam", "data": { ...the whole file as plain JSON... } }
 // An integer is an Int (an Int64 past 32 bits), a number with a point or an exponent a Float.
 #include "nookkit.h"
+#include "json.h"
 
 #include <zstd.h>
 
@@ -56,164 +57,7 @@ namespace nx {
 namespace nookkit {
 namespace {
 
-// ---- JSON -------------------------------------------------------------------------------------------------------
-
-struct JsonMember;
-
-struct Json {
-    enum Kind { Null, Bool, Number, String, Array, Object } kind = Null;
-    std::string str;
-    std::vector<Json> arr;
-    // Not std::pair<std::string, Json>: libstdc++ wants a pair's types complete, and Json is not yet.
-    std::vector<JsonMember> obj;
-    const Json* get(const char* key) const;
-};
-
-struct JsonMember {
-    std::string first;
-    Json second;
-};
-
-const Json* Json::get(const char* key) const {
-    for (auto& [k, v] : obj)
-        if (k == key) return &v;
-    return nullptr;
-}
-
-void put_utf8(std::string& out, uint32_t cp) {
-    if (cp < 0x80) {
-        out += char(cp);
-    } else if (cp < 0x800) {
-        out += char(0xC0 | cp >> 6), out += char(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        out += char(0xE0 | cp >> 12), out += char(0x80 | (cp >> 6 & 0x3F)), out += char(0x80 | (cp & 0x3F));
-    } else {
-        out += char(0xF0 | cp >> 18), out += char(0x80 | (cp >> 12 & 0x3F)), out += char(0x80 | (cp >> 6 & 0x3F)),
-            out += char(0x80 | (cp & 0x3F));
-    }
-}
-
-struct Parser {
-    const std::string& s;
-    size_t i = 0;
-    std::string error;
-
-    bool fail(const char* what) {
-        if (error.empty()) {
-            size_t line = 1 + size_t(std::count(s.begin(), s.begin() + std::min(i, s.size()), '\n'));
-            error = std::string(what) + " at line " + std::to_string(line);
-        }
-        return false;
-    }
-    void ws() {
-        while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++;
-    }
-    bool hex4(uint32_t& v) {
-        if (i + 4 > s.size()) return fail("a short \\u escape");
-        v = 0;
-        for (int k = 0; k < 4; k++) {
-            char c = s[i++];
-            v <<= 4;
-            if (c >= '0' && c <= '9') v |= uint32_t(c - '0');
-            else if (c >= 'a' && c <= 'f') v |= uint32_t(c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F') v |= uint32_t(c - 'A' + 10);
-            else return fail("a bad \\u escape");
-        }
-        return true;
-    }
-    bool string(std::string& out) {
-        i++;  // the opening quote
-        for (;;) {
-            if (i >= s.size()) return fail("an unterminated string");
-            char c = s[i++];
-            if (c == '"') return true;
-            if (c != '\\') {
-                out += c;
-                continue;
-            }
-            if (i >= s.size()) return fail("an unterminated string");
-            switch (char e = s[i++]) {
-                case '"': case '\\': case '/': out += e; break;
-                case 'b': out += '\b'; break;
-                case 'f': out += '\f'; break;
-                case 'n': out += '\n'; break;
-                case 'r': out += '\r'; break;
-                case 't': out += '\t'; break;
-                case 'u': {
-                    uint32_t cp;
-                    if (!hex4(cp)) return false;
-                    if (cp >= 0xD800 && cp < 0xDC00 && s.compare(i, 2, "\\u") == 0) {
-                        uint32_t lo;
-                        i += 2;
-                        if (!hex4(lo)) return false;
-                        if (lo >= 0xDC00 && lo < 0xE000) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                        else return fail("a lone surrogate");
-                    }
-                    put_utf8(out, cp);
-                    break;
-                }
-                default: return fail("an unknown escape");
-            }
-        }
-    }
-    bool value(Json& v, int depth = 0) {
-        if (depth > 64) return fail("nesting too deep");
-        ws();
-        if (i >= s.size()) return fail("a missing value");
-        char c = s[i];
-        if (c == '"') {
-            v.kind = Json::String;
-            return string(v.str);
-        }
-        if (c == '[') {
-            v.kind = Json::Array;
-            i++;
-            ws();
-            if (i < s.size() && s[i] == ']') return ++i, true;
-            for (;;) {
-                v.arr.emplace_back();
-                if (!value(v.arr.back(), depth + 1)) return false;
-                ws();
-                if (i < s.size() && s[i] == ',') { i++; continue; }
-                if (i < s.size() && s[i] == ']') return ++i, true;
-                return fail("expected , or ]");
-            }
-        }
-        if (c == '{') {
-            v.kind = Json::Object;
-            i++;
-            ws();
-            if (i < s.size() && s[i] == '}') return ++i, true;
-            for (;;) {
-                ws();
-                if (i >= s.size() || s[i] != '"') return fail("expected a key");
-                v.obj.emplace_back();
-                if (!string(v.obj.back().first)) return false;
-                ws();
-                if (i >= s.size() || s[i] != ':') return fail("expected :");
-                i++;
-                if (!value(v.obj.back().second, depth + 1)) return false;
-                ws();
-                if (i < s.size() && s[i] == ',') { i++; continue; }
-                if (i < s.size() && s[i] == '}') return ++i, true;
-                return fail("expected , or }");
-            }
-        }
-        for (const char* lit : {"true", "false", "null"})
-            if (s.compare(i, std::strlen(lit), lit) == 0) {
-                v.kind = lit[0] == 'n' ? Json::Null : Json::Bool;
-                v.str = lit;
-                i += std::strlen(lit);
-                return true;
-            }
-        size_t start = i;
-        while (i < s.size() && std::strchr("+-0123456789.eE", s[i])) i++;
-        if (i == start) return fail("an unexpected character");
-        v.kind = Json::Number;
-        v.str = s.substr(start, i - start);  // its text: 30 is an integer, 30.0 and 3e1 floats (serde_json's rule)
-        return true;
-    }
-};
+using json::Json, json::Parser, json::put_utf8;
 
 // ---- MsgStd text: NookKit's tags (nookkit-formats/src/msbt/tags.rs, encode) ---------------------------------------
 
@@ -1184,6 +1028,54 @@ std::string raise_rstb(const std::string& table, const std::map<std::string, int
     return packed ? yaz0(t, table) : t;
 }
 
+bool resource_sizes_hooked = false;
+
+// The overheads are those the game's loaders ask of the resource's sead::ExpHeap (NookKit's nookkit-formats/src/rstb),
+// each at its largest; every model of 3.0.3 but SysClothWind (whose entry stays) is within them.
+int64_t resource_size(const std::string& name, const std::string& file) {
+    std::string d;
+    if (!unzstd(file, d)) d = file;
+    // The archive, its resource objects, and a load alignment of 0x2000: the most of any file but models
+    int64_t size = int64_t((d.size() + 31) & ~size_t(31)) + 0x2430;
+
+    std::vector<SarcFile> members;
+    size_t data_off = 0;
+    if (name.compare(0, 6, "Model/") != 0 || !sarc_files(d, members, data_off)) return size;
+
+    for (const SarcFile& m : members) {
+        const size_t length = m.end - m.start;
+        if (d.compare(m.start, 8, "FRES    ") != 0 || length < 0xF0) {
+            // shortcut: physics (.phive) uses 3.1 times its size at most in the game's files
+            if (m.name.size() > 6 && m.name.compare(m.name.size() - 6, 6, ".phive") == 0) size += 4 * int64_t(length);
+            continue;
+        }
+
+        auto in = [&](uint64_t at, uint64_t n) { return at <= length && n <= length - at; };
+        auto r16 = [&](uint64_t at) { return in(at, 2) ? u16(d, m.start + at) : uint16_t(0); };
+        auto r32 = [&](uint64_t at) { return in(at, 4) ? u32(d, m.start + at) : 0u; };
+        auto r64 = [&](uint64_t at) { return uint64_t(r32(at)) | uint64_t(r32(at + 4)) << 32; };
+
+        // Animations: 0x18 and the name of each
+        for (uint64_t k = 0; k < 4; k++) size += r16(0xE2 + k * 2) * 0x98;
+        for (uint64_t k = 0, files = r64(0xB8); k < r16(0xEC); k++)
+            if (const uint64_t at = r64(files + k * 16); in(at, 40) && d.compare(m.start + at, 4, "BNTX") == 0)
+                size += int64_t(r32(at + 36)) * 0x10;
+
+        // The page-aligned pool, the resident GPU pool and two GPU buffers
+        if (r16(0xDC)) size += 0x18000;
+        for (uint64_t k = 0, model = r64(0x28); k < r16(0xDC) && in(model, 0x78); k++, model += 0x78) {
+            size += 0xCC30;  // the model and a pool for each of its two GPU buffers
+            for (uint64_t i = 0, at = r64(model + 0x38); i < r16(model + 0x6C) && in(at, 0xA8); i++, at += 0xA8)
+                // Two shader instances and three uniform blocks of Park_UBER; parameters, their values and samplers
+                size += 0x1200 + (r16(at + 0x9E) + 31) / 32 * 4 + r16(at + 0xA2) + (r16(at + 0x9C) >> 8) * 16 + 0x57;
+            for (uint64_t i = 0, at = r64(model + 0x28); i < r16(model + 0x6A) && in(at, 0x60); i++, at += 0x60)
+                // The bindings, vertex state and commands of 16 render passes; meshes
+                size += 0xD800 + (r16(at + 0x5A) >> 8) * 0x290;
+        }
+    }
+    return size;
+}
+
 int roundtrip_failures(const std::string& sarc_zs) {
     std::string raw;
     std::vector<SarcFile> files;
@@ -1554,7 +1446,7 @@ void install() {
     install_messages(growth);
     install_bcsv(growth);
     install_pack(growth);
-    if (growth.empty()) return;
+    if (growth.empty() || nookkit::resource_sizes_hooked) return;
     std::string raised = nookkit::raise_rstb(read_game_file(kRstb), growth);
     if (raised.empty()) {
         log("nookkit: %s can't be read: the patched files that grew may not load", kRstb);

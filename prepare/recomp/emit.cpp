@@ -250,6 +250,9 @@ std::string Emitter::function(const Function& f) {
         for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");
         out.insert(out.begin() + 1, cat("    void ", join(decls, ", "), ";"));
     }
+    // a mod's hook on this function (detours.cpp): before the registers are copied to locals
+    out.insert(out.begin() + 1, cat("    if (", prefix, "_hooked[", dec(int64_t(index.at(f.start))), "] && nx_detour(c, ", B, " + ",
+                                    hxu(f.start), "ull)) [[unlikely]] return;"));
     return join(out, "\n");
 }
 

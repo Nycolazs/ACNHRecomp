@@ -116,6 +116,7 @@ starring the repository help just as much. Thank you! 💚
   automatic backups.
 - **Mod management (launcher):** import RomFS LayeredFS mod folders or zips and NookKit JSON patch mods, toggle them
   on or off, reorder priority, rename, open a mod's folder, or delete it (ExeFS / Skyline plugins are not loaded).
+- **Luau mods:** scripts that hook the game and draw windows ([modkit](modkit/README.md)), imported in the launcher.
 - **NookKit JSON patch mods:** Message, Bcsv and Pack patches are applied to the game's files in memory when it
   starts; the files on disk are never changed.
 - **All 14 game languages**, plus Brazilian Portuguese through a fan translation you install yourself, loaded as a
@@ -682,8 +683,16 @@ replacing whole files. The launcher imports them in any of these layouts: an Atm
 out), a bare `NookKit/` folder, a folder or zip of loose `.json` patches, or a single `.json` file. They are stored
 in `mods/<name>/romfs/NookKit/{Message,Bcsv,Pack}/`. When the game mounts its RomFS, Project Dodo reads the patches of
 the enabled mods and applies them in memory (MSBT text, BCSV rows, BYML files in SARC packs, recompressing with
-zstd and raising the ResourceSizeTable as needed); the game files on disk are never modified. Patches from a mod
-higher in the list win over a lower one.
+zstd as needed); the game files on disk are never modified. Patches from a mod higher in the list win over a lower
+one.
+
+**Luau mods** ([modkit](modkit/README.md)) are a folder or zip with a `main.luau`: its `.luau` files and `romfs/` are
+imported. A script can do anything the game can (its saves, files, the internet) and nothing isolates it from the
+computer, so it stays off until you turn it on, which asks first.
+
+**No ResourceSizeTable needed** (3.0.3): when the game loads a mod's file, its size is worked out from the file itself
+in memory (`games/acnh/resource_sizes.cpp`). A table that a mod brings is ignored, except in
+versions of the game where this does not work.
 
 From a **source checkout**, you can still install with setup:
 

@@ -6,8 +6,8 @@
 # attribution), OFL-*.txt, LICENSE-Lucide.txt and LICENSE-ProggyClean.txt (the fonts built into the launcher and acnh:
 # their licences ask for their text in the package), LICENSE-Ryubing.txt and LICENSE-Spv.Generator.txt (the shader
 # tool; third_party/licenses, from the commit tools/setup_acnh.py pins: change them with it) and, with <build>,
-# LICENSE-mbedtls.txt, LICENSE-zstd.txt (both linked into acnh) and LICENSE-imgui.txt (the launcher and acnh), from the
-# sources built.
+# LICENSE-mbedtls.txt, LICENSE-zstd.txt, LICENSE-luau.txt, LICENSE-lua.txt (linked into acnh) and LICENSE-imgui.txt (the
+# launcher and acnh), from the sources built.
 # usage: tools/release_readme.sh <folder> windows|macos|linux [<version>] [<build>]
 cd "$(dirname "$0")/.." || exit 1
 set -e
@@ -102,6 +102,8 @@ cp assets/fonts/*.txt third_party/licenses/*.txt "$DIR/"
 if [ -n "$4" ]; then
   cp "$4/_deps/mbedtls-src/LICENSE" "$DIR/LICENSE-mbedtls.txt"
   cp "$4/_deps/zstd-src/LICENSE" "$DIR/LICENSE-zstd.txt"
+  cp "$4/_deps/luau-src/LICENSE.txt" "$DIR/LICENSE-luau.txt"
+  cp "$4/_deps/luau-src/lua_LICENSE.txt" "$DIR/LICENSE-lua.txt"
   cp private/third_party/imgui/LICENSE.txt "$DIR/LICENSE-imgui.txt"  # where tools/package_release_*.sh fetch it
 fi
 {
@@ -114,7 +116,8 @@ fi
   echo "(BSD 3-clause). libvorbis and libogg: https://xiph.org (BSD 3-clause). Dear ImGui (in the launcher and the"
   echo "settings screen): https://github.com/ocornut/imgui (MIT, LICENSE-imgui.txt). Mbed TLS (linked into acnh, for"
   echo "Nextendo Online): https://github.com/Mbed-TLS/mbedtls (Apache 2.0, text in LICENSE-mbedtls.txt). Zstandard (linked"
-  echo "into acnh, for NookKit patches): https://github.com/facebook/zstd (BSD 3-clause, LICENSE-zstd.txt)."
+  echo "into acnh, for NookKit patches): https://github.com/facebook/zstd (BSD 3-clause, LICENSE-zstd.txt). Luau (linked into"
+  echo "acnh, for script mods): https://github.com/luau-lang/luau (MIT, with parts of Lua, MIT: LICENSE-luau.txt, LICENSE-lua.txt)."
   echo
   texts=$(cd "$DIR" && ls LICENSE-lib*.txt LICENSE-vulkan-loader*.txt LICENSE-molten-vk*.txt 2>/dev/null | tr '\n' ' ')
   [ -z "$texts" ] || { echo "The licence texts that came with the libraries above: $texts"; echo; }

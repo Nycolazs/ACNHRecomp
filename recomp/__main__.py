@@ -99,6 +99,12 @@ def main():
     _variant = None
     if args.variant:
         _variant = build_variant(m, an, read_pchtxt(args.variant), name, e.hooks)
+    # With --variant, also the starts only the patched code has (its routines, and where they branch back into
+    # a function): indirect calls reach them by address. Sorted, as the loader searches it.
+    entries = sorted([f.start for f in an.functions] + [f.start for f in (_variant["new"] if _variant else [])])
+    e.index = {a: k for k, a in enumerate(entries)}
+    if _variant:
+        _variant["emitter"].index = e.index
     e.clobbers = clobbers.analyze(an)
     if _variant:  # a function either body of which clobbers does
         e2, own2 = _variant["emitter"], None
@@ -118,6 +124,7 @@ def main():
         # --base is an address in the reference layout (modules at 0x40_0000_0000); the build's NX_BASE (nx/cpu.h,
         # per host) moves all modules together, so the same generated code serves every platform.
         h.write(f"#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + {base - REF_BASE:#x}ull)\n\n")
+        h.write(f"extern uint8_t {name}_hooked[];\nbool nx_detour(nx::CPU& c, uint64_t pc);\n\n")
         if _variant:
             h.write('extern "C" bool nx_variant_on;  // the runtime\'s NX_SPEEDFIX: the --variant bodies\n')
             h.write('extern "C" uint64_t nx_variant_lo, nx_variant_hi;  // NX_VARIANT_RANGE: only these (bisecting)\n')
@@ -173,7 +180,7 @@ def main():
               f"{len(v['words'])} words")
     elif os.path.exists(os.path.join(args.out, "code_variant.cpp")):
         os.remove(os.path.join(args.out, "code_variant.cpp"))
-    write_table(os.path.join(args.out, "table.cpp"), m, an, e, name, base)
+    write_table(os.path.join(args.out, "table.cpp"), m, entries, e, name, base)
 
     with open(os.path.join(args.out, "report.txt"), "w") as out:
         out.write(f"functions {len(funcs)}, handled {e.handled}, unhandled {sum(e.unhandled.values())}\n")
@@ -285,18 +292,16 @@ def default_jobs():
     return max(1, min(cores, (avail - 1000) // 300))
 
 
-def write_table(path, m, an, e, name, base):
+def write_table(path, m, entries, e, name, base):
     with open_if_changed(path) as out:
         out.write('#include "funcs.h"\n#include <nx/module.h>\n\n')
-        # With --variant, also the starts only the patched code has (its routines, and where they branch back into
-        # a function): indirect calls reach them by address. Sorted, as the loader searches it.
-        entries = sorted([f.start for f in an.functions] + [f.start for f in (_variant["new"] if _variant else [])])
         for a in entries:
             out.write(f"void {e.fn(a)}(nx::CPU& c);\n")
         out.write("\nstatic const nx::FuncEntry funcs[] = {\n")
         for a in entries:
             out.write(f"    {{{a:#x}, {e.fn(a)}}},\n")
         out.write("};\n\n")
+        out.write(f"uint8_t {name}_hooked[{len(entries)}];\n\n")
         out.write("static const nx::Reloc relocs[] = {\n")
         for r in m.relocs:
             out.write(f"    {{{r.offset:#x}, {r.type}, {r.sym}, {r.addend}ll}},\n")
@@ -317,6 +322,7 @@ def write_table(path, m, an, e, name, base):
         out.write(f"    relocs, {len(m.relocs)},\n")
         out.write(f"    symbols, {len(m.symbols)},\n")
         out.write(f"    init_array, {len(m.init_array)}, fini_array, {len(m.fini_array)},\n")
+        out.write(f"    {name}_hooked,\n")
         out.write("};\n")
         if _variant:  # (offset, word) pairs, written into the image by the loader when the variant is on
             out.write("\n#include <nx/runtime.h>\n")

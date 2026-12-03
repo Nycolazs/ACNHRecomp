@@ -14,6 +14,7 @@
 
 #include "analysis.h"
 #include "clobbers.h"
+#include "emitter.h"
 #include "regcache.h"
 
 namespace {
@@ -145,6 +146,36 @@ void clobbers() {
     check(r[r.size() - 2].find(spill + "return;") != std::string::npos, "flags before a return");
 }
 
+// The start of every function asks for a mod's hook, by its place in the module's table (runtime/src/detours.cpp;
+// tests/detours_test.cpp runs such functions)
+void mod_hooks() {
+    static const uint32_t code[] = {
+        0x91000400,  // 0x00 f: add x0, x0, #1
+        0xd65f03c0,  // 0x04    ret
+        0x94000000,  // 0x08 g: bl  g
+        0xd65f03c0,  // 0x0c    ret
+    };
+    rc::Module m;
+    m.image.resize(sizeof code);
+    for (size_t k = 0; k < sizeof code / 4; k++) put32(m.image, 4 * k, code[k]);
+    m.text[1] = sizeof code;
+    rc::Analysis an;
+    an.module = &m;
+    an.functions = {{0x00, 0x08, true, ""}, {0x08, 0x10, true, ""}};
+    rc::Emitter e(an, "t");
+    e.index = {{0x00, 0}, {0x08, 1}};
+    for (const rc::Function& f : an.functions) {
+        const std::string text = e.function(f);
+        const std::string want = "    if (t_hooked[" + std::to_string(e.index.at(f.start)) + "] && nx_detour(c, ";
+        const size_t at = text.find(want), line = text.find('\n', text.find('{')) + 1;
+        check(at == line, "a mod's hook before all else: " + text.substr(line, text.find('\n', line) - line));
+        if (at != line) continue;
+        check(text.substr(line, text.find('\n', line) - line).find("ull)) [[unlikely]] return;") != std::string::npos,
+              "nothing more when the hook ran");
+        check(text.find("_hooked[", at + want.size()) == std::string::npos, "asked once");
+    }
+}
+
 // A module of jump_tables.txt, and what must be found in it
 struct Case {
     rc::Module m;
@@ -255,6 +286,7 @@ int main(int argc, char** argv) {
     }
     jump_tables(argv[1]);
     clobbers();
+    mod_hooks();
     rc::Module m = overlapping_jump_table();
     rc::Analysis an;
     rc::analyze(m, an, [](const std::string&) {});

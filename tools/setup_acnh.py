@@ -134,13 +134,14 @@ def fetch(url, dest_dir, strip=True, py=None):
 
 
 def recomp_hash():
-    """sha256 over "name\0content\0" of recomp/*.py in name order: the recompiler's version, as ACNHRecomp-Importer
-    records it next to the code it generated (its C++ port gives the same text for the same recompiler)."""
+    """sha256 over "name\0content\0" of recomp/*.py in name order, without CRs (a checkout may have CRLF): the
+    recompiler's version, as ACNHRecomp-Importer records it next to the code it generated (its C++ port gives the same
+    text for the same recompiler)."""
     h = hashlib.sha256()
     for f in sorted(os.listdir(os.path.join(ROOT, "recomp"))):
         if f.endswith(".py"):
             with open(os.path.join(ROOT, "recomp", f), "rb") as fh:
-                h.update(f.encode() + b"\0" + fh.read() + b"\0")
+                h.update(f.encode() + b"\0" + fh.read().replace(b"\r", b"") + b"\0")
     return h.hexdigest()
 
 

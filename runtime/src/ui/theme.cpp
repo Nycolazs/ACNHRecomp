@@ -576,7 +576,8 @@ bool theme_button(const char* label, ImVec2 size, ImU32 face) {
 
 void theme_icon(ImDrawList* dl, int icon, ImVec2 c, float r, ImU32 col) {
     // Lucide's glyph, about the line icons' 1.4 r wide.
-    if (g_icon_font && icon != kIconPlay) {
+    const bool drawn = icon == kIconPlay || icon == kIconUp || icon == kIconDown || icon == kIconTrash;  // not in its subset
+    if (g_icon_font && !drawn) {
         const char* g = nullptr;
         switch (icon) {
             case kIconLeaf: g = ICON_LC_LEAF; break;
@@ -684,6 +685,22 @@ void theme_icon(ImDrawList* dl, int icon, ImVec2 c, float r, ImU32 col) {
         case kIconText:
             dl->AddRect(P(-0.6f, -0.7f), P(0.6f, 0.7f), col, r * 0.1f, 0, t);
             for (float y : {-0.35f, 0.0f, 0.35f}) dl->AddLine(P(-0.35f, y), P(0.35f, y), col, t);
+            break;
+        case kIconUp:
+        case kIconDown: {
+            const float y = icon == kIconUp ? -0.6f : 0.6f;
+            dl->AddLine(P(0, -y), P(0, y), col, t * 1.3f);
+            dl->AddLine(P(-0.45f, y * 0.25f), P(0, y), col, t * 1.3f);
+            dl->AddLine(P(0.45f, y * 0.25f), P(0, y), col, t * 1.3f);
+            break;
+        }
+        case kIconTrash:
+            dl->AddLine(P(-0.6f, -0.4f), P(0.6f, -0.4f), col, t);
+            dl->AddRect(P(-0.22f, -0.7f), P(0.22f, -0.4f), col, 0, 0, t);
+            dl->AddLine(P(-0.45f, -0.4f), P(-0.38f, 0.7f), col, t);
+            dl->AddLine(P(0.45f, -0.4f), P(0.38f, 0.7f), col, t);
+            dl->AddLine(P(-0.38f, 0.7f), P(0.38f, 0.7f), col, t);
+            for (float x : {-0.15f, 0.15f}) dl->AddLine(P(x, -0.1f), P(x, 0.42f), col, t);
             break;
         default:  // info
             dl->AddCircle(c, r * 0.7f, col, 0, t);

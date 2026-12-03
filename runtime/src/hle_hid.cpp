@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "finger_queue.h"
+#include "mods.h"
 #include "platform.h"
 #include "types/hid.h"
 
@@ -41,6 +42,7 @@ struct Scripted {
     uint64_t frame;
     uint64_t buttons;
     int32_t lx = 0, ly = 0;  // left stick (LUp, LDown, LLeft, LRight): full tilt
+    int32_t ry = 0;          // right stick (RUp, RDown): the camera's tilt
     bool touch = false;      // T<x>x<y>: a touch at that point of the 1280x720 screen
     bool move = false;       // M<x>x<y>: the mouse moves to that point
     int32_t tx = 0, ty = 0;
@@ -64,6 +66,8 @@ std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
             if (b == "LDown") sc.ly = -kStickMax;
             if (b == "LLeft") sc.lx = -kStickMax;
             if (b == "LRight") sc.lx = kStickMax;
+            if (b == "RUp") sc.ry = kStickMax;
+            if (b == "RDown") sc.ry = -kStickMax;
             if (b.size() > 1 && b[0] == 'T' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.touch = true;
             if (b.size() > 1 && b[0] == 'M' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.move = true;
             v.push_back(sc);
@@ -154,10 +158,11 @@ PadState read() {
     read_pad(p);
     bool stick = false;  // after the pad: the script's stick wins while it holds it; LUp with LLeft is a diagonal
     for (const auto& s : script)
-        if ((s.lx || s.ly) && g_frame >= s.frame && g_frame < s.frame + 8) {
-            if (!stick) p.lx = p.ly = 0, stick = true;
+        if ((s.lx || s.ly || s.ry) && g_frame >= s.frame && g_frame < s.frame + 8) {
+            if (!stick) p.lx = p.ly = p.ry = 0, stick = true;
             if (s.lx) p.lx = s.lx;
             if (s.ly) p.ly = s.ly;
+            if (s.ry) p.ry = s.ry;
         }
     stick_buttons(p);
     return p;
@@ -189,6 +194,7 @@ bool connected(uint32_t id) {
 }
 
 void GetNpadState(CPU& c) {
+    mods_frame();
     auto* out = as<NpadState>(c.x[0]);
     uint32_t id = ld<uint32_t>(c.x[1]);
     *out = {};
@@ -219,6 +225,7 @@ void GetNpadState(CPU& c) {
 // Wonder ignores the return value and reads all 16 entries it asks for, telling new samples by their sampling
 // numbers, so every call adds a sample and returns up to 16 of the latest (older entries stay as they were).
 void GetNpadStatesFullKey(CPU& c) {
+    mods_frame();
     {
         static std::atomic<uint64_t> calls{0};
         uint64_t n = ++calls;
@@ -321,6 +328,7 @@ void zero(CPU& c) { c.x[0] = 0; }
 void one(CPU& c) { c.x[0] = 1; }
 
 void GetNpadStyleSet(CPU& c) {
+    mods_frame();
     static int logged = 0;
     uint32_t id = ld<uint32_t>(c.x[0]);
     if (logged++ < 4) log("hid: GetNpadStyleSet id %#x", id);

@@ -15,7 +15,7 @@ MODULE_INFO = """extern const nx::ModuleInfo nx_module_{m} = {{
     "{m}", NX_BASE + 0x{base:x}ull,
     0x0, 0x{size:x}, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     funcs, {n},
-    nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0,
+    nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0, {m}_hooked,
 }};
 """
 
@@ -42,7 +42,7 @@ def module(gen, m, base, files, per_file=4):
         f.write("\nstatic const nx::FuncEntry funcs[] = {\n")
         for o in offs:
             f.write(f"    {{0x{o:x}, {m}_{o:08X}}},\n")
-        f.write("};\n\n" + MODULE_INFO.format(m=m, base=base, size=offs[-1] + 0x10, n=len(offs)))
+        f.write(f"}};\n\nuint8_t {m}_hooked[{len(offs)}];\n\n" + MODULE_INFO.format(m=m, base=base, size=offs[-1] + 0x10, n=len(offs)))
 
 
 def main():

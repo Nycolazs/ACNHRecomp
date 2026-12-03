@@ -40,6 +40,8 @@ uint64_t ui_filter_game_buttons(uint64_t buttons, bool captured);
 bool ui_visible();
 // A text field has the keyboard: its keys type there and must not drive the pad (Shift is B, which would close the menu).
 bool ui_text_field();
+// The mouse is over a mod's window: not a finger on the console's screen.
+bool ui_wants_mouse();
 void ui_toggle();
 void ui_open_online();  // the settings screen, on its Online page: from any thread
 void ui_must_quit();    // any thread: the save was swapped under the game; the settings screen opens and only offers to quit

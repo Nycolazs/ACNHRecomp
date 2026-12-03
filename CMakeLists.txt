@@ -136,6 +136,23 @@ endif()
 
 # Unit tests of runtime pieces that build without the game (docs/nvn/WINDOWS-PLAN.md, "Test plan"): ctest.
 option(NX_TESTS "Build the standalone unit tests" OFF)
+include(FetchContent)
+# zstd (BSD): the NookKit message patches unpack and repack the game's Message/*.sarc.zs in memory
+# (runtime/src/nookkit.cpp, nookkit_test). Fetched as a release archive on the first configure, static, library only.
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_DICTBUILDER OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(zstd
+    URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+    URL_HASH SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+    SOURCE_SUBDIR build/cmake
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(zstd)
+
 if(NX_TESTS AND NOT ANDROID)
     enable_testing()
     add_executable(gpu_pick_test tests/gpu_pick_test.cpp runtime/src/nvn/nvn_gpu_pick.cpp)
@@ -189,6 +206,10 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(guest_path_test tests/guest_path_test.cpp)
     target_include_directories(guest_path_test PRIVATE runtime/src)
     add_test(NAME guest_path COMMAND guest_path_test)
+    add_subdirectory(modkit)
+    add_executable(detours_test tests/detours_test.cpp runtime/src/detours.cpp)
+    target_include_directories(detours_test PRIVATE runtime/src runtime/include modkit/include)
+    add_test(NAME detours COMMAND detours_test)
     add_executable(hostnet_test tests/hostnet_test.cpp runtime/src/hle_hostnet.cpp)
     target_include_directories(hostnet_test PRIVATE runtime/src runtime/include)
     if(WIN32)
@@ -421,6 +442,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/game_folder.cpp
     runtime/src/main.cpp
     runtime/src/sampler.cpp
+    runtime/src/detours.cpp
     runtime/src/loader.cpp
     runtime/src/bug_report.cpp
     runtime/src/memory.cpp
@@ -775,6 +797,24 @@ else()
     target_sources(${NX_GAME} PRIVATE runtime/src/ui/ui_stub.cpp)
 endif()
 target_sources(${NX_GAME} PRIVATE runtime/src/saves.cpp)
+
+# Luau mods (modkit/README.md): runtime/src/mods.cpp is modkit's host here.
+if(NOT TARGET modkit)
+    add_subdirectory(modkit)
+endif()
+target_sources(${NX_GAME} PRIVATE runtime/src/mods.cpp)
+target_link_libraries(${NX_GAME} PRIVATE modkit)
+if(NX_GAME STREQUAL "acnh")
+    modkit_embed(${NX_GAME} modkit_libs.h "struct=${CMAKE_SOURCE_DIR}/modkit/lib/struct.luau"
+        "acnh=${CMAKE_SOURCE_DIR}/modkit/games/acnh/acnh.luau"
+        "acnh/ui=${CMAKE_SOURCE_DIR}/modkit/games/acnh/ui.luau"
+        "acnh/phone=${CMAKE_SOURCE_DIR}/modkit/games/acnh/phone.luau"
+        "acnh/_keyboard=${CMAKE_SOURCE_DIR}/modkit/games/acnh/keyboard.luau"
+        "acnh/screen=${CMAKE_SOURCE_DIR}/modkit/games/acnh/screen.luau"
+        "acnh/tables=${CMAKE_SOURCE_DIR}/modkit/games/acnh/tables.luau"
+        "acnh/types-3.0.3=${CMAKE_SOURCE_DIR}/modkit/games/acnh/types-3.0.3.luau")
+endif()
+
 target_link_libraries(${NX_GAME} PRIVATE nx_save_storage)
 target_sources(${NX_GAME} PRIVATE runtime/src/hle_olsc.cpp)  # the Island Backup, kept with the saves (saves.cpp)
 
@@ -804,21 +844,6 @@ endif()
 target_sources(${NX_GAME} PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/nextendo_token.cpp
     runtime/src/nextendo_status.cpp runtime/src/save_unlink.cpp)
 target_link_libraries(${NX_GAME} PRIVATE mbedtls mbedx509 mbedcrypto)
-# zstd (BSD): the NookKit message patches unpack and repack the game's Message/*.sarc.zs in memory
-# (runtime/src/nookkit.cpp). Fetched as a release archive on the first configure, static, library only.
-set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
-set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
-set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(ZSTD_BUILD_DICTBUILDER OFF CACHE BOOL "" FORCE)
-set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
-set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(zstd
-    URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
-    URL_HASH SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
-    SOURCE_SUBDIR build/cmake
-    EXCLUDE_FROM_ALL)
-FetchContent_MakeAvailable(zstd)
 target_sources(${NX_GAME} PRIVATE runtime/src/nookkit.cpp)
 target_link_libraries(${NX_GAME} PRIVATE libzstd_static)
 if(WIN32)

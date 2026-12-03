@@ -35,6 +35,7 @@
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <set>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -112,6 +113,9 @@ void draw_icon(ImDrawList* dl, int icon, ImVec2 c, float r, ImU32 col) {
         case nx::ui::kIconPlus: g = ICON_LC_PLUS; break;
         case nx::ui::kIconCheck: g = ICON_LC_CHECK; break;
         case nx::ui::kIconCross: g = ICON_LC_X; break;
+        case nx::ui::kIconUp:
+        case nx::ui::kIconDown:
+        case nx::ui::kIconTrash:  // not in the font's subset
         case nx::ui::kIconPlay: return nx::ui::theme_icon(dl, icon, c, r, col);  // filled, as Lucide's is only outlined
         case nx::ui::kIconGear: g = ICON_LC_SETTINGS; break;
         case nx::ui::kIconGlobe: g = ICON_LC_GLOBE; break;
@@ -260,11 +264,14 @@ std::vector<nx::mod_manager::ModInfo> g_mods;
 bool g_mods_open = false;
 double g_mods_since = 0;
 std::string g_mods_delete_id;
+std::string g_mods_consent_id;  // the mod with a script that is being turned on (the "consent_mod" popup)
 std::string g_mods_rename_id;   // the mod being renamed (the "rename_mod" popup over the Mods window)
 char g_mods_rename_buf[128];
 bool g_mods_rename_open = false;   // open the popup on the next frame
 bool g_mods_rename_focus = false;  // put the keyboard in the field on its first frame
 std::string g_mods_rename_error;   // why the last try failed, shown in the popup
+std::set<std::string> g_mods_expanded;  // those whose details are shown
+std::string g_mods_settings_id;  // the mod whose settings are shown (the "mod_settings" popup)
 bool g_mods_refresh = false;           // reload list after the grid finishes drawing
 bool g_mods_refresh_wait_pad = false;  // gamepad: wait until FaceDown is released before reshuffling
 void refresh_mods();
@@ -595,7 +602,12 @@ void apply_picks() {
                 if (nx::mod_manager::import_mod(g_build.data, first, &id, &had_exefs, &err)) {
                     load_game_ini();
                     refresh_mods();
-                    toast(had_exefs ? trf("launcher.mods.import_ok_exefs", id) : trf("launcher.mods.import_ok", id));
+                    const bool script = std::any_of(g_mods.begin(), g_mods.end(),
+                                                    [&](const auto& m) { return m.id == id && m.has_luau; });
+                    toast(trf(had_exefs ? "launcher.mods.import_ok_exefs"
+                              : script  ? "launcher.mods.import_ok_script"
+                                        : "launcher.mods.import_ok",
+                              id));
                 } else
                     g_banner = trf("launcher.mods.import_failed", err);
                 break;
@@ -1245,24 +1257,31 @@ void badge(const char* text, ImU32 bg, ImU32 fg, float line_h, float room) {
     dl->AddText(g_body, fs, ImVec2(p.x + S(9), p.y + S(3)), fg, text);
 }
 
+// From the top of a line of text to the middle of its capitals
+float text_middle(ImFont* font, float size) {
+    const ImFontGlyph* h = font->FindGlyph('H');
+    return (h->Y0 + h->Y1) * 0.5f * size / font->FontSize;
+}
+
 // A mod's kinds as chips under its name: RomFS (files replaced as they are), NookKit (JSON patches applied by the
-// runtime), ExeFS (code the pack had, not run here). Wrapped to `width`; the height they take (drawn when `draw`).
+// runtime), Luau (a script), ExeFS (code the pack had, not run here). Wrapped to `width`; the room they take (drawn when `draw`).
 const char* managed_mod_text(const std::string& id);
 
-float mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
+ImVec2 mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
     struct Chip {
         const char* text;
         ImU32 bg, fg;
         const char* tip = nullptr;
-    } chips[4];
+    } chips[5];
     int n = 0;
     // Bundled with the Native release; what turns it on or off is in the chip's tooltip.
     if (m.managed) chips[n++] = {"Native", rgb(253, 232, 196), rgb(170, 105, 20), managed_mod_text(m.id)};
     if (m.has_romfs) chips[n++] = {"RomFS", rgb(216, 230, 248), rgb(40, 90, 170)};
     if (m.has_nookkit) chips[n++] = {"NookKit", rgb(214, 238, 204), rgb(50, 120, 50)};
+    if (m.has_luau) chips[n++] = {"Luau", rgb(226, 218, 246), rgb(90, 60, 160), tr("launcher.mods.script_warn")};
     if (m.has_exefs) chips[n++] = {tr("launcher.mods.chip_exefs"), rgb(250, 216, 210), rgb(170, 50, 40)};
-    if (!n) return 0.f;
-    float fs = font_size(g_body) * 0.78f, gap = S(6), x = 0.f, y = 0.f, h = 0.f;
+    if (!n) return {};
+    float fs = font_size(g_body) * 0.78f, gap = S(6), x = 0.f, y = 0.f, h = 0.f, widest = 0.f;
     ImVec2 origin = ImGui::GetCursorScreenPos();
     for (int i = 0; i < n; i++) {
         ImVec2 ts = measure(g_body, fs, chips[i].text, -1);
@@ -1273,14 +1292,15 @@ float mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
             ImVec2 p(origin.x + x, origin.y + y);
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), chips[i].bg, size.y * 0.5f);
-            dl->AddText(g_body, fs, ImVec2(p.x + S(7), p.y + S(3)), chips[i].fg, chips[i].text);
+            dl->AddText(g_body, fs, ImVec2(p.x + S(7), p.y + size.y * 0.5f - text_middle(g_body, fs)), chips[i].fg, chips[i].text);
             if (chips[i].tip && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + size.x, p.y + size.y)) && ImGui::IsWindowHovered())
                 ImGui::SetTooltip("%s", chips[i].tip);
         }
+        widest = std::max(widest, x + size.x);
         x += size.x + gap;
     }
-    if (draw) ImGui::Dummy(ImVec2(width, y + h));
-    return y + h;
+    if (draw) ImGui::Dummy(ImVec2(widest, y + h));
+    return {widest, y + h};
 }
 
 // A small square button at the right of a row.
@@ -3123,6 +3143,229 @@ const char* managed_mod_text(const std::string& id) {
     return tr("launcher.mods.managed");
 }
 
+const std::string& mod_name(const nx::mod_manager::ModInfo& m) { return m.name.empty() ? m.id : m.name; }
+
+const std::string& mod_name(const std::string& id) {
+    const auto found = std::find_if(g_mods.begin(), g_mods.end(), [&](const auto& m) { return m.id == id; });
+    return found == g_mods.end() ? id : mod_name(*found);
+}
+
+// A square button with an icon; what it does is its tooltip
+bool icon_button(const char* id, int icon, ImU32 color, const char* tip, bool enabled = true) {
+    const float size = ImGui::GetFrameHeight();
+    ImGui::BeginDisabled(!enabled);
+    ImGui::PushStyleColor(ImGuiCol_Button, col4(color));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col4(kYellow));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, col4(rgb(246, 196, 64)));
+    const bool pressed = ImGui::Button(id, ImVec2(size, size));
+    ImGui::PopStyleColor(3);
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    if (hot || (ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible)) ImGui::SetTooltip("%s", tip);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    draw_icon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), size * 0.32f, hot ? kInk : kWhite);
+    nav_item();
+    ImGui::EndDisabled();
+    return pressed;
+}
+
+// Its place in the order, on or off, its name (opens its details) and what it is made of, and what can be done with it.
+// Whether there was room for the chips
+bool mod_row(const nx::mod_manager::ModInfo& mod, int order, int enabled_count, bool open, const std::function<void()>& changed) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float fh = ImGui::GetFrameHeight(), gap = S(6), br = S(14);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float right = at.x + ImGui::GetContentRegionAvail().x;
+
+    const ImVec2 bc(at.x + br, at.y + fh * 0.5f);
+    dl->AddCircleFilled(bc, br, mod.enabled ? kOrange : kRed);
+    const std::string number = mod.enabled ? std::to_string(order) : "-";
+    const float ns = font_size(g_body) * 0.85f, nw = measure(g_body, ns, number.c_str(), -1).x;
+    dl->AddText(g_body, ns, ImVec2(bc.x - nw * 0.5f, bc.y - text_middle(g_body, ns)), kWhite, number.c_str());
+
+    ImGui::SetCursorScreenPos(ImVec2(at.x + 2 * br + S(10), at.y));
+    bool enabled = mod.enabled;
+    // Bundled mods (ptbr / speedfix60) are driven by language / 60 FPS settings — not toggled here.
+    ImGui::BeginDisabled(mod.managed);
+    const bool toggled = check_mark("##on", &enabled, fh);
+    if (toggled && enabled && mod.has_luau) g_mods_consent_id = mod.id;
+    else if (toggled) {
+        std::string err;
+        if (nx::mod_manager::set_enabled(g_build.data, mod.id, enabled, &err)) {
+            // The list is sorted again after it is drawn, and on gamepad once the button is released, so that the press
+            // cannot hit another mod.
+            for (auto& m : g_mods)
+                if (m.id == mod.id) m.enabled = enabled;
+            changed();
+            ImGuiContext& ctx = *ImGui::GetCurrentContext();
+            if (g_mods_refresh_wait_pad) ctx.NavActivateId = ctx.NavActivateDownId = ctx.NavActivatePressedId = 0;
+        } else
+            g_banner = trf("launcher.mods.toggle_failed", err);
+    }
+    ImGui::EndDisabled();
+
+    // What is between the checkbox and the buttons
+    const float x = ImGui::GetItemRectMax().x + S(10), actions = right - (mod.managed ? 0.f : 4 * fh + 3 * gap);
+    ImGui::SetCursorScreenPos(ImVec2(x, at.y));
+    if (ImGui::InvisibleButton("##open", ImVec2(std::max(1.f, actions - x - S(10)), fh))) {
+        if (open) g_mods_expanded.erase(mod.id);
+        else g_mods_expanded.insert(mod.id);
+    }
+    nav_item();
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const ImU32 ink = hot || ImGui::IsItemFocused() ? kOrange : kInk;
+    const float cx = x + S(7), cy = at.y + fh * 0.5f, c = S(5);
+    if (open) dl->AddTriangleFilled(ImVec2(cx - c, cy - c * 0.6f), ImVec2(cx + c, cy - c * 0.6f), ImVec2(cx, cy + c * 0.8f), ink);
+    else dl->AddTriangleFilled(ImVec2(cx - c * 0.6f, cy - c), ImVec2(cx + c * 0.8f, cy), ImVec2(cx - c * 0.6f, cy + c), ink);
+
+    const ImVec2 chips = mod_chips(mod, FLT_MAX, false);
+    const float name_x = x + S(20), warning = mod.failed.empty() ? 0.f : fh, room = actions - S(10) - name_x - warning;
+    const bool with_chips = room - chips.x - S(10) >= S(140);
+    const std::string name = fit_wrapped_lines(mod_name(mod).c_str(), std::max(1.f, room - (with_chips ? chips.x + S(10) : 0.f)), 1);
+    const float name_w = ImGui::CalcTextSize(name.c_str()).x;
+    dl->AddText(ImVec2(name_x, cy - text_middle(ImGui::GetFont(), ImGui::GetFontSize())), ink, name.c_str());
+    float after = name_x + name_w + S(10);
+    if (with_chips) {
+        ImGui::SetCursorScreenPos(ImVec2(after, cy - chips.y * 0.5f));
+        mod_chips(mod, FLT_MAX, true);
+        after += chips.x + S(6);
+    }
+    if (!mod.failed.empty()) draw_icon(dl, nx::ui::kIconWarning, ImVec2(after + fh * 0.4f, cy), fh * 0.32f, kRed), after += warning;
+    // Who made it and which version, where there is room
+    std::string made = mod.author;
+    if (!mod.version.empty()) made += (made.empty() ? "" : " · ") + mod.version;
+    const float small = font_size(g_body) * 0.84f, made_w = measure(g_body, small, made.c_str(), -1).x;
+    if (after + made_w <= actions - S(10)) dl->AddText(g_body, small, ImVec2(after, cy - text_middle(g_body, small)), kInkSoft, made.c_str());
+
+    if (!mod.managed) {
+        const auto place = [&](int k) { ImGui::SetCursorScreenPos(ImVec2(actions + float(k) * (fh + gap), at.y)); };
+        place(0);
+        if (!mod.settings.empty() && icon_button("##settings", nx::ui::kIconGear, kBlue, tr("launcher.home.settings")))
+            load_game_ini(), g_mods_settings_id = mod.id;
+        place(1);
+        if (icon_button("##up", nx::ui::kIconUp, kBlue, tr("launcher.mods.up"), mod.enabled && order > 1) &&
+            nx::mod_manager::move_enabled(g_build.data, mod.id, -1))
+            changed();
+        place(2);
+        if (icon_button("##down", nx::ui::kIconDown, kBlue, tr("launcher.mods.down"), mod.enabled && order < enabled_count) &&
+            nx::mod_manager::move_enabled(g_build.data, mod.id, 1))
+            changed();
+        place(3);
+        if (icon_button("##delete", nx::ui::kIconTrash, kRed, tr("launcher.mods.delete"))) g_mods_delete_id = mod.id;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y));
+    ImGui::Dummy(ImVec2(0, fh));
+    return with_chips;
+}
+
+void mod_details(const nx::mod_manager::ModInfo& mod, bool with_chips) {
+    if (!with_chips) mod_chips(mod, ImGui::GetContentRegionAvail().x, true);
+    const auto wrapped = [](const char* text, ImU32 color) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col4(color));
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopStyleColor();
+    };
+    if (!mod.about.empty()) wrapped(mod.about.c_str(), kInk);
+    std::string facts;
+    const auto add = [&](const std::string& fact) {
+        if (!fact.empty()) facts += (facts.empty() ? "" : " · ") + fact;
+    };
+    add(mod.author), add(mod.version), add(mod.category);
+    for (const std::string& tag : mod.tags) add(tag);
+    if (!facts.empty()) wrapped(facts.c_str(), kInk);
+    if (!mod.failed.empty()) wrapped(trf("launcher.mods.failed", mod.failed).c_str(), kRed);
+    if (mod.managed) wrapped(managed_mod_text(mod.id), kInkSoft);
+    if (mod.has_luau) wrapped(tr("launcher.mods.script_warn"), kInkSoft);
+    if (mod.has_exefs) wrapped(tr("launcher.mods.exefs_warn"), kInkSoft);
+    if (!mod.managed && mod.name.empty()) {  // bundled mods keep their name, as those that say it
+        if (button(tr("launcher.mods.rename"), kMint)) {
+            g_mods_rename_id = mod.id, g_mods_rename_open = g_mods_rename_focus = true;
+            std::snprintf(g_mods_rename_buf, sizeof g_mods_rename_buf, "%s", mod.id.c_str());
+        }
+        ImGui::SameLine();
+    }
+    if (button(tr("launcher.mods.open"), kMint)) open_folder(nx::mod_manager::mod_folder(g_build.data, mod.id));
+    if (!mod.url.empty()) {
+        ImGui::SameLine();
+        if (button(tr("launcher.mods.page"), kMint)) SDL_OpenURL(mod.url.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mod.url.c_str());
+    }
+}
+
+// A script's settings, as the game's own screen shows them (runtime/src/ui/settings.cpp page_mods)
+void mod_settings_popup() {
+    const auto found = std::find_if(g_mods.begin(), g_mods.end(), [](const auto& m) { return m.id == g_mods_settings_id; });
+    if (found == g_mods.end()) return g_mods_settings_id.clear();
+    if (!ImGui::IsPopupOpen("mod_settings")) ImGui::OpenPopup("mod_settings");
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(760)), std::min(ds.y * 0.85f, S(620))));
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("mod_settings", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
+
+    const auto save = [] {
+        if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+    };
+    const bool busy = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    ImGui::TextUnformatted(mod_name(*found).c_str());
+    ImGui::Dummy(ImVec2(0, S(4)));
+    ImGui::BeginChild("##settings", ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeight() - 2 * ImGui::GetStyle().ItemSpacing.y - S(5.5f)),  // + the buttons' lip (button())
+                      ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding);
+    for (const nx::mod_manager::ModSetting& s : found->settings) {
+        if (s.kind == "heading") {
+            ImGui::SeparatorText(s.name.c_str());
+            continue;
+        }
+        const float left = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x, width = avail * 0.4f;
+        ImGui::PushID(s.key.c_str());
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(left + avail - width - S(16));
+        ImGui::TextUnformatted(s.name.c_str());
+        if (!s.info.empty()) text_small(s.info.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        ImGui::SameLine(left + avail - width);
+        ImGui::SetNextItemWidth(width);
+        const std::string now = g_game_ini.get(s.key, s.initial);
+        if (s.kind == "toggle") {
+            bool on = std::strtod(now.c_str(), nullptr) != 0;
+            if (check_mark("##v", &on, ImGui::GetFrameHeight())) g_game_ini.set(s.key, on ? "1" : "0"), save();
+        } else if (s.kind == "number") {
+            // Counts steps, and shows the value they make
+            const auto text_of = [](double value) {
+                char text[32];
+                std::snprintf(text, sizeof text, "%.10g", value);
+                return std::string(text);
+            };
+            const int last = int(std::lround((s.max - s.min) / s.step));
+            int step = std::clamp(int(std::lround((std::strtod(now.c_str(), nullptr) - s.min) / s.step)), 0, last);
+            if (ImGui::SliderInt("##v", &step, 0, last, text_of(s.min + step * s.step).c_str(), ImGuiSliderFlags_NoInput))
+                g_game_ini.set(s.key, text_of(std::min(s.min + step * s.step, s.max)));
+            if (ImGui::IsItemDeactivatedAfterEdit()) save();
+        } else if (ImGui::BeginCombo("##v", now.c_str())) {
+            for (const std::string& option : s.options)
+                if (ImGui::Selectable(option.c_str(), option == now) && option != now) g_game_ini.set(s.key, option), save();
+            ImGui::EndCombo();
+        }
+        if (s.kind != "toggle") nav_item();
+        ImGui::PopID();
+        ImGui::Dummy(ImVec2(0, S(6)));
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (button(tr("common.reset"), kWhite)) {
+        for (const nx::mod_manager::ModSetting& s : found->settings)
+            if (s.kind != "heading") g_game_ini.set(s.key, s.initial);
+        save();
+    }
+    const char* close_l = tr("launcher.addons.close");
+    align_right({close_l});
+    if (button(close_l, kWhite) ||
+        (!busy && (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))))
+        g_mods_settings_id.clear(), ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void mods_popup() {
     if (g_mods_open) ImGui::OpenPopup("mods");
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, out_cubic((ImGui::GetTime() - g_mods_since) / 0.18));
@@ -3168,196 +3411,35 @@ void mods_popup() {
                 if (g_mods[i].enabled) order[i] = next++;
             const int enabled_count = next - 1;
 
-            float avail = ImGui::GetContentRegionAvail().x, gap = S(12);
-            int cols = avail >= S(900) ? 3 : (avail >= S(520) ? 2 : 1);
-            float tile_w = (avail - gap * float(cols - 1)) / float(cols);
-            const float tile_pad_x = S(12), tile_pad_y = S(10);
-            const float br = S(14);
-            const float fh = ImGui::GetFrameHeight();
-            const float line_h = ImGui::GetTextLineHeight();
-            const float item_sp = ImGui::GetStyle().ItemSpacing.y;
-            const float border = ImGui::GetStyle().ChildBorderSize;
-            const float inner_w = std::max(1.f, tile_w - 2.f * tile_pad_x - 2.f * border);
-            const float name_wrap =
-                std::max(1.f, inner_w - (2.f * br + S(10)) - fh - ImGui::GetStyle().ItemSpacing.x);
-            const float btn_gap = S(4);
-            const char* up_l = tr("launcher.mods.up");
-            const char* down_l = tr("launcher.mods.down");
-            const char* del_l = tr("launcher.mods.delete");
-            float action_w = std::min(S(96), std::max(S(64), (tile_w - S(36)) / 3.f));
-
-            // Snapshot ids so toggles cannot reshuffle g_mods while this frame still walks the grid.
-            const size_t mod_count = g_mods.size();
-            // Per-tile content height, then equalize within each grid row for a consistent band.
-            std::vector<float> tile_hs(mod_count, 0.f);
-            std::vector<std::string> name_labels(mod_count);
-            for (size_t i = 0; i < mod_count; ++i) {
-                const nx::mod_manager::ModInfo& m = g_mods[i];
-                name_labels[i] = fit_wrapped_lines(m.id.c_str(), name_wrap, 2);
-                float name_h = ImGui::CalcTextSize(name_labels[i].c_str(), nullptr, false, name_wrap).y;
-                name_h = std::min(name_h, line_h * 2.f);
-                float content = std::max(fh, name_h);
-                if (float chips = mod_chips(m, inner_w, false)) content += item_sp + chips;
-                if (m.has_exefs)
-                    content += item_sp + ImGui::CalcTextSize(tr("launcher.mods.exefs_warn"), nullptr, false, inner_w).y;
-                // Button row + spacing; extra item_sp so actions stay inside bottom padding.
-                if (!m.managed) content += item_sp + btn_gap + fh + item_sp;
-                tile_hs[i] = 2.f * tile_pad_y + 2.f * border + content;
-            }
-            for (size_t row = 0; row < mod_count; row += size_t(cols)) {
-                const size_t row_end = std::min(row + size_t(cols), mod_count);
-                float row_max = 0.f;
-                for (size_t i = row; i < row_end; ++i) row_max = std::max(row_max, tile_hs[i]);
-                for (size_t i = row; i < row_end; ++i) tile_hs[i] = row_max;
-            }
-
-            for (size_t i = 0; i < mod_count; ++i) {
-                const nx::mod_manager::ModInfo mod = g_mods[i];
-                if (i % size_t(cols) != 0) ImGui::SameLine(0, gap);
+            // Snapshot: toggles cannot reshuffle g_mods while this frame still walks the list.
+            const std::vector<nx::mod_manager::ModInfo> mods = g_mods;
+            const auto list_changed = [] {
+                load_game_ini();
+                g_mods_refresh = true;
+                g_mods_refresh_wait_pad = ImGui::GetCurrentContext()->NavInputSource == ImGuiInputSource_Gamepad;
+            };
+            for (size_t i = 0; i < mods.size(); ++i) {
+                const nx::mod_manager::ModInfo& mod = mods[i];
+                const bool open = g_mods_expanded.count(mod.id) != 0;
                 ImGui::PushID(mod.id.c_str());
-
-                const std::string& name_label = name_labels[i];
-                float name_h = ImGui::CalcTextSize(name_label.c_str(), nullptr, false, name_wrap).y;
-                name_h = std::min(name_h, line_h * 2.f);
-                const float title_h = std::max(fh, name_h);
-                const float tile_h = tile_hs[i];
-
-                ImVec2 tile_min = ImGui::GetCursorScreenPos();
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(mod.enabled ? kLeafPale : kBoard));
                 ImGui::PushStyleColor(ImGuiCol_Border, col4(mod.enabled ? kGreen : kSandDeep));
                 ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, S(1.5f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, S(14));
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(tile_pad_x, tile_pad_y));
-                ImGui::BeginChild("##tile", ImVec2(tile_w, tile_h),
-                                  ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(10), S(10)));
+                ImGui::BeginChild("##row", ImVec2(0, 0),
+                                  ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY,
                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
                 ImGui::PopStyleVar(3);
                 ImGui::PopStyleColor(2);
-
-                // Load-order badge (1-based among enabled mods), centred on the checkbox.
-                ImDrawList* tdl = ImGui::GetWindowDrawList();
-                ImVec2 row_min = ImGui::GetCursorScreenPos();
-                ImVec2 bc(row_min.x + br, row_min.y + fh * 0.5f);
-                tdl->AddCircleFilled(bc, br, mod.enabled ? kOrange : kRed);
-                char num[8];
-                if (mod.enabled)
-                    std::snprintf(num, sizeof num, "%d", order[i]);
-                else
-                    std::snprintf(num, sizeof num, "-");
-                ImVec2 ns = measure(g_body, font_size(g_body) * 0.85f, num, -1);
-                tdl->AddText(g_body, font_size(g_body) * 0.85f, ImVec2(bc.x - ns.x * 0.5f, bc.y - ns.y * 0.5f), kWhite,
-                             num);
-
-                // Checkbox + name share the top of the row; wrapped lines grow downward.
-                ImGui::SetCursorScreenPos(ImVec2(row_min.x + 2 * br + S(10), row_min.y));
-                const float row_top_y = ImGui::GetCursorPosY();
-                bool enabled = mod.enabled;
-                // Bundled mods (ptbr / speedfix60) are driven by language / 60 FPS settings — not toggled here.
-                ImGui::BeginDisabled(mod.managed);
-                if (check_mark("##on", &enabled, ImGui::GetFrameHeight()) && !mod.managed) {
-                    std::string err;
-                    if (nx::mod_manager::set_enabled(g_build.data, mod.id, enabled, &err)) {
-                        load_game_ini();
-                        // Keep the tile put for this frame; reshuffle (disabled → bottom) after the grid,
-                        // and on gamepad only once FaceDown is released so activate cannot hit another tile.
-                        if (i < g_mods.size() && g_mods[i].id == mod.id) g_mods[i].enabled = enabled;
-                        g_mods_refresh = true;
-                        ImGuiContext& ctx = *ImGui::GetCurrentContext();
-                        if (ctx.NavInputSource == ImGuiInputSource_Gamepad) {
-                            g_mods_refresh_wait_pad = true;
-                            ctx.NavActivateId = 0;
-                            ctx.NavActivateDownId = 0;
-                            ctx.NavActivatePressedId = 0;
-                        } else {
-                            g_mods_refresh_wait_pad = false;
-                        }
-                    } else
-                        g_banner = trf("launcher.mods.toggle_failed", err);
-                }
-                ImGui::EndDisabled();
-                // Max two lines; first line flush with the top of the checkbox (not its baseline).
-                // SameLine+Text would apply CurrLineTextBaseOffset and drop the name to the bottom of the box.
-                {
-                    const ImVec2 check_max = ImGui::GetItemRectMax();
-                    ImGuiWindow* tw = ImGui::GetCurrentWindow();
-                    tw->DC.CursorPos = ImVec2(check_max.x + ImGui::GetStyle().ItemInnerSpacing.x, row_min.y);
-                    tw->DC.CursorMaxPos = ImMax(tw->DC.CursorMaxPos, tw->DC.CursorPos);
-                    tw->DC.CurrLineSize = ImVec2(0, 0);
-                    tw->DC.CurrLineTextBaseOffset = 0.f;
-                    const float name_x = ImGui::GetCursorPosX();
-                    ImGui::PushTextWrapPos(name_x + name_wrap);
-                    ImGui::TextUnformatted(name_label.c_str());
-                    ImGui::PopTextWrapPos();
-                    // Rename: the name is a button (mouse, keyboard and pad: focus it and press A). Bundled mods
-                    // keep their name.
-                    bool rename = false;
-                    if (!mod.managed) {
-                        const ImVec2 after = ImGui::GetCursorScreenPos();
-                        const ImVec2 nmin = ImGui::GetItemRectMin(), nmax = ImGui::GetItemRectMax();
-                        ImGui::SetCursorScreenPos(nmin);
-                        rename = ImGui::InvisibleButton("##name", ImVec2(std::max(1.f, nmax.x - nmin.x), std::max(1.f, nmax.y - nmin.y)));
-                        nav_item();
-                        if (ImGui::IsItemHovered()) {
-                            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                            ImGui::SetTooltip("%s", tr("launcher.mods.rename"));
-                        }
-                        if (ImGui::IsItemHovered() || ImGui::IsItemFocused())  // underlined, as a link
-                            for (float y = nmin.y + line_h; y <= nmax.y + S(1); y += line_h)
-                                tdl->AddLine(ImVec2(nmin.x, y), ImVec2(nmax.x, y), kOrange, S(2));
-                        ImGui::SetCursorScreenPos(after);
-                    }
-                    if (rename) {
-                        g_mods_rename_id = mod.id, g_mods_rename_open = g_mods_rename_focus = true;
-                        std::snprintf(g_mods_rename_buf, sizeof g_mods_rename_buf, "%s", mod.id.c_str());
-                    }
-                    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), row_top_y + title_h));
-                }
-                mod_chips(mod, inner_w, true);
-                if (mod.has_exefs) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    ImGui::TextWrapped("%s", tr("launcher.mods.exefs_warn"));
-                    ImGui::PopStyleColor();
-                }
-
-                // Bundled mods have no reorder / delete controls (settings-linked).
-                // Disabled mods keep Delete only — Up/Down apply to load order among enabled packs.
-                // Park actions at the bottom (SetCursorPos — Dummy would add ItemSpacing and clip past the tile).
-                if (!mod.managed) {
-                    const float y_gap = ImGui::GetCursorPosY() + btn_gap;
-                    const float y_bottom = ImGui::GetCursorPosY() + ImGui::GetContentRegionAvail().y - fh;
-                    ImGui::SetCursorPosY(std::max(y_gap, y_bottom));
-                    if (mod.enabled) {
-                        if (button(up_l, kBlue, order[i] > 1, action_w)) {
-                            std::string err;
-                            if (nx::mod_manager::move_enabled(g_build.data, mod.id, -1, &err)) {
-                                load_game_ini();
-                                g_mods_refresh = true;
-                                if (ImGui::GetCurrentContext()->NavInputSource == ImGuiInputSource_Gamepad)
-                                    g_mods_refresh_wait_pad = true;
-                            }
-                        }
-                        ImGui::SameLine();
-                        if (button(down_l, kBlue, order[i] < enabled_count, action_w)) {
-                            std::string err;
-                            if (nx::mod_manager::move_enabled(g_build.data, mod.id, 1, &err)) {
-                                load_game_ini();
-                                g_mods_refresh = true;
-                                if (ImGui::GetCurrentContext()->NavInputSource == ImGuiInputSource_Gamepad)
-                                    g_mods_refresh_wait_pad = true;
-                            }
-                        }
-                        ImGui::SameLine();
-                    }
-                    if (button(del_l, kRed, true, action_w)) g_mods_delete_id = mod.id;
-                }
-
+                const bool with_chips = mod_row(mod, order[i], enabled_count, open, list_changed);
+                if (open) mod_details(mod, with_chips);
                 ImGui::EndChild();
                 // Soft settle animation like the add-ons cards.
                 float e = out_cubic((ImGui::GetTime() - g_mods_since - 0.03 * double(i)) / 0.2);
-                if (e < 1.f) {
-                    ImVec2 a = tile_min, b(tile_min.x + tile_w, tile_min.y + tile_h);
-                    ImGui::GetWindowDrawList()->AddRectFilled(a, b, rgb(248, 239, 214, int(180 * (1 - e))), S(14));
-                }
+                if (e < 1.f)
+                    ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                              rgb(248, 239, 214, int(180 * (1 - e))), S(14));
                 ImGui::PopID();
             }
         }
@@ -3373,8 +3455,10 @@ void mods_popup() {
 
         // Delete and rename: popups over the Mods window. Escape or B there closes the popup, not the Mods window.
         if (!g_mods_delete_id.empty() && !ImGui::IsPopupOpen("delete_mod")) ImGui::OpenPopup("delete_mod");
+        if (!g_mods_consent_id.empty() && !ImGui::IsPopupOpen("consent_mod")) ImGui::OpenPopup("consent_mod");
         if (g_mods_rename_open) ImGui::OpenPopup("rename_mod"), g_mods_rename_open = false;
-        const bool rename_escape = ImGui::IsPopupOpen("rename_mod") || ImGui::IsPopupOpen("delete_mod");
+        const bool rename_escape = ImGui::IsPopupOpen("rename_mod") || ImGui::IsPopupOpen("delete_mod") || !g_mods_consent_id.empty() || !g_mods_settings_id.empty();
+        if (!g_mods_settings_id.empty()) mod_settings_popup();
 
         ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(480)), 0));
         if (ImGui::BeginPopupModal("delete_mod", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
@@ -3383,7 +3467,7 @@ void mods_popup() {
                     if (m.id == g_mods_delete_id) return m.managed;
                 return false;
             }();
-            ImGui::TextUnformatted(g_mods_delete_id.c_str());
+            ImGui::TextUnformatted(mod_name(g_mods_delete_id).c_str());
             ImGui::Dummy(ImVec2(0, S(2)));
             ImGui::PushStyleColor(ImGuiCol_Text, col4(kInkSoft));
             ImGui::TextWrapped("%s", tr(managed ? "launcher.mods.delete_confirm_managed" : "launcher.mods.delete_confirm"));
@@ -3406,6 +3490,29 @@ void mods_popup() {
             if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
                 done = true;
             if (done) g_mods_delete_id.clear(), ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+
+        ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(480)), 0));
+        if (ImGui::BeginPopupModal("consent_mod", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+            ImGui::TextUnformatted(mod_name(g_mods_consent_id).c_str());
+            ImGui::Dummy(ImVec2(0, S(2)));
+            ImGui::PushStyleColor(ImGuiCol_Text, col4(kInkSoft));
+            ImGui::TextWrapped("%s", tr("launcher.mods.script_warn"));
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0, S(6)));
+            bool done = false;
+            if (button(tr("launcher.mods.turn_on"), kRed)) {
+                std::string err;
+                if (nx::mod_manager::set_enabled(g_build.data, g_mods_consent_id, true, &err)) load_game_ini(), refresh_mods();
+                else g_banner = trf("launcher.mods.toggle_failed", err);
+                done = true;
+            }
+            ImGui::SameLine();
+            const bool cancel = button(tr("common.cancel"), kWhite);
+            ImGui::SetItemDefaultFocus();  // a stray A on a controller leaves it off
+            if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) done = true;
+            if (done) g_mods_consent_id.clear(), ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
 
@@ -3454,7 +3561,7 @@ void mods_popup() {
         align_right({close_l});
         if (button(close_l, kWhite) ||
             (!rename_escape && (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))))
-            g_mods_open = false, g_mods_delete_id.clear(), g_mods_rename_id.clear(), ImGui::CloseCurrentPopup();
+            g_mods_open = false, g_mods_delete_id.clear(), g_mods_consent_id.clear(), g_mods_rename_id.clear(), ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleColor();
@@ -4072,7 +4179,16 @@ void pages_init(SDL_Window* window) {
         if (n == "home") g_page = Page::Home;
         if (n == "addons") g_page = Page::Home, g_addons_open = true, g_addons_since = -1;  // the add-on panel open
         if (n == "saves") g_page = Page::Home, g_saves_open = true, g_saves_since = -1;  // the save files open
-        if (n == "mods") g_page = Page::Home, g_mods_open = true, g_mods_since = -1;    // the mods open
+        if (n == "mods") g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1;
+        if (n == "mod_info")  // every mod with its details
+            for (const auto& m : (g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1, g_mods))
+                g_mods_expanded.insert(m.id);
+        if (n == "mod_consent")  // the question of the first with a script
+            for (const auto& m : (g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1, g_mods))
+                if (g_mods_consent_id.empty() && m.has_luau) g_mods_consent_id = m.id;
+        if (n == "mod_settings")  // of the first mod that has any
+            for (const auto& m : (g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1, g_mods))
+                if (g_mods_settings_id.empty() && !m.settings.empty()) g_mods_settings_id = m.id;
         if (n == "settings") g_page = Page::Settings;
         if (n == "credits") g_page = Page::Credits;
         // a folder chosen as the game folder (NX_LAUNCHER_PICK), as the welcome page's card or a drop gives it
