@@ -1504,6 +1504,8 @@ export type Types = {
     TalkMessage: ((address: any) -> types.TalkMessage) & types.TalkMessageFunctions,
     TalkMessageWindowPage: ((address: any) -> types.TalkMessageWindowPage) & types.TalkMessageWindowPageFunctions,
     TalkMessageWindowSeq: ((address: any) -> types.TalkMessageWindowSeq) & types.TalkMessageWindowSeqFunctions,
+    TalkMgr: ((address: any) -> types.TalkMgr) & types.TalkMgrFunctions,
+    Talker: ((address: any) -> types.Talker),
     TelopPage: ((address: any) -> types.TelopPage) & types.TelopPageFunctions,
     TelopSeq: ((address: any) -> types.TelopSeq) & types.TelopSeqFunctions,
     TextAnimCtrl: ((address: any) -> types.TextAnimCtrl) & types.TextAnimCtrlFunctions,

@@ -112,10 +112,10 @@ FOUND = {
                      # AddBodyColor: faceColors are the skin's, UnlockPlayerHair44...). The eyes are filled in it, the noses
                      # and cheeks are not lists. fillHairs' flag is the seq's 0x320 bit 0: without it, hair 1 is offered
                      "functions": {"fillMouths": "0x2b8fe60 void(ObjArray<u32>* mouths)",
-                                   "fillHairs": "0x2b8f150 void(ObjArray<u32>* hairs, u8* player, u32 flag)",
-                                   "fillHairColors": "0x2b8f4f0 void(ObjArray<u32>* hairColors, u8* player)",
-                                   "fillEyeColors": "0x2b8fb00 void(ObjArray<u32>* eyeColors, u8* player)",
-                                   "fillFaceColors": "0x2b90010 void(ObjArray<u32>* faceColors, u8* player)"}},
+                                   "fillHairs": "0x2b8f150 void(ObjArray<u32>* hairs, PlayerIndex* player, u32 flag)",
+                                   "fillHairColors": "0x2b8f4f0 void(ObjArray<u32>* hairColors, PlayerIndex* player)",
+                                   "fillEyeColors": "0x2b8fb00 void(ObjArray<u32>* eyeColors, PlayerIndex* player)",
+                                   "fillFaceColors": "0x2b90010 void(ObjArray<u32>* faceColors, PlayerIndex* player)"}},
     # A row of buttons or a list, as enableGroup turns them on and off
     "CharaMakeGroup": {"enum": "u32", "values": {"faceColor": 0, "hair": 1, "hairColor": 2, "eye": 3, "eyeColor": 4, "nose": 5,
                                                  "mouth": 6, "cheekColor": 7, "cheek": 8, "mw": 9, "myDesign": 10}},
@@ -232,7 +232,7 @@ FOUND = {
                                  "init": "0x1b0b8d4 void(SaveItemName* item, void* loader)",
                                  "make": "0x1b0bafc void(SaveItemName* item, void* loader)"}},
     "TextForm": {"size": 0x1e0, "fields": {"text": "0x8 char16*", "capacity": "0x10 u32"}},
-    "ItemBalloon": {"methods": {"show": "0x2ddbacc void(SaveItemName* item, u8* player, bool, bool, void*)"}},
+    "ItemBalloon": {"methods": {"show": "0x2ddbacc void(SaveItemName* item, PlayerIndex* player, bool, bool, void*)"}},
     "NameWindow": {"methods": {"show": "0x3011440 void(NameWindowItem* shown)"}},  # what the cursor is on
     "NameWindowItem": {"fields": {"anchor": "0x0 Pane*", "item": "0x8 SaveItemName"}},
     "CatalogSeq": {"methods": {"bindRows": "0x2b6af40 void(ScrollEvent* event)",
@@ -251,8 +251,14 @@ FOUND = {
     "TalkEvent": {"fields": {"player": "0x2a8 u8"}},
     "TalkContext": {"fields": {"message": "0x0 TalkMessage*", "window": "0x2c TalkWindow"}},
     "TalkWindow": {"enum": "s32", "values": {"talk": 0, "dialog": 1, "balloon": 2}},
+    # The one conversation: its singleton is built at 0x1adff98 (0x89a0 bytes), the message in it by 0x1af7564
+    "TalkMgr": {"instance": 0x523ec08, "size": 0x89a0, "fields": {"message": "0x8 TalkMessage"}},
+    # The part of an actor that talks, at an offset of its own in each class (the player's 0x1a10, a villager's
+    # 0x189d8): no way back to the actor, so TalkMessage:speakerActor finds it. The message's "in" (0x1af9d74) puts
+    # the window by it
+    "Talker": {"vtable": 0x493e560},
     "TalkMessage": {
-        "fields": {"context": "0x20 TalkContext*", "speaker": "0xc0 void*", "bank": "0x2480 SafeString", "label": "0x24f0 SafeString",
+        "fields": {"context": "0x20 TalkContext*", "speaker": "0xc0 Talker*", "bank": "0x2480 SafeString", "label": "0x24f0 SafeString",
                    "text": "0x28 MessageText*", "stateMachine": "0x40 StateMachine", "choiceOpens": "0xac bool",
                    "delay": "0x2464 s32", "goOn": "0x2476 bool", "hasChoices": "0x2478 bool", "endsNow": "0x247c bool"},
         "states": {i: (name, [f"{at:x}" for at in functions]) for i, (name, functions) in enumerate({
@@ -507,7 +513,7 @@ LUA = {
     "Pane": {"moveTo": "(self, x: number, y: number) -> ()", "resize": "(self, scale: number) -> ()",
              "tint": "(self, red: number, green: number, blue: number) -> boolean",
              "show": "(self, texture: TextureInfo) -> boolean"},
-    "TalkMessage": {"id": "(self) -> string"},
+    "TalkMessage": {"id": "(self) -> string", "speakerActor": "(self) -> ActorBase?"},
     "Delegate": {"calls": "(self, method: any) -> boolean"},
     "SaveItemName": {"isEmpty": "(self) -> boolean", "accessor": "(self) -> ItemAccessor", "row": "(self) -> any",
                      "name": "(self) -> string", "kind": "(self) -> string?", "recipe": "(self) -> number?", "inCatalog": "(self) -> boolean",

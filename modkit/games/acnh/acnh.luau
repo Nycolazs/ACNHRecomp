@@ -557,6 +557,23 @@ function classes.TalkMessage.lua.id(self)
     return `{string.match(self.bank:text(), "[^/]*$")}:{self.label:text()}`
 end
 
+-- Who says it: the actor its speaker is a part of, the nearest one below it. nil when none
+function classes.TalkMessage.lua.speakerActor(self)
+    local speaker = self.speaker
+    if not speaker then
+        return nil
+    end
+    local at, owner = speaker._address, nil
+    for _, actor in acnh.actors() do
+        -- shortcut: 0x20000 covers the offsets seen (0x278 to a villager's 0x18a30), raise it for one further in
+        local a = actor._address
+        if a <= at and at - a < 0x20000 and (not owner or a > owner._address) then
+            owner = actor
+        end
+    end
+    return owner
+end
+
 local NO_RECIPE, NO_VARIANT = 0x4c7b, 0xffffffff
 
 -- The recipe a card teaches, or makes it: its number
