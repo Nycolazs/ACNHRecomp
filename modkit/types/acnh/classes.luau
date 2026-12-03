@@ -412,7 +412,7 @@ export type Types = {
     FgActorParent: ((address: any) -> types.FgActorParent),
     FieldActor: ((address: any) -> types.FieldActor),
     FieldBlockData: ((address: any) -> types.FieldBlockData),
-    FieldCell: ((address: any) -> types.FieldCell),
+    FieldCell: ((address: any) -> types.FieldCell) & types.FieldCellFunctions,
     FieldInfo: ((address: any) -> types.FieldInfo),
     FieldItemCells: ((address: any) -> types.FieldItemCells) & types.FieldItemCellsFunctions,
     FieldItemGrid: ((address: any) -> types.FieldItemGrid) & types.FieldItemGridFunctions,

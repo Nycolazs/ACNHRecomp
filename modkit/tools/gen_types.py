@@ -141,19 +141,28 @@ FOUND = {
     # With rescanAsked and rescanSeen (a full look sets it when asked, 0x13a2d80) it looks again for 10 frames
     "FtrActorMgrModeOutdoor": {"fields": {"rescanAsked": "0x280 bool", "rescanSeen": "0x281 bool"}},
     # In a house all are made as the room loads (0x1398b60), each with make: the item on a cell (at, from the field's
-    # origin) of a layer (0 the floor, 1 on what is there)
-    "FtrActorMgr": {"methods": {"make": "0x1391ddc u64(u32* made, SaveItemName* item, FieldCell* at, u32* layer)"}},
-    "FieldCell": {"size": 0x10, "fields": {"x": "0x8 s32", "z": "0xc s32"}},
+    # origin) of a layer (0 the floor, 1 on what is there). remove: the furniture on a cell of a layer, as the game's own
+    # taking away does (0x1413b9c, mode 0 or 1): its actor and its cells, with what is on it; else, the cells of one
+    # with no actor (0x13931b0). True when it had an actor
+    "FtrActorMgr": {"methods": {"make": "0x1391ddc u64(u32* made, SaveItemName* item, FieldCell* at, u32* layer)",
+                                "remove": "0x1392fac bool(u32* layer, FieldCell* at, s32* mode)"}},
+    # A cell is 5 a side, cell x from 5x to 5x + 5 (0x13ca0bc). redraw: the field's drawn items that are not
+    # furniture (FgActorParent), there as the cell is now; effect 0 is none (0x10dbc54)
+    "FieldCell": {"size": 0x10, "fields": {"x": "0x8 s32", "z": "0xc s32"},
+                  "methods": {"redraw": "0x10dbc54 void(s32 effect)"}},
     # field: where the player is, the island or a house's room; area its cells (0x194fa00), from the field's origin
     "FieldItemMgr": {"instance": 0x509d040, "fields": {"field": "0x1f8 FieldItems*"}},
     "FieldItems": {"fields": {"area": "0x38 ItemArea", "layers": "0xc8 FieldItemSlot[8]"}},
     "FieldItemSlot": {"size": 0x10, "fields": {"layer": "0x8 FieldItemLayer*"}},
     # A layer's cells are in the save: grid's save + offset (as 0x11e4d78 reads one), x and z from the layer's origin
     # put: an item and the cells of its space on the layer, as the game's own placing does (0x1950970)
+    # clear: the item whose space has the cell, all its cells (Field_ClearPlacedObject); not what is drawn
     "FieldItemLayer": {"fields": {"originX": "0x10 s32", "originZ": "0x14 s32", "cells": "0x28 FieldItemCells"},
-                       "methods": {"put": "0x11e5290 bool(SaveItemName* item, FieldCell* at)"}},
+                       "methods": {"put": "0x11e5290 bool(SaveItemName* item, FieldCell* at)",
+                                   "clear": "0x11e5af4 void(FieldCell* at)"}},
     "FieldItemCells": {"virtuals": {"grid": "0x0 FieldItemGrid*()"}},
-    "FieldItemGrid": {"fields": {"save": "0x8 ptr"}, "virtuals": {"offset": "0x28 u64(s32 x, s32 z)"}},
+    "FieldItemGrid": {"fields": {"save": "0x8 ptr"},
+                      "virtuals": {"width": "0x18 u32()", "height": "0x20 u32()", "offset": "0x28 u64(s32 x, s32 z)"}},
     "TextBuffer": {"size": 0x10, "fields": {"text": "0x0 ptr", "length": "0x8 s32", "room": "0xc s32"},
                    "methods": {"set": "0x37d1670 u32(cstr text, s32 length)"}},
     # pick: a day's pattern from UniqId and the date, by the hemisphere's rates; events: festivals' own (EventDay00,
@@ -307,7 +316,8 @@ FOUND = {
                                  "menuIcon": "0x19f43a0 u32()", "picture": "0x19f5e70 bool(FixedSafeString<64>* name)",
                                  # placement: how it is put; 1 to 6 have a top others go on, 5 and 7 go on one,
                                  # 10 hangs on a wall (0x1288cf0). direction: SystemParam's 0 to 3
-                                 "placement": "0x19e7550 u16()", "direction": "0x19e98d0 u32()"}},
+                                 "placement": "0x19e7550 u16()", "direction": "0x19e98d0 u32()",
+                                 "isFurniture": "0x19e59b0 bool()"}},  # its ItemKind's CanFtr: it has an FtrActor
     "ItemNameText": {"size": 0x3d0, "fields": {"kind": "0x8 u32", "singular": "0x10 TextForm", "plural": "0x1f0 TextForm"},
                      "methods": {"build": "0x1b0c050 bool(ItemAccessor* item, void* loader)",
                                  "init": "0x1b0b8d4 void(SaveItemName* item, void* loader)",

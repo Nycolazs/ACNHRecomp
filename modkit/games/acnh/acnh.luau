@@ -850,21 +850,52 @@ end
 
 local GOES_ON_TOP = { [5] = true, [7] = true } -- ItemAccessor placements that go on another's top
 
--- Puts an item (as acnh.item takes it) where the player is, the island or a room of a house, at a position (a vector):
--- on the ground as a drop that lands does, where its whole space is free, else on top of what is there (a table's)
--- when it is of those that go on one and fits it, as the game keeps them (0x1288cf0). False when it does not fit or
--- the player is elsewhere
-function acnh.placeItem(item, position)
-    if type(item) ~= "table" then
-        item = acnh.item(item) or error(`no item {item}`, 2)
-    end
+-- The field where items can be put and taken: the island's or a room's, nil elsewhere
+local function itemField()
     local stage = acnh.stage()
     local indoor = string.find(stage, "^PlayerHouse") ~= nil
     if stage ~= "MainField" and not indoor then
-        return false
+        return nil
     end
-    local field = types.FieldItemMgr.instance().field
-    local ground, top = field.layers[0].layer, field.layers[1].layer
+    return types.FieldItemMgr.instance().field, indoor
+end
+
+-- The item whose space has a cell of a layer, and its own cell: nil when there is none or it is past the field
+local function owner(layer, x, z)
+    local grid = layer.cells:grid()
+    if x - layer.originX < 0 or z - layer.originZ < 0 or x - layer.originX >= grid:width()
+        or z - layer.originZ >= grid:height() then
+        return nil
+    end
+    local item = cell(layer, x, z)
+    if item.UniqueID == FILLER then -- a filler's FreeParam is how far its owner is (0x11e4f58)
+        local from = item.FreeParam.value
+        x, z = x - bit32.band(bit32.rshift(from, 16), 0xff), z - bit32.rshift(from, 24)
+        item = cell(layer, x, z)
+    end
+    if item.UniqueID == EMPTY then
+        return nil
+    end
+    return item, x, z
+end
+
+local function asItem(item)
+    if type(item) ~= "table" then
+        return acnh.item(item) or error(`no item {item}`, 3)
+    end
+    return item
+end
+
+-- A copy of an item, for as long as mem.temp's
+local function copyOf(item)
+    local copy = types.SaveItemName.temp()
+    mem.copy(copy._address, item._address, types.SaveItemName.size)
+    return copy
+end
+
+-- Whether the space of an item is free at a cell of a layer (free(layer, x, z)), within the field (in a house, the room's
+-- walls), and its space; nil when there is no room
+local function spaceFor(field, indoor, item)
     local minX, minZ, maxX, maxZ = field.area.minX, field.area.minZ, field.area.maxX, field.area.maxZ
     if indoor then
         minX, minZ, maxX, maxZ = roomCells()
@@ -885,30 +916,72 @@ function acnh.placeItem(item, position)
         end
         return true
     end
-    -- the cell as the drop's own (0x10f0c94): (p - 2.5) / 5, made even on the ground
+    return free, space
+end
+
+-- An item on the ground, as a drop that lands at a position does: on the cells (p - 2.5) / 5 made even (0x10f0c94)
+local function landDrop(item, position)
+    local drop, landing = types.ItemDrop.temp(), types.DropAt.temp()
+    drop.state = DROP_LANDING
+    mem.copy(drop.item._address, item._address, types.SaveItemName.size)
+    landing.position = position
+    drop:land(landing)
+end
+
+-- Drops an item (as acnh.item takes it) that is not furniture where the player is, the island or a room of a house:
+-- on the ground at a position (a vector), as a drop that lands does, where its whole space is free. False when it
+-- does not fit (in a house, within the room's walls) or the player is elsewhere
+function acnh.dropItem(item, position)
+    item = asItem(item)
+    if item:accessor():isFurniture() then
+        error("furniture is put with placeFurniture", 2)
+    end
+    local field, indoor = itemField()
+    if not field then
+        return false
+    end
+    local free = spaceFor(field, indoor, item)
+    local x = bit32.band(math.floor(math.floor(position.x - 2.5) / 5), 0xfffffffe)
+    local z = bit32.band(math.floor(math.floor(position.z - 2.5) / 5), 0xfffffffe)
+    if not free or not free(field.layers[0].layer, x, z) then
+        return false
+    end
+    landDrop(item, position)
+    return true
+end
+
+-- Puts a piece of furniture (as acnh.item takes it) where the player is, the island or a room of a house, at a
+-- position (a vector): on the ground where its whole space is free, else on top of what is there (a table's) when
+-- it is of those that go on one and fits it, as the game keeps them (0x1288cf0). It shows at once. False when it does
+-- not fit or the player is elsewhere
+function acnh.placeFurniture(item, position)
+    item = asItem(item)
+    if not item:accessor():isFurniture() then
+        error("an item that is not furniture is put with dropItem", 2)
+    end
+    local field, indoor = itemField()
+    if not field then
+        return false
+    end
+    local free, space = spaceFor(field, indoor, item)
+    if not free then
+        return false
+    end
+    local ground, top = field.layers[0].layer, field.layers[1].layer
+    -- the cell as a drop's own (0x10f0c94): (p - 2.5) / 5, made even on the ground
     local x, z = math.floor(math.floor(position.x - 2.5) / 5), math.floor(math.floor(position.z - 2.5) / 5)
     local at, layer = types.FieldCell.temp(), 0
     if free(ground, bit32.band(x, 0xfffffffe), bit32.band(z, 0xfffffffe)) then
         x, z = bit32.band(x, 0xfffffffe), bit32.band(z, 0xfffffffe)
-        local drop, landing = types.ItemDrop.temp(), types.DropAt.temp()
-        drop.state = DROP_LANDING
-        mem.copy(drop.item._address, item._address, types.SaveItemName.size)
-        landing.position = position
-        drop:land(landing)
+        landDrop(item, position)
     else
         if not GOES_ON_TOP[item:accessor():placement()] then
             return false
         end
         -- on a top as on the ground, else half a space over (tops take those)
         local function fits(tx, tz)
-            -- what is below, from the cell of its space: a filler's FreeParam is how far its owner is
-            local below, bx, bz = cell(ground, tx, tz), tx, tz
-            if below.UniqueID == FILLER then
-                local from = below.FreeParam.value
-                bx, bz = tx - bit32.band(bit32.rshift(from, 16), 0xff), tz - bit32.rshift(from, 24)
-                below = cell(ground, bx, bz)
-            end
-            if below.UniqueID == EMPTY then
+            local below, bx, bz = owner(ground, tx, tz)
+            if not below then
                 return false
             end
             local direction, surface = mem.temp(4), types.ItemArea.temp()
@@ -928,7 +1001,7 @@ function acnh.placeItem(item, position)
             return false
         end
     end
-    if indoor then -- furniture: made as its manager does
+    if indoor then -- made as its manager does
         makeIndoor(field.layers[layer].layer, layer, x, z)
     end
     for _, manager in acnh.actors("FtrActorMgr") do
@@ -940,6 +1013,73 @@ function acnh.placeItem(item, position)
         end
     end
     return true
+end
+
+-- What is at a position (a vector) of the field the player is in: on the ground and on top of it, nil for none.
+-- Views of the field's own cells
+function acnh.itemAt(position)
+    local field = types.FieldItemMgr.instance().field
+    if not field then
+        return nil, nil
+    end
+    local x, z = math.floor(position.x / 5), math.floor(position.z / 5)
+    return (owner(field.layers[0].layer, x, z)), (owner(field.layers[1].layer, x, z))
+end
+
+-- Picks up what is on the ground at a position (a vector) and is not furniture, a drop, where the player is, the island or
+-- a room of a house: a copy of it (for as long as mem.temp's), nil when there is none
+function acnh.pickupItem(position)
+    local field = itemField()
+    if not field then
+        return nil
+    end
+    local layer = field.layers[0].layer
+    local item, x, z = owner(layer, math.floor(position.x / 5), math.floor(position.z / 5))
+    if not item or item:accessor():isFurniture() then
+        return nil
+    end
+    local copy, at = copyOf(item), types.FieldCell.temp()
+    at.x, at.z = x, z
+    layer:clear(at)
+    at:redraw(0)
+    return copy
+end
+
+-- Takes away the furniture at a position (a vector) where the player is, the island or a room of a house, as the
+-- game's own taking away does: what is on top of another first, else what is on the ground when nothing is on it. A copy
+-- of it (for as long as mem.temp's), nil when there is none
+function acnh.removeFurniture(position)
+    local field = itemField()
+    if not field then
+        return nil
+    end
+    local x, z = math.floor(position.x / 5), math.floor(position.z / 5)
+    local index = 1
+    local item, ox, oz = owner(field.layers[1].layer, x, z)
+    if not item or not item:accessor():isFurniture() then
+        index = 0
+        item, ox, oz = owner(field.layers[0].layer, x, z)
+        if not item or not item:accessor():isFurniture() then
+            return nil
+        end
+        local space, top = types.ItemArea.temp(), field.layers[1].layer
+        space.minX, space.minZ, space.maxX, space.maxZ = 0, 0, 0, 0
+        space:measure(item)
+        for cx = ox + space.minX, ox + space.maxX do
+            for cz = oz + space.minZ, oz + space.maxZ do
+                if owner(top, cx, cz) then -- the game's would take it too
+                    return nil
+                end
+            end
+        end
+    end
+    local copy, at, layer, mode = copyOf(item), types.FieldCell.temp(), mem.temp(4), mem.temp(4)
+    at.x, at.z = ox, oz
+    mem.write("u32", layer, index)
+    for _, manager in acnh.actors("FtrActorMgr") do
+        types.FtrActorMgr(manager._address):remove(layer, at, mode)
+    end
+    return copy
 end
 
 local WALLS = { back = 2, left = 3, right = 5 } -- a room's layers; 4, the front's, is not drawn
