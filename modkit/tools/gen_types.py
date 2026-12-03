@@ -232,7 +232,10 @@ FOUND = {
                                  "init": "0x1b0b8d4 void(SaveItemName* item, void* loader)",
                                  "make": "0x1b0bafc void(SaveItemName* item, void* loader)"}},
     "TextForm": {"size": 0x1e0, "fields": {"text": "0x8 char16*", "capacity": "0x10 u32"}},
-    "ItemBalloon": {"methods": {"show": "0x2ddbacc void(SaveItemName* item, PlayerIndex* player, bool, bool, void*)"}},
+    # canPickUp: false for a visitor and some kinds of item (0x2326c14); pickUpPressed: the player's pressedActions.pickUp;
+    # other: the player's second item at 0x1ea0, that some of the time is shown in its place (0x226af00 calls it)
+    "ItemBalloon": {"methods": {"show": "0x2ddbacc void(SaveItemName* item, PlayerIndex* player, bool canPickUp, "
+                                         "bool pickUpPressed, SaveItemName* other)"}},
     "NameWindow": {"methods": {"show": "0x3011440 void(NameWindowItem* shown)"}},  # what the cursor is on
     "NameWindowItem": {"fields": {"anchor": "0x0 Pane*", "item": "0x8 SaveItemName"}},
     "CatalogSeq": {"methods": {"bindRows": "0x2b6af40 void(ScrollEvent* event)",
@@ -255,10 +258,10 @@ FOUND = {
     "TalkMgr": {"instance": 0x523ec08, "size": 0x89a0, "fields": {"message": "0x8 TalkMessage"}},
     # The part of an actor that talks, at an offset of its own in each class (the player's 0x1a10, a villager's
     # 0x189d8): no way back to the actor, so TalkMessage:speakerActor finds it. The message's "in" (0x1af9d74) puts
-    # the window by it
+    # the window by it. A message's listener is the player's: whose message it is comes from its player (0x1b04544)
     "Talker": {"vtable": 0x493e560},
     "TalkMessage": {
-        "fields": {"context": "0x20 TalkContext*", "speaker": "0xc0 Talker*", "bank": "0x2480 SafeString", "label": "0x24f0 SafeString",
+        "fields": {"context": "0x20 TalkContext*", "speaker": "0xc0 Talker*", "listener": "0xb8 Talker*", "bank": "0x2480 SafeString", "label": "0x24f0 SafeString",
                    "text": "0x28 MessageText*", "stateMachine": "0x40 StateMachine", "choiceOpens": "0xac bool",
                    "delay": "0x2464 s32", "goOn": "0x2476 bool", "hasChoices": "0x2478 bool", "endsNow": "0x247c bool"},
         "states": {i: (name, [f"{at:x}" for at in functions]) for i, (name, functions) in enumerate({
@@ -292,7 +295,7 @@ FOUND = {
     "DigRequest": {"fields": {"item": "0x1c SaveItemName"}},
     # What events do and ask: events-3.0.3.txt has the vtable of each
     "EventFlowAction": {"fields": {"event": "0x8 TalkEvent*", "nameHash": "0x10 u32", "paramCount": "0x20 s32", "params": "0x28 EventParam**"},
-                        "virtuals": {"isAtOnce": "0x30 bool()", "start": "0x40 void(EventPlace* place)", "update": "0x48 void(void*)",
+                        "virtuals": {"isAtOnce": "0x30 bool()", "start": "0x40 void(EventPlace* place)", "update": "0x48 void()",
                                      "stop": "0x50 void()", "run": "0x58 void(EventPlace* place)"}},  # at once: only run
     "EventFlowQuery": {"fields": {"event": "0x8 TalkEvent*", "nameHash": "0x10 u32", "paramCount": "0x20 s32", "params": "0x28 EventParam**"},
                        "virtuals": {"ask": "0x30 u32(EventPlace* place)"}},
