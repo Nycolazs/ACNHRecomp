@@ -56,6 +56,8 @@ return (nil :: any) :: {
     pickupItem: (position: vector) -> types.SaveItemName?,
     removeFurniture: (position: vector) -> types.SaveItemName?,
     hangItem: (item: types.SaveItemName | string | number, wall: "back" | "left" | "right", along: number, row: number) -> boolean,
+    wallItemAt: (wall: "back" | "left" | "right", along: number, row: number) -> types.SaveItemName?,
+    removeWallItem: (wall: "back" | "left" | "right", along: number, row: number) -> types.SaveItemName?,
     utf16: (text: string) -> (number, number),
     is: (object: any, class: string) -> boolean,
     cast: (object: any) -> any,

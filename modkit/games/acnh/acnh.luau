@@ -1045,6 +1045,17 @@ function acnh.pickupItem(position)
     return copy
 end
 
+-- Takes away furniture at its own cell of a layer, as the game's own taking away does: a copy of it
+local function takeFurniture(item, index, x, z)
+    local copy, at, layer, mode = copyOf(item), types.FieldCell.temp(), mem.temp(4), mem.temp(4)
+    at.x, at.z = x, z
+    mem.write("u32", layer, index)
+    for _, manager in acnh.actors("FtrActorMgr") do
+        types.FtrActorMgr(manager._address):remove(layer, at, mode)
+    end
+    return copy
+end
+
 -- Takes away the furniture at a position (a vector) where the player is, the island or a room of a house, as the
 -- game's own taking away does: what is on top of another first, else what is on the ground when nothing is on it. A copy
 -- of it (for as long as mem.temp's), nil when there is none
@@ -1073,13 +1084,7 @@ function acnh.removeFurniture(position)
             end
         end
     end
-    local copy, at, layer, mode = copyOf(item), types.FieldCell.temp(), mem.temp(4), mem.temp(4)
-    at.x, at.z = ox, oz
-    mem.write("u32", layer, index)
-    for _, manager in acnh.actors("FtrActorMgr") do
-        types.FtrActorMgr(manager._address):remove(layer, at, mode)
-    end
-    return copy
+    return takeFurniture(item, index, ox, oz)
 end
 
 local WALLS = { back = 2, left = 3, right = 5 } -- a room's layers; 4, the front's, is not drawn
@@ -1128,6 +1133,34 @@ function acnh.hangItem(item, wall, along, row)
     end
     makeIndoor(layer, index, x, z)
     return true
+end
+
+-- The item on a wall of the room of a house the player is in whose space has a cell of it (as hangItem takes them), its
+-- own cell and the wall's layer; nil for none
+local function wallOwner(wall, along, row)
+    local index = WALLS[wall] or error(`no wall {wall}`, 3)
+    if not string.find(acnh.stage(), "^PlayerHouse") then
+        return nil
+    end
+    local layer = types.FieldItemMgr.instance().field.layers[index].layer
+    local item, x, z = owner(layer, layer.originX + along, layer.originZ + row)
+    return item, x, z, index
+end
+
+-- What hangs on a wall of the room of a house the player is in, at a cell of it (as hangItem takes them): a view of the
+-- field's cell, nil for none
+function acnh.wallItemAt(wall, along, row)
+    return (wallOwner(wall, along, row))
+end
+
+-- Takes down what hangs on a wall of the room of a house the player is in, at a cell of it (as hangItem takes them), as
+-- the game's own taking away does: a copy of it (for as long as mem.temp's), nil for none
+function acnh.removeWallItem(wall, along, row)
+    local item, x, z, index = wallOwner(wall, along, row)
+    if not item then
+        return nil
+    end
+    return takeFurniture(item, index, x, z)
 end
 
 local PLAYERS = 8
