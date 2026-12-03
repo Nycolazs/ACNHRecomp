@@ -51,6 +51,7 @@ return (nil :: any) :: {
     setTime: (time: { year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> (),
     playSound: (name: string, position: vector?) -> boolean,
     placeItem: (item: types.SaveItemName | string | number, position: vector) -> boolean,
+    hangItem: (item: types.SaveItemName | string | number, wall: "back" | "left" | "right", along: number, row: number) -> boolean,
     utf16: (text: string) -> (number, number),
     is: (object: any, class: string) -> boolean,
     cast: (object: any) -> any,

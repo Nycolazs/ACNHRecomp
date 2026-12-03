@@ -28,7 +28,7 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `game.settings(list)` | What the player can change while it plays, see below |
 | `overlay.window(title, f)`, `overlay.text(s)`, `overlay.button(label)`, `overlay.checkbox(label, on)`, `overlay.number(label, value, step)`, `overlay.integer(label, value)`, `overlay.input(label, text)`, `overlay.color(label, r, g, b, a)`, `overlay.section(label, f)` | A window, shown as long as it is called each frame; those with a value return what the user made it, and `f` runs while its section is open |
 | `require("@struct")` | Typed memory and functions, see below. A library with a part of its name that starts with `_` (`@acnh/_keyboard`) is only for the others |
-| `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)`, `placeItem(item, position)` (3.0.3) |
+| `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)`, `placeItem(item, position)`, `hangItem(item, wall, along, row)` (3.0.3) |
 | `acnh.actions.ShopBuyDone`, `acnh.queries.ShopHasBellCount` | What the game's events do and ask, by its names: `run`, `start`, `ask` take hooks, `get(name)` and `set(name, value)` are their parameters |
 | `require("@acnh/tables")` | The parameter tables: `tables.ItemParam:find("UniqueID", 123).Price = 1`, `acnh.hash(text)` for `.hshCstringRef` |
 | `require("@acnh/ui")` | `pages`, `pageOf(sequence)`, `onSequence(f(sequence, name))`, `onCommands(class, f)`, `useItem(...)`, `bubble(player, text)`, `onMap(f)`, `texture(name)`, see below |
@@ -116,7 +116,11 @@ game's, as its events do, next frame: at `position` (a vector) or everywhere; ca
 hook of the frame's). `acnh.placeItem(item, position)` puts an item where the player is, the island or a room of a
 house: on the ground as a drop that lands does, where its whole space is free, else on top of what is there (a
 table's, a box's) when it is of those that go on one and fits there, as the game keeps them. It shows at once,
-furniture too; false when it does not fit or the player is elsewhere.
+furniture too; false when it does not fit or the player is elsewhere. `acnh.hangItem(item, wall, along, row)` hangs
+one on a wall of the room of a house the player is in: `"back"`, `"left"` or `"right"`, `along` the cell along it (0
+to 19, as the room's floor cells: x on the back, z on the sides) and `row` from the top (0, 40 high) to the floor (7)
+where its space starts. It faces the room; false when its space is taken or off the wall. Windows and doorways are
+not looked at: a mod keeps clear of them itself.
 
 ```lua
 types.DayChange.apply:after(function(change)

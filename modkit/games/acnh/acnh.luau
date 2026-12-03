@@ -817,6 +817,22 @@ end
 
 local EMPTY, FILLER = 0xfffe, 0xfffd -- an item's UniqueID for none, and for a cell of another's space
 local DROP_LANDING = 1 -- an ItemDrop's state that lands (2 is one that is done)
+-- The item on a layer's cell, x and z the field's
+local function cell(layer, x, z)
+    local grid = layer.cells:grid()
+    return types.SaveItemName(grid.save + grid:offset(x - layer.originX, z - layer.originZ))
+end
+
+-- An item's furniture made at once in a house, as its room's loading does
+local function makeIndoor(layer, index, x, z)
+    local made, at, layers = mem.temp(4), types.FieldCell.temp(), mem.temp(4)
+    mem.write("u32", layers, index)
+    at.x, at.z = x, z
+    for _, manager in acnh.actors("FtrActorMgr") do
+        types.FtrActorMgr(manager._address):make(made, cell(layer, x, z), at, layers)
+    end
+end
+
 local GOES_ON_TOP = { [5] = true, [7] = true } -- ItemAccessor placements that go on another's top
 
 -- Puts an item (as acnh.item takes it) where the player is, the island or a room of a house, at a position (a vector):
@@ -834,10 +850,6 @@ function acnh.placeItem(item, position)
     end
     local field = types.FieldItemMgr.instance().field
     local bounds, ground, top = field.area, field.layers[0].layer, field.layers[1].layer
-    local function cell(layer, x, z)
-        local grid = layer.cells:grid()
-        return types.SaveItemName(grid.save + grid:offset(x - layer.originX, z - layer.originZ))
-    end
     local space = types.ItemArea.temp()
     space.minX, space.minZ, space.maxX, space.maxZ = 0, 0, 0, 0
     space:measure(item)
@@ -895,13 +907,10 @@ function acnh.placeItem(item, position)
             return false
         end
     end
-    for _, manager in acnh.actors("FtrActorMgr") do -- furniture: made as its manager does
-        if indoor then
-            local made, index = mem.temp(4), mem.temp(4)
-            mem.write("u32", index, layer)
-            at.x, at.z = x, z
-            types.FtrActorMgr(manager._address):make(made, cell(field.layers[layer].layer, x, z), at, index)
-        end
+    if indoor then -- furniture: made as its manager does
+        makeIndoor(field.layers[layer].layer, layer, x, z)
+    end
+    for _, manager in acnh.actors("FtrActorMgr") do
         for _, child in manager.children:items() do -- outdoors when it looks again
             if acnh.is(child._address, "FtrActorMgrModeOutdoor") then
                 local outdoor = types.FtrActorMgrModeOutdoor(child._address)
@@ -909,6 +918,48 @@ function acnh.placeItem(item, position)
             end
         end
     end
+    return true
+end
+
+local WALLS = { back = 2, left = 3, right = 5 } -- a room's layers; 4, the front's, is not drawn
+local WALL_ROWS = 8 -- of 5 each, from 40 high (0) to the floor (7), as the game shows its walls' items
+
+-- Hangs an item (as acnh.item takes it) on a wall of the room of a house the player is in: "back", "left" or "right",
+-- along (the cell along it, 0 to 19: world x on the back, z on the sides) and row (0 at the top to 7) its first. It
+-- faces the room as the wall's items do. False when its space is taken, off the wall or the player is not in a house;
+-- windows and doorways are not looked at
+function acnh.hangItem(item, wall, along, row)
+    if type(item) ~= "table" then
+        item = acnh.item(item) or error(`no item {item}`, 2)
+    end
+    local index = WALLS[wall] or error(`no wall {wall}`, 2)
+    if not string.find(acnh.stage(), "^PlayerHouse") then
+        return false
+    end
+    local hung = types.SaveItemName.temp()
+    mem.copy(hung._address, item._address, types.SaveItemName.size)
+    local system = hung._address + 2 -- SystemParam: its 2 low bits are the direction, 2 + it the wall (0x13d6060)
+    mem.write("u8", system, bit32.bor(bit32.band(mem.read("u8", system), 0xfc), index - 2))
+    local field = types.FieldItemMgr.instance().field
+    local layer, bounds = field.layers[index].layer, field.area
+    local x, z = layer.originX + along, layer.originZ + row
+    local space = types.ItemArea.temp()
+    space.minX, space.minZ, space.maxX, space.maxZ = 0, 0, 0, 0
+    space:measure(hung)
+    for cx = x + space.minX, x + space.maxX do
+        for cz = z + space.minZ, z + space.maxZ do
+            if cx < bounds.minX or cx > bounds.maxX or cz < layer.originZ or cz >= layer.originZ + WALL_ROWS
+                or cell(layer, cx, cz).UniqueID ~= EMPTY then
+                return false
+            end
+        end
+    end
+    local at = types.FieldCell.temp()
+    at.x, at.z = x, z
+    if not layer:put(hung, at) then
+        return false
+    end
+    makeIndoor(layer, index, x, z)
     return true
 end
 
