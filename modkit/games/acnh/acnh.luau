@@ -823,6 +823,21 @@ local function cell(layer, x, z)
     return types.SaveItemName(grid.save + grid:offset(x - layer.originX, z - layer.originZ))
 end
 
+-- The cells within the walls of the house's room the player is in (minX, minZ, maxX, maxZ), nil when there is none.
+-- Its floor's model is named for its size in spaces of 10, x by z ("RoomMdlFloor%dx%d", 0x16a1a40), and stands at
+-- its middle; the field's cells reach past its walls when the room is smaller than its 20 by 20
+local function roomCells()
+    for _, part in acnh.actors("IndoorActorParts") do
+        local x, z = string.match(part.name:text(), "^RoomMdlFloor(%d+)x(%d+)/FLOOR:")
+        if x then
+            local middle, halfX, halfZ = part.spawnPosition, tonumber(x) * 5, tonumber(z) * 5
+            return (middle.x - halfX) // 5, (middle.z - halfZ) // 5, (middle.x + halfX) // 5 - 1,
+                (middle.z + halfZ) // 5 - 1
+        end
+    end
+    return nil
+end
+
 -- An item's furniture made at once in a house, as its room's loading does
 local function makeIndoor(layer, index, x, z)
     local made, at, layers = mem.temp(4), types.FieldCell.temp(), mem.temp(4)
@@ -849,15 +864,21 @@ function acnh.placeItem(item, position)
         return false
     end
     local field = types.FieldItemMgr.instance().field
-    local bounds, ground, top = field.area, field.layers[0].layer, field.layers[1].layer
+    local ground, top = field.layers[0].layer, field.layers[1].layer
+    local minX, minZ, maxX, maxZ = field.area.minX, field.area.minZ, field.area.maxX, field.area.maxZ
+    if indoor then
+        minX, minZ, maxX, maxZ = roomCells()
+        if not minX then
+            return false
+        end
+    end
     local space = types.ItemArea.temp()
     space.minX, space.minZ, space.maxX, space.maxZ = 0, 0, 0, 0
     space:measure(item)
     local function free(layer, x, z)
         for cx = x + space.minX, x + space.maxX do
             for cz = z + space.minZ, z + space.maxZ do
-                if cx < bounds.minX or cz < bounds.minZ or cx > bounds.maxX or cz > bounds.maxZ
-                    or cell(layer, cx, cz).UniqueID ~= EMPTY then
+                if cx < minX or cz < minZ or cx > maxX or cz > maxZ or cell(layer, cx, cz).UniqueID ~= EMPTY then
                     return false
                 end
             end
@@ -925,9 +946,9 @@ local WALLS = { back = 2, left = 3, right = 5 } -- a room's layers; 4, the front
 local WALL_ROWS = 8 -- of 5 each, from 40 high (0) to the floor (7), as the game shows its walls' items
 
 -- Hangs an item (as acnh.item takes it) on a wall of the room of a house the player is in: "back", "left" or "right",
--- along (the cell along it, 0 to 19: world x on the back, z on the sides) and row (0 at the top to 7) its first. It
--- faces the room as the wall's items do. False when its space is taken, off the wall or the player is not in a house;
--- windows and doorways are not looked at
+-- along (the field's cell along it, 0 to 19: world x on the back, z on the right, z from the front on the left) and row
+-- (0 at the top to 7) its first. It faces the room as the wall's items do. False when its space is taken, past the room's
+-- walls or the player is not in a house; windows and doorways are not looked at
 function acnh.hangItem(item, wall, along, row)
     if type(item) ~= "table" then
         item = acnh.item(item) or error(`no item {item}`, 2)
@@ -940,15 +961,21 @@ function acnh.hangItem(item, wall, along, row)
     mem.copy(hung._address, item._address, types.SaveItemName.size)
     local system = hung._address + 2 -- SystemParam: its 2 low bits are the direction, 2 + it the wall (0x13d6060)
     mem.write("u8", system, bit32.bor(bit32.band(mem.read("u8", system), 0xfc), index - 2))
-    local field = types.FieldItemMgr.instance().field
-    local layer, bounds = field.layers[index].layer, field.area
+    local minX, minZ, maxX, maxZ = roomCells()
+    if not minX then
+        return false
+    end
+    if wall ~= "back" then -- along the sides is along z
+        minX, maxX = minZ, maxZ
+    end
+    local layer = types.FieldItemMgr.instance().field.layers[index].layer
     local x, z = layer.originX + along, layer.originZ + row
     local space = types.ItemArea.temp()
     space.minX, space.minZ, space.maxX, space.maxZ = 0, 0, 0, 0
     space:measure(hung)
     for cx = x + space.minX, x + space.maxX do
         for cz = z + space.minZ, z + space.maxZ do
-            if cx < bounds.minX or cx > bounds.maxX or cz < layer.originZ or cz >= layer.originZ + WALL_ROWS
+            if cx < minX or cx > maxX or cz < layer.originZ or cz >= layer.originZ + WALL_ROWS
                 or cell(layer, cx, cz).UniqueID ~= EMPTY then
                 return false
             end

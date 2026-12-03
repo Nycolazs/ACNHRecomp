@@ -116,10 +116,11 @@ game's, as its events do, next frame: at `position` (a vector) or everywhere; ca
 hook of the frame's). `acnh.placeItem(item, position)` puts an item where the player is, the island or a room of a
 house: on the ground as a drop that lands does, where its whole space is free, else on top of what is there (a
 table's, a box's) when it is of those that go on one and fits there, as the game keeps them. It shows at once,
-furniture too; false when it does not fit or the player is elsewhere. `acnh.hangItem(item, wall, along, row)` hangs
+furniture too; false when it does not fit (in a house, within the room's walls) or the player is elsewhere. `acnh.hangItem(item, wall, along, row)` hangs
 one on a wall of the room of a house the player is in: `"back"`, `"left"` or `"right"`, `along` the cell along it (0
-to 19, as the room's floor cells: x on the back, z on the sides) and `row` from the top (0, 40 high) to the floor (7)
-where its space starts. It faces the room; false when its space is taken or off the wall. Windows and doorways are
+to 19, as the room's floor cells: x on the back, z on the right, z from the front on the left) and `row` from the top
+(0, 40 high) to the floor (7) where its space starts. It faces the room; false when its space is taken or past the
+room's walls. Windows and doorways are
 not looked at: a mod keeps clear of them itself.
 
 ```lua
