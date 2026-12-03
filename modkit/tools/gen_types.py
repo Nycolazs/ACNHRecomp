@@ -96,6 +96,26 @@ FOUND = {
                              "time": "0x18 s64", "zone": "0x38 s32",  # the island's; seconds from UTC
                              "now": "0x4060 CalendarTime", "locked": "0x4084 bool", "lockedDemo": "0x4085 bool",
                              "request": "0x408a CalendarTime", "speed": "0x4094 ClockSpeed", "requested": "0x4098 bool"}},
+    # The island's weather (0x4ca7238): its own day (it takes the clock's when the field loads), today's pattern and
+    # where it is. weather() is now's, from the hour of pattern's list (0x9868d0), rain made snow in the SeasonCalendar's
+    # Snow_N/Snow_S days. Setting pattern changes it at once, until the next day picks another
+    "Env": {"instance": 0x4ca7238, "fields": {"date": "0x651e0 CalendarTime", "pattern": "0x651fc WeatherPattern",
+                                             "patterns": "0x653a0 s32", "hemisphere": "0x65204 Hemisphere"},
+            "methods": {"weather": "0x986724 WeatherKind()", "weatherAt": "0x9868d0 WeatherKind(u8 hour)"}},
+    # As seen in the game: 1 has a few clouds, 3 the gray of rain without it
+    "WeatherKind": {"enum": "u32", "values": {"clear": 0, "sunny": 1, "cloudy": 2, "rainClouds": 3, "rain": 4,
+                                              "hardRain": 5, "snow": 6, "hardSnow": 7}},
+    "Hemisphere": {"enum": "u32", "values": {"north": 0, "south": 1}},  # 1 has snow in July, by Snow_S
+    # WeatherPatternParam's Label by row; 43 has no row
+    "WeatherPattern": {"enum": "s32", "values": {
+                       "Fine00": 0, "Fine01": 1, "Fine02": 2, "Fine03": 3, "Fine04": 4, "Fine05": 5, "Fine06": 6,
+                       "Cloud00": 7, "Cloud01": 8, "Cloud02": 9, "Rain00": 10, "Rain01": 11, "Rain02": 12,
+                       "Rain03": 13, "Rain04": 14, "Rain05": 15, "FineCloud00": 16, "FineCloud01": 17,
+                       "FineCloud02": 18, "CloudFine00": 19, "CloudFine01": 20, "CloudFine02": 21, "FineRain00": 22,
+                       "FineRain01": 23, "FineRain02": 24, "FineRain03": 25, "CloudRain00": 26, "CloudRain01": 27,
+                       "CloudRain02": 28, "RainCloud00": 29, "RainCloud01": 30, "RainCloud02": 31, "Commun00": 32,
+                       "EventDay00": 33, "EventDay01": 34, "EventDay02": 35, "EventDay03": 36, "EventDay04": 37,
+                       "Rain06": 38, "Fine07": 39, "Rain07": 40, "Fine08": 41, "Fine09": 42}},
     "ClockSpeed": {"enum": "s32", "values": {"stopped": 0, "normal": 1}},  # 2 to 6 add 1s, 10s, 1m, 10m, 1h per update
     "CalendarTime": {"size": 8, "fields": {"year": "0x0 s16", "month": "0x2 u8", "day": "0x3 u8", "hour": "0x4 u8",
                                            "minute": "0x5 u8", "second": "0x6 u8"}},  # nn::time's

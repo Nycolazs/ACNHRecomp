@@ -373,6 +373,7 @@ export type Types = {
     EffectClothSelectSeq: ((address: any) -> types.EffectClothSelectSeq) & types.EffectClothSelectSeqFunctions,
     EffectClothTextureCtrl: ((address: any) -> types.EffectClothTextureCtrl) & types.EffectClothTextureCtrlFunctions,
     EnableParams: ((address: any) -> types.EnableParams),
+    Env: ((address: any) -> types.Env) & types.EnvFunctions,
     EventFlowAction: ((address: any) -> types.EventFlowAction) & types.EventFlowActionFunctions,
     EventFlowQuery: ((address: any) -> types.EventFlowQuery) & types.EventFlowQueryFunctions,
     EventParam: ((address: any) -> types.EventParam),
