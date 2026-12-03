@@ -1288,7 +1288,7 @@ export type Types = {
     SaveVisitDreamList_SaveDreamArray: ((address: any) -> types.SaveVisitDreamList_SaveDreamArray),
     SaveVisitorNpc: ((address: any) -> types.SaveVisitorNpc),
     SaveVisitorNpc_SaveEnumVisitorNpc: ((address: any) -> types.SaveVisitorNpc_SaveEnumVisitorNpc),
-    SaveWeather: ((address: any) -> types.SaveWeather),
+    SaveWeather: ((address: any) -> types.SaveWeather) & types.SaveWeatherFunctions,
     SaveWeather_SaveAuroraPattern: ((address: any) -> types.SaveWeather_SaveAuroraPattern),
     SaveWeather_SaveCloudPattern: ((address: any) -> types.SaveWeather_SaveCloudPattern),
     SaveWeather_SaveEveningGlow: ((address: any) -> types.SaveWeather_SaveEveningGlow),

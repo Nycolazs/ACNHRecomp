@@ -99,9 +99,18 @@ FOUND = {
     # The island's weather (0x4ca7238): its own day (it takes the clock's when the field loads), today's pattern and
     # where it is. weather() is now's, from the hour of pattern's list (0x9868d0), rain made snow in the SeasonCalendar's
     # Snow_N/Snow_S days. Setting pattern changes it at once, until the next day picks another
+    # days: the save's weather, live: yesterday's, today's (pattern) and tomorrow's patterns, its seed (UniqId) and the
+    # hours' clouds, rainbows and auroras. patternOn/weatherOn: of any day, the cached three's or picked (0x98d9f0)
     "Env": {"instance": 0x4ca7238, "fields": {"date": "0x651e0 CalendarTime", "pattern": "0x651fc WeatherPattern",
-                                             "patterns": "0x653a0 s32", "hemisphere": "0x65204 Hemisphere"},
-            "methods": {"weather": "0x986724 WeatherKind()", "weatherAt": "0x9868d0 WeatherKind(u8 hour)"}},
+                                             "days": "0x651f0 SaveWeather", "patterns": "0x653a0 s32",
+                                             "hemisphere": "0x65204 Hemisphere"},
+            "methods": {"weather": "0x986724 WeatherKind()", "weatherAt": "0x9868d0 WeatherKind(u8 hour)",
+                        "patternOn": "0x98d9f0 WeatherPattern(SaveWeather* days, CalendarTime* date)",
+                        "weatherOn": "0x98d8a8 WeatherKind(CalendarTime* date)"}},
+    # pick: a day's pattern from UniqId and the date, by the hemisphere's rates; events: festivals' own (EventDay00,
+    # EventDay04). Each new day picks tomorrow's with it (0x27da85c): replaced, it sets the days to come; days already
+    # in the save stay. ReserveWeatherPattern (52 for none) is today's once, set by SetWeatherPattern
+    "SaveWeather": {"methods": {"pick": "0x27da340 WeatherPattern(CalendarTime* date, bool events)"}},
     # As seen in the game: 1 has a few clouds, 3 the gray of rain without it
     "WeatherKind": {"enum": "u32", "values": {"clear": 0, "sunny": 1, "cloudy": 2, "rainClouds": 3, "rain": 4,
                                               "hardRain": 5, "snow": 6, "hardSnow": 7}},
