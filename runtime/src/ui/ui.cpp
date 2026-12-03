@@ -921,7 +921,8 @@ uint64_t ui_filter_game_buttons(uint64_t buttons, bool captured) {
     static clock::time_point pressed_at[2], tap_until[2];
     const auto now = clock::now();
     if (captured) {
-        blocked |= buttons & shortcut;
+        // Every button the screen had, not only + and -: the B that closes it is still held on the game's next frames.
+        blocked |= buttons;
         pending = forwarded = 0;
         tap_until[0] = tap_until[1] = clock::time_point{};
         previous = buttons;
@@ -930,7 +931,7 @@ uint64_t ui_filter_game_buttons(uint64_t buttons, bool captured) {
     blocked &= buttons;
     const uint64_t pressed = buttons & ~previous & shortcut & ~blocked;
     const uint64_t released = previous & ~buttons & shortcut;
-    uint64_t output = buttons & ~shortcut;
+    uint64_t output = buttons & ~shortcut & ~blocked;
     const uint64_t shortcut_buttons[] = {plus, minus};
     for (int i = 0; i < 2; ++i) {
         const uint64_t bit = shortcut_buttons[i];
