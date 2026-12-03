@@ -1356,22 +1356,28 @@ struct JsonReader {
                 std::string key;
                 if (!array && (!string(key) || !take(':'))) return false;
                 if (!value(depth + 1)) return false;
-                if (array) lua_rawseti(L, -2, index);
-                else lua_rawsetfield(L, -2, key.c_str());
+                if (array) {
+                    lua_rawseti(L, -2, index);
+                } else {
+                    lua_pushlstring(L, key.data(), key.size());
+                    lua_insert(L, -2);
+                    lua_rawset(L, -3);
+                }
                 if (take(array ? ']' : '}')) return true;
                 if (!take(',')) return false;
             }
         }
-        for (const char* word : {"true", "false"}) {
+        for (const char* word : {"true", "false", "null"}) {  // null: none, as a table's nil
             const size_t n = std::strlen(word);
             if (size_t(end - p) >= n && std::memcmp(p, word, n) == 0) {
                 p += n;
-                lua_pushboolean(L, *word == 't');
+                if (*word == 'n') lua_pushnil(L);
+                else lua_pushboolean(L, *word == 't');
                 return true;
             }
         }
         const char* start = p;
-        while (p < end && std::strchr("+-.0123456789eE", *p)) p++;
+        while (p < end && *p && std::strchr("+-.0123456789eE", *p)) p++;
         const std::string number(start, p);
         char* stop = nullptr;
         const double v = std::strtod(number.c_str(), &stop);

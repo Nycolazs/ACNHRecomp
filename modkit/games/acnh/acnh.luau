@@ -1018,7 +1018,7 @@ end
 -- What is at a position (a vector) of the field the player is in: on the ground and on top of it, nil for none.
 -- Views of the field's own cells
 function acnh.itemAt(position)
-    local field = types.FieldItemMgr.instance().field
+    local field = itemField()
     if not field then
         return nil, nil
     end
@@ -1026,8 +1026,9 @@ function acnh.itemAt(position)
     return (owner(field.layers[0].layer, x, z)), (owner(field.layers[1].layer, x, z))
 end
 
--- Picks up what is on the ground at a position (a vector) and is not furniture, a drop, where the player is, the island or
--- a room of a house: a copy of it (for as long as mem.temp's), nil when there is none
+-- Picks up what is on the ground at a position (a vector) and is not furniture, where the player is, the island or a room
+-- of a house: a copy of it (for as long as mem.temp's), nil when there is none. Anything not furniture: a drop, but also
+-- what grows or is built there
 function acnh.pickupItem(position)
     local field = itemField()
     if not field then
@@ -1045,13 +1046,17 @@ function acnh.pickupItem(position)
     return copy
 end
 
--- Takes away furniture at its own cell of a layer, as the game's own taking away does: a copy of it
+-- Takes away furniture at its own cell of a layer, as the game's own taking away does: a copy of it, nil when it is
+-- still there (no manager took it)
 local function takeFurniture(item, index, x, z)
     local copy, at, layer, mode = copyOf(item), types.FieldCell.temp(), mem.temp(4), mem.temp(4)
     at.x, at.z = x, z
     mem.write("u32", layer, index)
     for _, manager in acnh.actors("FtrActorMgr") do
         types.FtrActorMgr(manager._address):remove(layer, at, mode)
+    end
+    if cell(types.FieldItemMgr.instance().field.layers[index].layer, x, z).UniqueID ~= EMPTY then
+        return nil
     end
     return copy
 end

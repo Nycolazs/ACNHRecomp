@@ -52,7 +52,8 @@ is needed. A hook stays, so it asks its setting whether to do something.
 `game.data` is what a mod keeps of an island: as it was when the game last saved, written again each time the game
 saves (and only then, so it never runs ahead of the island). Its values are strings, numbers, booleans and tables of
 them, with keys that are strings or 1 to n; one with something else is not saved, and says so. Loaded again, a mod
-has the same table. This recomp keeps it in `user/mod_data/<mod>.json`, beside the island's save.
+has the same table. The game saves on its own thread: while a mod's function waits on the game (`game.call`, a hook's
+`original`), what it set so far may be what is saved. This recomp keeps it in `user/mod_data/<mod>.json`, beside the island's save.
 
 ```lua
 game.data.visits = (game.data.visits or 0) + 1
@@ -130,7 +131,7 @@ there the same way, else on top of what is there (a table's, a box's) when it is
 there, as the game keeps them. Both show at once; false when it does not fit (in a house, within the room's walls) or
 the player is elsewhere, an error for the other kind. A cell is 5 a side: `acnh.itemAt(position)` is what is on the
 ground at a position and what is on top of it (nil for none), views of the field's cells. `acnh.pickupItem(position)`
-takes what is on the ground there and is not furniture, `acnh.removeFurniture(position)` the furniture, what is on top
+takes what is on the ground there and is not furniture (a drop, but also what grows or is built there), `acnh.removeFurniture(position)` the furniture, what is on top
 first, and not one with something on it, as the game's own taking away does; each returns a copy of it, nil for none. `acnh.hangItem(item, wall, along, row)` hangs
 one on a wall of the room of a house the player is in: `"back"`, `"left"` or `"right"`, `along` the cell along it (0
 to 19, as the room's floor cells: x on the back, z on the right, z from the front on the left) and `row` from the top
