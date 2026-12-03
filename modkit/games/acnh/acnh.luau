@@ -816,29 +816,36 @@ function acnh.playSound(name, position)
 end
 
 local EMPTY = 0xfffe -- an item's UniqueID for none
-local CELLS_X, CELLS_Z = 288, 192 -- MainField.ItemLayer0.ItemArray's
 local DROP_LANDING = 1 -- an ItemDrop's state that lands (2 is one that is done)
 
--- Puts an item (as acnh.item takes it) on the island's ground at a position (a vector), as a drop that lands does: on
--- the cells there, its whole space. False when one of them has an item, is off the island or this is not the island
+-- Puts an item (as acnh.item takes it) on the ground where the player is, the island or a room of a house, at a
+-- position (a vector), as a drop that lands does: on the cells there, its whole space. False when one of them has an
+-- item or is off the ground, or the player is elsewhere
 function acnh.placeItem(item, position)
     if type(item) ~= "table" then
         item = acnh.item(item) or error(`no item {item}`, 2)
     end
-    if acnh.stage() ~= "MainField" then
+    local stage = acnh.stage()
+    local indoor = string.find(stage, "^PlayerHouse") ~= nil
+    if stage ~= "MainField" and not indoor then
         return false
     end
-    local layer = types.FieldItemMgr.instance().field.layers[0].layer
+    local field = types.FieldItemMgr.instance().field
+    local layer, bounds = field.layers[0].layer, field.area
+    local grid = layer.cells:grid()
+    local function cell(x, z)
+        return types.SaveItemName(grid.save + grid:offset(x - layer.originX, z - layer.originZ))
+    end
     -- the cell as the drop's own (0x10f0c94): (p - 2.5) / 5, made even
-    local x = bit32.band(math.floor(math.floor(position.x - 2.5) / 5), 0xfffffffe) - layer.originX
-    local z = bit32.band(math.floor(math.floor(position.z - 2.5) / 5), 0xfffffffe) - layer.originZ
+    local x = bit32.band(math.floor(math.floor(position.x - 2.5) / 5), 0xfffffffe)
+    local z = bit32.band(math.floor(math.floor(position.z - 2.5) / 5), 0xfffffffe)
     local area = types.ItemArea.temp()
     area.minX, area.minZ, area.maxX, area.maxZ = 0, 0, 0, 0
     area:measure(item)
-    local cells = acnh.land().MainField.ItemLayer0.ItemArray
     for cx = x + area.minX, x + area.maxX do
         for cz = z + area.minZ, z + area.maxZ do
-            if cx < 0 or cz < 0 or cx >= CELLS_X or cz >= CELLS_Z or cells[cx][cz].UniqueID ~= EMPTY then
+            if cx < bounds.minX or cz < bounds.minZ or cx > bounds.maxX or cz > bounds.maxZ
+                or cell(cx, cz).UniqueID ~= EMPTY then
                 return false
             end
         end
@@ -848,8 +855,14 @@ function acnh.placeItem(item, position)
     mem.copy(drop.item._address, item._address, types.SaveItemName.size)
     at.position = position
     drop:land(at)
-    for _, manager in acnh.actors("FtrActorMgr") do -- furniture: made when its manager looks again
-        for _, child in manager.children:items() do
+    for _, manager in acnh.actors("FtrActorMgr") do -- furniture: made as its manager does
+        if indoor then
+            local made, floor, placed = mem.temp(4), mem.temp(4), types.FieldCell.temp()
+            mem.write("u32", floor, 0)
+            placed.x, placed.z = x, z
+            types.FtrActorMgr(manager._address):make(made, cell(x, z), placed, floor)
+        end
+        for _, child in manager.children:items() do -- outdoors when it looks again
             if acnh.is(child._address, "FtrActorMgrModeOutdoor") then
                 local outdoor = types.FtrActorMgrModeOutdoor(child._address)
                 outdoor.rescanAsked, outdoor.rescanSeen = true, true

@@ -132,15 +132,23 @@ FOUND = {
     # measure: the cells an item takes, from its own (min, max: 0, 0 for one space of 2 x 2 cells), as it is set
     "ItemArea": {"size": 0x28, "fields": {"minX": "0x10 s32", "minZ": "0x14 s32", "maxX": "0x20 s32", "maxZ": "0x24 s32"},
                  "methods": {"measure": "0x11e5518 void(SaveItemName* item)"}},
-    # The field's items: its layers' cells are the save's (MainField.ItemLayer0's ItemArray[x][z] on the island), from
-    # origin (0, 32 there) of the field's cells
+    # The field's items: its layers' cells are the save's (MainField.ItemLayer0's ItemArray[x][z] on the island, from
+    # origin (0, 32); a room's ItemLayerList[0] from (22, 22))
     # The field's furniture are FtrActorMgr's actors, made around what the camera looks at when it moves (0x13a48d0).
     # With rescanAsked and rescanSeen (a full look sets it when asked, 0x13a2d80) it looks again for 10 frames
     "FtrActorMgrModeOutdoor": {"fields": {"rescanAsked": "0x280 bool", "rescanSeen": "0x281 bool"}},
+    # In a house all are made as the room loads (0x1398b60), each with make: the item on a cell (at, from the field's
+    # origin) of a layer (0 the floor, 1 on what is there)
+    "FtrActorMgr": {"methods": {"make": "0x1391ddc u64(u32* made, SaveItemName* item, FieldCell* at, u32* layer)"}},
+    "FieldCell": {"size": 0x10, "fields": {"x": "0x8 s32", "z": "0xc s32"}},
+    # field: where the player is, the island or a house's room; area its cells (0x194fa00), from the field's origin
     "FieldItemMgr": {"instance": 0x509d040, "fields": {"field": "0x1f8 FieldItems*"}},
-    "FieldItems": {"fields": {"layers": "0xc8 FieldItemSlot[8]"}},
+    "FieldItems": {"fields": {"area": "0x38 ItemArea", "layers": "0xc8 FieldItemSlot[8]"}},
     "FieldItemSlot": {"size": 0x10, "fields": {"layer": "0x8 FieldItemLayer*"}},
-    "FieldItemLayer": {"fields": {"originX": "0x10 s32", "originZ": "0x14 s32"}},
+    # A layer's cells are in the save: grid's save + offset (as 0x11e4d78 reads one), x and z from the layer's origin
+    "FieldItemLayer": {"fields": {"originX": "0x10 s32", "originZ": "0x14 s32", "cells": "0x28 FieldItemCells"}},
+    "FieldItemCells": {"virtuals": {"grid": "0x0 FieldItemGrid*()"}},
+    "FieldItemGrid": {"fields": {"save": "0x8 ptr"}, "virtuals": {"offset": "0x28 u64(s32 x, s32 z)"}},
     "TextBuffer": {"size": 0x10, "fields": {"text": "0x0 ptr", "length": "0x8 s32", "room": "0xc s32"},
                    "methods": {"set": "0x37d1670 u32(cstr text, s32 length)"}},
     # pick: a day's pattern from UniqId and the date, by the hemisphere's rates; events: festivals' own (EventDay00,
