@@ -130,10 +130,13 @@ FOUND = {
                  "methods": {"land": "0x10f0c94 void(DropAt* at)"}},
     "DropAt": {"size": 0x14, "fields": {"position": "0x8 vec3"}},
     # measure: the cells an item takes, from its own (min, max: 0, 0 for one space of 2 x 2 cells), as it is set
+    # support: the cells of the top of an item at a cell, facing a direction, where others go (false for none)
     "ItemArea": {"size": 0x28, "fields": {"minX": "0x10 s32", "minZ": "0x14 s32", "maxX": "0x20 s32", "maxZ": "0x24 s32"},
-                 "methods": {"measure": "0x11e5518 void(SaveItemName* item)"}},
+                 "methods": {"measure": "0x11e5518 void(SaveItemName* item)",
+                             "support": "0x1400520 bool(SaveItemName* item, FieldCell* at, u32* direction)"}},
     # The field's items: its layers' cells are the save's (MainField.ItemLayer0's ItemArray[x][z] on the island, from
-    # origin (0, 32); a room's ItemLayerList[0] from (22, 22))
+    # origin (0, 32); a room's ItemLayerList[0] from (22, 22)). Layer 0 is the ground, 1 on top of what is there, 2 to
+    # 5 a room's walls (2 + the direction its items face)
     # The field's furniture are FtrActorMgr's actors, made around what the camera looks at when it moves (0x13a48d0).
     # With rescanAsked and rescanSeen (a full look sets it when asked, 0x13a2d80) it looks again for 10 frames
     "FtrActorMgrModeOutdoor": {"fields": {"rescanAsked": "0x280 bool", "rescanSeen": "0x281 bool"}},
@@ -146,7 +149,9 @@ FOUND = {
     "FieldItems": {"fields": {"area": "0x38 ItemArea", "layers": "0xc8 FieldItemSlot[8]"}},
     "FieldItemSlot": {"size": 0x10, "fields": {"layer": "0x8 FieldItemLayer*"}},
     # A layer's cells are in the save: grid's save + offset (as 0x11e4d78 reads one), x and z from the layer's origin
-    "FieldItemLayer": {"fields": {"originX": "0x10 s32", "originZ": "0x14 s32", "cells": "0x28 FieldItemCells"}},
+    # put: an item and the cells of its space on the layer, as the game's own placing does (0x1950970)
+    "FieldItemLayer": {"fields": {"originX": "0x10 s32", "originZ": "0x14 s32", "cells": "0x28 FieldItemCells"},
+                       "methods": {"put": "0x11e5290 bool(SaveItemName* item, FieldCell* at)"}},
     "FieldItemCells": {"virtuals": {"grid": "0x0 FieldItemGrid*()"}},
     "FieldItemGrid": {"fields": {"save": "0x8 ptr"}, "virtuals": {"offset": "0x28 u64(s32 x, s32 z)"}},
     "TextBuffer": {"size": 0x10, "fields": {"text": "0x0 ptr", "length": "0x8 s32", "room": "0xc s32"},
@@ -299,7 +304,10 @@ FOUND = {
                                  "quantity": "0x19f02d0 s32()", "stackLimit": "0x19f2610 s32()",
                                  "setQuantity": "0x19f2bc0 bool(u8 quantity)", "canStackWith": "0x19f28ac bool(SaveItemName* item)",
                                  "toolKind": "0x19d78cc ToolKind()", "diyCard": "0x1a0c3c8 u32()", "cookingCard": "0x1a0d26c u32()",
-                                 "menuIcon": "0x19f43a0 u32()", "picture": "0x19f5e70 bool(FixedSafeString<64>* name)"}},
+                                 "menuIcon": "0x19f43a0 u32()", "picture": "0x19f5e70 bool(FixedSafeString<64>* name)",
+                                 # placement: how it is put; 1 to 6 have a top others go on, 5 and 7 go on one,
+                                 # 10 hangs on a wall (0x1288cf0). direction: SystemParam's 0 to 3
+                                 "placement": "0x19e7550 u16()", "direction": "0x19e98d0 u32()"}},
     "ItemNameText": {"size": 0x3d0, "fields": {"kind": "0x8 u32", "singular": "0x10 TextForm", "plural": "0x1f0 TextForm"},
                      "methods": {"build": "0x1b0c050 bool(ItemAccessor* item, void* loader)",
                                  "init": "0x1b0b8d4 void(SaveItemName* item, void* loader)",

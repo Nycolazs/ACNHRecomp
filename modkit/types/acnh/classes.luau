@@ -416,7 +416,7 @@ export type Types = {
     FieldInfo: ((address: any) -> types.FieldInfo),
     FieldItemCells: ((address: any) -> types.FieldItemCells) & types.FieldItemCellsFunctions,
     FieldItemGrid: ((address: any) -> types.FieldItemGrid) & types.FieldItemGridFunctions,
-    FieldItemLayer: ((address: any) -> types.FieldItemLayer),
+    FieldItemLayer: ((address: any) -> types.FieldItemLayer) & types.FieldItemLayerFunctions,
     FieldItemMgr: ((address: any) -> types.FieldItemMgr) & types.FieldItemMgrFunctions,
     FieldItemSlot: ((address: any) -> types.FieldItemSlot),
     FieldItems: ((address: any) -> types.FieldItems),

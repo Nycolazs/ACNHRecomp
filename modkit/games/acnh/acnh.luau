@@ -815,12 +815,14 @@ function acnh.playSound(name, position)
     return true
 end
 
-local EMPTY = 0xfffe -- an item's UniqueID for none
+local EMPTY, FILLER = 0xfffe, 0xfffd -- an item's UniqueID for none, and for a cell of another's space
 local DROP_LANDING = 1 -- an ItemDrop's state that lands (2 is one that is done)
+local GOES_ON_TOP = { [5] = true, [7] = true } -- ItemAccessor placements that go on another's top
 
--- Puts an item (as acnh.item takes it) on the ground where the player is, the island or a room of a house, at a
--- position (a vector), as a drop that lands does: on the cells there, its whole space. False when one of them has an
--- item or is off the ground, or the player is elsewhere
+-- Puts an item (as acnh.item takes it) where the player is, the island or a room of a house, at a position (a vector):
+-- on the ground as a drop that lands does, where its whole space is free, else on top of what is there (a table's)
+-- when it is of those that go on one and fits it, as the game keeps them (0x1288cf0). False when it does not fit or
+-- the player is elsewhere
 function acnh.placeItem(item, position)
     if type(item) ~= "table" then
         item = acnh.item(item) or error(`no item {item}`, 2)
@@ -831,36 +833,74 @@ function acnh.placeItem(item, position)
         return false
     end
     local field = types.FieldItemMgr.instance().field
-    local layer, bounds = field.layers[0].layer, field.area
-    local grid = layer.cells:grid()
-    local function cell(x, z)
+    local bounds, ground, top = field.area, field.layers[0].layer, field.layers[1].layer
+    local function cell(layer, x, z)
+        local grid = layer.cells:grid()
         return types.SaveItemName(grid.save + grid:offset(x - layer.originX, z - layer.originZ))
     end
-    -- the cell as the drop's own (0x10f0c94): (p - 2.5) / 5, made even
-    local x = bit32.band(math.floor(math.floor(position.x - 2.5) / 5), 0xfffffffe)
-    local z = bit32.band(math.floor(math.floor(position.z - 2.5) / 5), 0xfffffffe)
-    local area = types.ItemArea.temp()
-    area.minX, area.minZ, area.maxX, area.maxZ = 0, 0, 0, 0
-    area:measure(item)
-    for cx = x + area.minX, x + area.maxX do
-        for cz = z + area.minZ, z + area.maxZ do
-            if cx < bounds.minX or cz < bounds.minZ or cx > bounds.maxX or cz > bounds.maxZ
-                or cell(cx, cz).UniqueID ~= EMPTY then
-                return false
+    local space = types.ItemArea.temp()
+    space.minX, space.minZ, space.maxX, space.maxZ = 0, 0, 0, 0
+    space:measure(item)
+    local function free(layer, x, z)
+        for cx = x + space.minX, x + space.maxX do
+            for cz = z + space.minZ, z + space.maxZ do
+                if cx < bounds.minX or cz < bounds.minZ or cx > bounds.maxX or cz > bounds.maxZ
+                    or cell(layer, cx, cz).UniqueID ~= EMPTY then
+                    return false
+                end
             end
         end
+        return true
     end
-    local drop, at = types.ItemDrop.temp(), types.DropAt.temp()
-    drop.state = DROP_LANDING
-    mem.copy(drop.item._address, item._address, types.SaveItemName.size)
-    at.position = position
-    drop:land(at)
+    -- the cell as the drop's own (0x10f0c94): (p - 2.5) / 5, made even on the ground
+    local x, z = math.floor(math.floor(position.x - 2.5) / 5), math.floor(math.floor(position.z - 2.5) / 5)
+    local at, layer = types.FieldCell.temp(), 0
+    if free(ground, bit32.band(x, 0xfffffffe), bit32.band(z, 0xfffffffe)) then
+        x, z = bit32.band(x, 0xfffffffe), bit32.band(z, 0xfffffffe)
+        local drop, landing = types.ItemDrop.temp(), types.DropAt.temp()
+        drop.state = DROP_LANDING
+        mem.copy(drop.item._address, item._address, types.SaveItemName.size)
+        landing.position = position
+        drop:land(landing)
+    else
+        if not GOES_ON_TOP[item:accessor():placement()] then
+            return false
+        end
+        -- on a top as on the ground, else half a space over (tops take those)
+        local function fits(tx, tz)
+            -- what is below, from the cell of its space: a filler's FreeParam is how far its owner is
+            local below, bx, bz = cell(ground, tx, tz), tx, tz
+            if below.UniqueID == FILLER then
+                local from = below.FreeParam.value
+                bx, bz = tx - bit32.band(bit32.rshift(from, 16), 0xff), tz - bit32.rshift(from, 24)
+                below = cell(ground, bx, bz)
+            end
+            if below.UniqueID == EMPTY then
+                return false
+            end
+            local direction, surface = mem.temp(4), types.ItemArea.temp()
+            mem.write("u32", direction, below:accessor():direction())
+            at.x, at.z = bx, bz
+            return surface:support(below, at, direction) and tx + space.minX >= surface.minX
+                and tz + space.minZ >= surface.minZ and tx + space.maxX <= surface.maxX
+                and tz + space.maxZ <= surface.maxZ and free(top, tx, tz)
+        end
+        if fits(bit32.band(x, 0xfffffffe), bit32.band(z, 0xfffffffe)) then
+            x, z = bit32.band(x, 0xfffffffe), bit32.band(z, 0xfffffffe)
+        elseif not fits(x, z) then
+            return false
+        end
+        at.x, at.z, layer = x, z, 1
+        if not top:put(item, at) then
+            return false
+        end
+    end
     for _, manager in acnh.actors("FtrActorMgr") do -- furniture: made as its manager does
         if indoor then
-            local made, floor, placed = mem.temp(4), mem.temp(4), types.FieldCell.temp()
-            mem.write("u32", floor, 0)
-            placed.x, placed.z = x, z
-            types.FtrActorMgr(manager._address):make(made, cell(x, z), placed, floor)
+            local made, index = mem.temp(4), mem.temp(4)
+            mem.write("u32", index, layer)
+            at.x, at.z = x, z
+            types.FtrActorMgr(manager._address):make(made, cell(field.layers[layer].layer, x, z), at, index)
         end
         for _, child in manager.children:items() do -- outdoors when it looks again
             if acnh.is(child._address, "FtrActorMgrModeOutdoor") then
