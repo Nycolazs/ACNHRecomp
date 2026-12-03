@@ -114,8 +114,7 @@ and tomorrow's) and `calendar(month, day, kind)`, the `SeasonCalendar`'s value o
 (`"snow"` is 1 or 2 from late November in the north). `acnh.playSound(name, position)` plays a sound trigger of the
 game's, as its events do, next frame: at `position` (a vector) or everywhere; call it on the main thread (`game.onFrame`, a
 hook of the frame's). `acnh.placeItem(item, position)` puts an item on the island's ground, as a drop that lands
-does, where its whole space is free (false when it is not): one that falls (fruit, materials, tools) is seen at once,
-furniture when the island loads again.
+does, where its whole space is free (false when it is not), and shows it at once, furniture too.
 
 ```lua
 types.DayChange.apply:after(function(change)

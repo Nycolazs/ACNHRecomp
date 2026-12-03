@@ -848,6 +848,14 @@ function acnh.placeItem(item, position)
     mem.copy(drop.item._address, item._address, types.SaveItemName.size)
     at.position = position
     drop:land(at)
+    for _, manager in acnh.actors("FtrActorMgr") do -- furniture: made when its manager looks again
+        for _, child in manager.children:items() do
+            if acnh.is(child._address, "FtrActorMgrModeOutdoor") then
+                local outdoor = types.FtrActorMgrModeOutdoor(child._address)
+                outdoor.rescanAsked, outdoor.rescanSeen = true, true
+            end
+        end
+    end
     return true
 end
 

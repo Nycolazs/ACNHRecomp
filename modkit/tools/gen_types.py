@@ -134,6 +134,9 @@ FOUND = {
                  "methods": {"measure": "0x11e5518 void(SaveItemName* item)"}},
     # The field's items: its layers' cells are the save's (MainField.ItemLayer0's ItemArray[x][z] on the island), from
     # origin (0, 32 there) of the field's cells
+    # The field's furniture are FtrActorMgr's actors, made around what the camera looks at when it moves (0x13a48d0).
+    # With rescanAsked and rescanSeen (a full look sets it when asked, 0x13a2d80) it looks again for 10 frames
+    "FtrActorMgrModeOutdoor": {"fields": {"rescanAsked": "0x280 bool", "rescanSeen": "0x281 bool"}},
     "FieldItemMgr": {"instance": 0x509d040, "fields": {"field": "0x1f8 FieldItems*"}},
     "FieldItems": {"fields": {"layers": "0xc8 FieldItemSlot[8]"}},
     "FieldItemSlot": {"size": 0x10, "fields": {"layer": "0x8 FieldItemLayer*"}},
@@ -525,7 +528,8 @@ FOUND = {
     "ActorBase": {"fields": {"look": "0x60 ActorLook*", "body": "0x68 ActorBody*", "states": "0x70 ActorStateMachine*",
                              "modelLoader": "0x78 ActorModelResLoader*", "xlink": "0x80 ActorXLink*", "family": "0x88 ActorFamily*",
                              "eventFlow": "0x98 ActorEventFlowReceptor*", "spawnPosition": "0x160 vec3", "parent": "0x158 u32", "profile": "0x15c u32", "name": "0x188 FixedSafeString<128>",
-                             "handle": "0x230 u32", "heap": "0x240 void*", "dead": "0x248 bit1"}},
+                             "handle": "0x230 u32", "heap": "0x240 void*", "dead": "0x248 bit1",
+                             "children": "0xa8 OffsetList<ActorBase>"}},  # its parts and modes (0x5f9fc0)
     "ActorStateMachine": {"fields": {"stateMachine": "0x278 StateMachine"}},
     # What requestAction gives a state to do
     "PlayerRequest": {"size": 0x80, "fields": {"common": "0x0 u8[32]", "item": "0x20 SaveItemName", "slot": "0x29 s8",
