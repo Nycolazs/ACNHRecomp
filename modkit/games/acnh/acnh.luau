@@ -815,6 +815,42 @@ function acnh.playSound(name, position)
     return true
 end
 
+local EMPTY = 0xfffe -- an item's UniqueID for none
+local CELLS_X, CELLS_Z = 288, 192 -- MainField.ItemLayer0.ItemArray's
+local DROP_LANDING = 1 -- an ItemDrop's state that lands (2 is one that is done)
+
+-- Puts an item (as acnh.item takes it) on the island's ground at a position (a vector), as a drop that lands does: on
+-- the cells there, its whole space. False when one of them has an item, is off the island or this is not the island
+function acnh.placeItem(item, position)
+    if type(item) ~= "table" then
+        item = acnh.item(item) or error(`no item {item}`, 2)
+    end
+    if acnh.stage() ~= "MainField" then
+        return false
+    end
+    local layer = types.FieldItemMgr.instance().field.layers[0].layer
+    -- the cell as the drop's own (0x10f0c94): (p - 2.5) / 5, made even
+    local x = bit32.band(math.floor(math.floor(position.x - 2.5) / 5), 0xfffffffe) - layer.originX
+    local z = bit32.band(math.floor(math.floor(position.z - 2.5) / 5), 0xfffffffe) - layer.originZ
+    local area = types.ItemArea.temp()
+    area.minX, area.minZ, area.maxX, area.maxZ = 0, 0, 0, 0
+    area:measure(item)
+    local cells = acnh.land().MainField.ItemLayer0.ItemArray
+    for cx = x + area.minX, x + area.maxX do
+        for cz = z + area.minZ, z + area.maxZ do
+            if cx < 0 or cz < 0 or cx >= CELLS_X or cz >= CELLS_Z or cells[cx][cz].UniqueID ~= EMPTY then
+                return false
+            end
+        end
+    end
+    local drop, at = types.ItemDrop.temp(), types.DropAt.temp()
+    drop.state = DROP_LANDING
+    mem.copy(drop.item._address, item._address, types.SaveItemName.size)
+    at.position = position
+    drop:land(at)
+    return true
+end
+
 local PLAYERS = 8
 
 -- An item, for as long as mem.temp's: by its UniqueID or Label of @acnh/tables' ItemParam, nil when there is none
