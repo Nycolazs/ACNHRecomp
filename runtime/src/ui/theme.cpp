@@ -226,11 +226,12 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     std::string latin = find_font(false, user_font), cover = find_cover_font(latin);
     std::string extra = find_cjk_font(lang, user_font, &cjk_index);
     bool embed = extra.empty();  // no system face stb can draw; the Noto subset compiled into the app
-    static ImVector<ImWchar> ranges;  // Latin + Latin-1/Extended + Cyrillic + general punctuation + arrows/dashes
+    static ImVector<ImWchar> ranges;  // Latin + Latin-1/Extended + Cyrillic + Vietnamese + general punctuation + arrows/dashes
     ranges.clear();
     ImFontGlyphRangesBuilder rb;
     rb.AddRanges(io.Fonts->GetGlyphRangesDefault());
     rb.AddRanges(io.Fonts->GetGlyphRangesCyrillic());
+    rb.AddRanges(io.Fonts->GetGlyphRangesVietnamese());
     static const ImWchar more[] = {0x0100, 0x024F, 0x2000, 0x206F, 0x2190, 0x21FF, 0x2212, 0x2212, 0x25A0, 0x25FF, 0};
     rb.AddRanges(more);
     rb.BuildRanges(&ranges);
