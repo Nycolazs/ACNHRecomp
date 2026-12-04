@@ -3118,7 +3118,7 @@ void saves_popup() {
 }
 
 const char* managed_mod_text(const std::string& id) {
-    if (id == "ptbr") return tr("launcher.mods.managed.language");
+    if (id == "ptbr" || id == "vi") return tr("launcher.mods.managed.language");
     if (id == "speedfix60") return tr("launcher.mods.managed.fps");
     return tr("launcher.mods.managed");
 }
@@ -3696,9 +3696,13 @@ void page_settings() {
                  {"es", "Español (España)"}, {"es-419", "Español (Latinoamérica)"}, {"fr", "Français"},
                  {"fr-CA", "Français (Canada)"}, {"de", "Deutsch"}, {"it", "Italiano"}, {"nl", "Nederlands"},
                  {"ru", "Русский"}, {"ja", "日本語"}, {"ko", "한국어"}, {"zh-CN", "简体中文"}, {"zh-TW", "繁體中文"},
-                 {"pt-BR", tr("game.language.ptbr")}});
+                 {"pt-BR", tr("game.language.ptbr")}, {"vi", "Tiếng Việt"}});
     if (g_game_ini.get("game.language") == "pt-BR" && !is_dir(g_build.data + "/mods/ptbr/romfs")) {
         ImGui::TextColored(col4(rgb(190, 120, 20)), "%s", tr("launcher.settings.ptbr_missing"));
+        ImGui::Separator();
+    }
+    if (g_game_ini.get("game.language") == "vi" && !is_dir(g_build.data + "/mods/vi/romfs")) {
+        ImGui::TextColored(col4(rgb(190, 120, 20)), "%s", tr("launcher.settings.vi_missing"));
         ImGui::Separator();
     }
     setting_row("video.display", nullptr, "video.fullscreen", "0",
