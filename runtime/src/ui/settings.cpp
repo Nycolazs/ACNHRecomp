@@ -546,6 +546,11 @@ bool ptbr_installed() {
     return fs::is_directory(fs::u8path(plat::data_root() + "/mods/ptbr/romfs"), ec);
 }
 
+bool vi_installed() {
+    std::error_code ec;
+    return fs::is_directory(fs::u8path(plat::data_root() + "/mods/vi/romfs"), ec);
+}
+
 std::tm local_tm_from_unix(int64_t t) {
     time_t tt = time_t(t);
     std::tm tm{};
@@ -625,12 +630,20 @@ void page_game() {
                      {"es-419", "Español (Latinoamérica)"}, {"fr", "Français"},   {"fr-CA", "Français (Canada)"},
                      {"de", "Deutsch"},             {"it", "Italiano"},         {"nl", "Nederlands"},
                      {"ru", "Русский"},             {"ja", "日本語"},            {"ko", "한국어"},
-                     {"zh-CN", "简体中文"},          {"zh-TW", "繁體中文"},       {"pt-BR", tr("game.language.ptbr")}};
+                     {"zh-CN", "简体中文"},          {"zh-TW", "繁體中文"},       {"pt-BR", tr("game.language.ptbr")},
+                     {"vi", "Tiếng Việt"}};
     row("game.language", "game.language.desc", [&](float w) { combo("game.language", "auto", langs, w); });
     if (config_get("game.language") == "pt-BR") {
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(ImVec4(0.35f, 0.55f, 0.35f, 1), "%s",
                            tr(ptbr_installed() ? "game.language.ptbr_note" : "game.language.ptbr_missing"));
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 6 * g_scale));
+    }
+    if (config_get("game.language") == "vi") {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(ImVec4(0.35f, 0.55f, 0.35f, 1), "%s",
+                           tr(vi_installed() ? "game.language.vi_note" : "game.language.vi_missing"));
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 6 * g_scale));
     }

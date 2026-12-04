@@ -114,11 +114,12 @@ std::string auto_empty(const std::string& v) { return v == "auto" ? "" : v; }
 std::string off_empty(const std::string& v) { return v == "off" ? "" : v; }
 std::string game_empty(const std::string& v) { return v == "game" ? "" : v; }
 
-// pt-BR is not a console language: the fan translation replaces the European Spanish files, so the console
-// language becomes "es" and the translation's files are layered over the RomFS (hle_fs.cpp, game.mods).
+// pt-BR / vi are not console languages: pt-BR layers over European Spanish ("es") and Vietnamese layers over
+// European Dutch ("nl"); the selected translation's files are layered over the RomFS (hle_fs.cpp, game.mods).
 std::string game_language(const std::string& v) {
     if (v.empty() || v == "auto") return "";
     if (v == "pt-BR") return "es";
+    if (v == "vi") return "nl";
     return v;
 }
 std::string handheld(const std::string& v) { return v == "handheld" ? "1" : "0"; }
@@ -202,8 +203,8 @@ const Preset* preset_named(const std::string& name) {
     return nullptr;
 }
 
-// "auto" (or no setting): the system's locale picks among the game's languages; Portuguese gets the pt-BR fan
-// translation when it is installed (the game itself has no Portuguese), else English.
+// "auto" (or no setting): the system's locale picks among the game's languages; Portuguese / Vietnamese get their
+// fan translation when installed (the game itself has neither), else English.
 std::string system_game_language() {
     // Android keeps the phone's language in the Java locale, not in LANG. Desktop builds report "" here and use the
     // variables below.
@@ -238,6 +239,11 @@ std::string system_game_language() {
         bool ptbr = std::filesystem::is_directory(std::filesystem::u8path(plat::data_root() + "/mods/ptbr/romfs"), ec);
         return ptbr ? "pt-BR" : "en-US";
     }
+    if (lang == "vi") {
+        std::error_code ec;
+        bool vi = std::filesystem::is_directory(std::filesystem::u8path(plat::data_root() + "/mods/vi/romfs"), ec);
+        return vi ? "vi" : "en-US";
+    }
     if (lang == "en") return region == "us" || region.empty() ? "en-US" : "en-GB";
     if (lang == "fr") return region == "ca" ? "fr-CA" : "fr";
     if (lang == "es") return region == "es" || region.empty() ? "es" : "es-419";
@@ -248,6 +254,20 @@ std::string system_game_language() {
     for (const char* l : {"de", "it", "nl", "ru", "ja", "ko"})
         if (lang == l) return l;
     return "en-US";
+}
+
+bool has_mod_token(const std::string& csv, const char* id) {
+    size_t pos = 0;
+    while (pos <= csv.size()) {
+        size_t comma = csv.find(',', pos);
+        size_t end = (comma == std::string::npos) ? csv.size() : comma;
+        while (pos < end && csv[pos] == ' ') ++pos;
+        while (end > pos && csv[end - 1] == ' ') --end;
+        if (csv.compare(pos, end - pos, id) == 0) return true;
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    return false;
 }
 
 }  // namespace
@@ -354,11 +374,13 @@ void config_apply() {
             set_env_default(m.env, v);
         }
     }
-    // The pt-BR translation is a mod: enable it with the language (game.mods can list more, comma separated).
+    // Fan translations are mods: enable them with the language (game.mods can list more, comma separated).
     std::string mods;
     if (ConfigEntry* e = find("game.mods")) mods = e->value;
-    if (game_lang == "pt-BR")
-        mods = mods.empty() ? "ptbr" : (mods.find("ptbr") == std::string::npos ? mods + ",ptbr" : mods);
+    if (game_lang == "pt-BR" && !has_mod_token(mods, "ptbr"))
+        mods = mods.empty() ? "ptbr" : mods + ",ptbr";
+    if (game_lang == "vi" && !has_mod_token(mods, "vi"))
+        mods = mods.empty() ? "vi" : mods + ",vi";
     if (const char* sf = std::getenv("NX_SPEEDFIX"); sf && sf[0] == '1')  // its parameter files go with its code
         mods = mods.empty() ? "speedfix60" : mods + ",speedfix60";
     if (!mods.empty()) set_env_default("NX_MODS", mods);

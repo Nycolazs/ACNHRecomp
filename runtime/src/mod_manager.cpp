@@ -54,7 +54,7 @@ bool valid_id(const std::string& id) {
     return true;
 }
 
-bool is_managed(const std::string& id) { return id == "ptbr" || id == "speedfix60"; }
+bool is_managed(const std::string& id) { return id == "ptbr" || id == "vi" || id == "speedfix60"; }
 
 fs::path mods_root(const std::string& data_root) { return u8_path(data_root) / "mods"; }
 
